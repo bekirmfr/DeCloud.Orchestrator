@@ -451,7 +451,14 @@ export function DeployPage() {
                                 </label>
 
                                 <label className="field">
-                                    <span>Operating system</span>
+                                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                        Operating system
+                                        {rec?.imageId && (
+                                            <span title="Set by the template — this can't be changed" style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: "var(--text-xs)", fontWeight: "var(--fw-medium)", color: "var(--text-tertiary)" }}>
+                                                🔒 Locked
+                                            </span>
+                                        )}
+                                    </span>
                                     {rec?.imageId ? (
                                         <>
                                             {/* Template pins the OS (its cloud-init is OS-specific, and
