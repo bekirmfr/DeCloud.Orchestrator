@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import type { ReactNode } from "react";
 import { useAuth } from "../../auth/AuthProvider";
 import { useVms, type VmSummary } from "../vms/useVms";
 import { vmStatusBadge, normalizeStatus, type BadgeTone } from "../vms/vmStatus";
@@ -26,11 +27,12 @@ function StatusDot({ status }: { status: VmSummary["status"] }) {
     return <span aria-hidden className={`status-dot ${DOT[vmStatusBadge(status).tone]}`} style={{ marginTop: 1 }} />;
 }
 
-function CardHead({ title, cap }: { title: string; cap?: string }) {
+function CardHead({ title, cap, action }: { title: string; cap?: string; action?: ReactNode }) {
     return (
         <div className="card-h">
             <span className="card-title">{title}</span>
             {cap && <span className="card-cap">{cap}</span>}
+            {action}
         </div>
     );
 }
@@ -92,14 +94,14 @@ export function DashboardPage() {
             <div style={{ display: "grid", gridTemplateColumns: mobile ? "1fr" : "1.7fr 1fr", gap: "var(--space-4)", alignItems: "start" }}>
                 {/* ── Running workloads ─────────────────────────────────────────── */}
                 <section className="card">
-                    <CardHead title="Running workloads" cap={vms ? `${active.length} of ${vms.totalCount}` : undefined} />
+                    <CardHead title="Running Virtual Machines" cap={vms ? `${active.length} of ${vms.totalCount}` : undefined} />
 
                     {isLoading && <p style={{ padding: 18, color: "var(--text-secondary)" }}>Loading…</p>}
                     {error && <p role="alert" style={{ padding: 18, color: "var(--danger)" }}>{(error as AppError)?.message ?? "Couldn't load your workloads."}</p>}
                     {!isLoading && !error && active.length === 0 && (
                         <div style={{ padding: "28px 18px", textAlign: "center" }}>
                             <p style={{ color: "var(--text-secondary)" }}>Nothing running yet.</p>
-                            <Link className="btn-primary" to="/marketplace/platform-general/deploy" style={{ marginTop: 12, display: "inline-block" }}>Deploy your first workload</Link>
+                            <Link className="btn-primary" to="/marketplace/platform-general/deploy" style={{ marginTop: 12, display: "inline-block" }}>Deploy your first virtual machine</Link>
                         </div>
                     )}
 
@@ -124,7 +126,7 @@ export function DashboardPage() {
                                         {locality && <div style={{ fontSize: "var(--text-xs)", color: "var(--text-tertiary)", marginTop: 1 }}>{locality}</div>}
                                     </div>
                                 </div>
-                                <div style={{ display: "flex", alignItems: "center", gap: 10, marginLeft: "auto", flexWrap: "wrap", justifyContent: "flex-end" }}>
+                                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", justifyContent: "flex-start" }}>
                                     {tier && <span className={`badge ${gpuOn ? "accent" : "neutral"}`}>{tier}</span>}
                                     <span className="mono" style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>{vm.spec.virtualCpuCores} vCPU · {gib(vm.spec.memoryBytes)} GB</span>
                                     {rate != null && rate > 0 && (
@@ -223,29 +225,24 @@ function SummaryCard({ title, count, noun, stats, to, linkLabel, empty, emptyMsg
 }) {
     return (
         <section className="card">
-            <CardHead title={title} />
+            <CardHead title={title} action={empty ? undefined : <Link to={to} style={{ color: "var(--text-accent)", fontSize: "var(--text-sm)", whiteSpace: "nowrap" }}>{linkLabel}</Link>} />
             {empty ? (
                 <div style={{ padding: "var(--space-5) 18px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "var(--space-3)", flexWrap: "wrap" }}>
                     <span style={{ color: "var(--text-tertiary)", fontSize: "var(--text-sm)" }}>{emptyMsg}</span>
                     <Link to={emptyTo} style={{ color: "var(--text-accent)", fontSize: "var(--text-sm)", whiteSpace: "nowrap" }}>{emptyAction}</Link>
                 </div>
             ) : (
-                <div style={{ padding: "var(--space-4) 18px", display: "flex", flexDirection: "column", gap: "var(--space-3)" }}>
-                    <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: "var(--space-3)", flexWrap: "wrap" }}>
-                        <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-                            <span className="mono" style={{ fontSize: "var(--text-2xl)", fontWeight: 600, letterSpacing: "var(--track-snug)" }}>{count}</span>
-                            <span style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>{noun}</span>
+                <div style={{ padding: "var(--space-4) 18px", display: "flex", alignItems: "flex-end", gap: "var(--space-5)", flexWrap: "wrap" }}>
+                    <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+                        <span className="mono" style={{ fontSize: "var(--text-2xl)", fontWeight: 600, letterSpacing: "var(--track-snug)" }}>{count}</span>
+                        <span style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>{noun}</span>
+                    </div>
+                    {stats.map((st) => (
+                        <div key={st.label}>
+                            <div style={{ fontSize: "var(--text-xs)", color: "var(--text-tertiary)" }}>{st.label}</div>
+                            <div className="mono" style={{ fontSize: "var(--text-sm)", fontWeight: 500, marginTop: 1 }}>{st.value}</div>
                         </div>
-                        <Link to={to} style={{ color: "var(--text-accent)", fontSize: "var(--text-sm)", whiteSpace: "nowrap" }}>{linkLabel}</Link>
-                    </div>
-                    <div style={{ display: "flex", gap: "var(--space-5)", flexWrap: "wrap", borderTop: "1px solid var(--border-subtle)", paddingTop: "var(--space-3)" }}>
-                        {stats.map((st) => (
-                            <div key={st.label}>
-                                <div style={{ fontSize: "var(--text-xs)", color: "var(--text-tertiary)" }}>{st.label}</div>
-                                <div className="mono" style={{ fontSize: "var(--text-sm)", fontWeight: 500, marginTop: 1 }}>{st.value}</div>
-                            </div>
-                        ))}
-                    </div>
+                    ))}
                 </div>
             )}
         </section>
