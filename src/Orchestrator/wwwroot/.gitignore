@@ -33,3 +33,6 @@ docker-compose.override.yml
 .env
 .env.local
 .env.*.local
+
+# Standalone preview output of marketing/build.mjs
+marketing-preview/

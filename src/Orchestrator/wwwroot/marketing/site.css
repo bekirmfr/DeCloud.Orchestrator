@@ -1,0 +1,98 @@
+/* Public marketing pages. Tokens mirror wwwroot-next/src/styles/design-tokens.css
+   (Meridian) so the public pages and the app read as one product. System font
+   stack on purpose: no third-party font request on a public, privacy-minded page. */
+:root {
+  --canvas: #FBFBFA; --surface: #FFFFFF; --surface-2: #F6F7F6;
+  --text: #14181A; --text-2: #5C666B; --border: #D6DBD9;
+  --accent: #332ED6; --accent-hover: #2A26BF; --accent-soft: #ECEBFB; --text-accent: #332ED6;
+  --ok: #1F8A5B; --warn-bg: #FFF4D6; --warn-text: #6B4E00;
+  --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #0F1315; --surface: #15191C; --surface-2: #1B2024;
+    --text: #EBEEED; --text-2: #9AA4A8; --border: #2A3236;
+    --accent: #4B45E0; --accent-hover: #5C57EA; --accent-soft: #1E1E3A; --text-accent: #9490F7;
+    --ok: #4CC38A; --warn-bg: #3A2F0B; --warn-text: #F2D98A;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--canvas); color: var(--text); font: 16px/1.6 var(--font-body); }
+a { color: var(--text-accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+main > section, main > section.wrap { margin-top: 56px; margin-bottom: 56px; }
+h1, h2, h3 { font-family: var(--font-display); line-height: 1.15; letter-spacing: -0.01em; margin: 0 0 12px; text-wrap: balance; }
+h1 { font-size: clamp(30px, 5vw, 48px); max-width: 20ch; }
+h2 { font-size: 24px; margin-top: 8px; }
+h3 { font-size: 18px; }
+p { margin: 0 0 12px; }
+.lead { font-size: 18px; color: var(--text-2); max-width: 62ch; }
+.muted { color: var(--text-2); }
+.note { font-size: 13px; margin-top: 12px; }
+.center { text-align: center; }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.eyebrow { display: block; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-2); margin-bottom: 12px; }
+
+.stage { background: var(--warn-bg); color: var(--warn-text); font-size: 13px; text-align: center; padding: 6px 16px; }
+.top { border-bottom: 1px solid var(--border); background: var(--surface); position: sticky; top: 0; z-index: 2; }
+.top .wrap { display: flex; align-items: center; gap: 20px; min-height: 56px; flex-wrap: wrap; padding-top: 8px; padding-bottom: 8px; }
+.brand { font: 700 18px var(--font-display); color: var(--text); display: flex; align-items: center; gap: 8px; }
+.brand:hover { text-decoration: none; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+.top nav { display: flex; gap: 18px; flex: 1; flex-wrap: wrap; font-size: 14px; }
+.top nav a { color: var(--text-2); }
+.top nav a[aria-current] { color: var(--text); font-weight: 600; }
+
+.btn { display: inline-block; padding: 8px 14px; border-radius: 8px; font-weight: 600; font-size: 14px; border: 1px solid transparent; }
+.btn:hover { text-decoration: none; }
+.btn-lg { padding: 12px 20px; font-size: 16px; }
+.btn-primary { background: var(--accent); color: #fff; }
+.btn-primary:hover { background: var(--accent-hover); }
+.btn-ghost { border-color: var(--border); color: var(--text); background: var(--surface); }
+.row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 20px; }
+
+.hero, main > section.hero { margin-top: 64px; }
+.grid3 { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.grid2 { display: grid; gap: 24px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); align-items: start; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+.card p:last-child { margin-bottom: 0; }
+.card p { color: var(--text-2); }
+.tcard { display: flex; flex-direction: column; color: var(--text); }
+.tcard:hover { text-decoration: none; border-color: var(--accent); }
+.tcard p { flex: 1; font-size: 14px; }
+.tcard .eyebrow { margin-bottom: 8px; }
+.price { font-family: var(--font-mono); font-size: 14px; color: var(--ok); font-weight: 600; }
+.price.big { font-size: 20px; }
+
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-2); font-weight: 600; }
+tr:last-child td { border-bottom: 0; }
+section > table { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; display: block; overflow-x: auto; padding: 4px 12px; }
+
+ul.ticks { list-style: none; padding: 0; margin: 0 0 16px; }
+ul.ticks li { padding: 6px 0 6px 26px; position: relative; }
+ul.ticks li::before { content: "✓"; position: absolute; left: 0; color: var(--ok); font-weight: 700; }
+ol.steps { padding-left: 20px; margin: 0; }
+ol.steps li { padding: 6px 0; }
+details { border-bottom: 1px solid var(--border); padding: 12px 0; }
+summary { cursor: pointer; font-weight: 600; }
+details p { margin: 8px 0 0; color: var(--text-2); }
+
+.calc { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
+.calc label { font-size: 13px; color: var(--text-2); display: grid; gap: 4px; }
+.calc input { font: 15px var(--font-mono); padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); width: 100%; }
+
+footer { border-top: 1px solid var(--border); margin-top: 72px; padding: 32px 0 48px; font-size: 14px; }
+footer .wrap { display: flex; gap: 32px; justify-content: space-between; flex-wrap: wrap; }
+footer .cols { display: grid; grid-template-columns: repeat(3, auto); gap: 8px 28px; }
+
+@media (max-width: 720px) {
+  .top nav { order: 3; flex-basis: 100%; gap: 16px; }
+  .top .wrap > .btn { margin-left: auto; }
+  main > section, main > section.wrap { margin-top: 40px; margin-bottom: 40px; }
+}

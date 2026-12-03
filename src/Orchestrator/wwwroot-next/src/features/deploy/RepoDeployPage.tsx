@@ -1,10 +1,10 @@
 import { useState, type CSSProperties } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import { useTemplate, useDeploy } from "./useDeploy";
 import type { TemplateSpec } from "./deploySubmit";
 import {
-  validRepoUrl, validEnvKey, parseDotEnv, buildEnvironmentVariables,
+  validRepoUrl, validEnvKey, parseDotEnv, buildEnvironmentVariables, prefillFromQuery,
 } from "./repoDeploy";
 
 // Phase 5 · "Deploy from GitHub". A faithful React port of repo-deploy.js: the
@@ -45,10 +45,15 @@ export function RepoDeployPage() {
   const template = useTemplate(api, "platform-repo-deploy");
   const deploy = useDeploy(api);
 
+  // A shared "Deploy on DeCloud" link (?repo=&ref=&port=) seeds the form once,
+  // on mount. Prefill only — see prefillFromQuery.
+  const [searchParams] = useSearchParams();
+  const [prefill] = useState(() => prefillFromQuery(searchParams));
+
   const [vmName, setVmName] = useState("");
-  const [sourceUrl, setSourceUrl] = useState("");
-  const [sourceRef, setSourceRef] = useState("");
-  const [appPort, setAppPort] = useState("");
+  const [sourceUrl, setSourceUrl] = useState(prefill.sourceUrl);
+  const [sourceRef, setSourceRef] = useState(prefill.sourceRef);
+  const [appPort, setAppPort] = useState(prefill.appPort);
   const [database, setDatabase] = useState("none");
   const [isPrivate, setIsPrivate] = useState(false);
   const [deployKey, setDeployKey] = useState("");

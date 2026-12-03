@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   shq, b64, validRepoUrl, validEnvKey, parseDotEnv,
-  buildDeployConf, buildAppEnv, buildEnvironmentVariables,
+  buildDeployConf, buildAppEnv, buildEnvironmentVariables, prefillFromQuery,
 } from "../repoDeploy";
 
 describe("repoDeploy composition — byte-exact against repo-deploy.js", () => {
@@ -62,5 +62,28 @@ describe("repoDeploy composition — byte-exact against repo-deploy.js", () => {
 
     const withKey = buildEnvironmentVariables(conf, { FOO: "bar" }, "PRIVATEKEY");
     expect(withKey.DEPLOY_KEY_B64).toBe(b64("PRIVATEKEY\n"));   // trailing newline ensured
+  });
+});
+
+describe("prefillFromQuery — shared Deploy-on-DeCloud links", () => {
+  const q = (s: string) => prefillFromQuery(new URLSearchParams(s));
+
+  it("takes a valid repo, ref and port", () => {
+    expect(q("repo=https://github.com/acme/app&ref=v1.2&port=3000")).toEqual({
+      sourceUrl: "https://github.com/acme/app", sourceRef: "v1.2", appPort: "3000",
+    });
+  });
+
+  it("is empty when nothing is passed", () => {
+    expect(q("")).toEqual({ sourceUrl: "", sourceRef: "", appPort: "" });
+  });
+
+  it("drops values the form itself would reject", () => {
+    expect(q("repo=javascript:alert(1)").sourceUrl).toBe("");
+    expect(q("repo=http://github.com/acme/app").sourceUrl).toBe("");
+    expect(q("ref=main;rm -rf /").sourceRef).toBe("");
+    expect(q("port=0").appPort).toBe("");
+    expect(q("port=70000").appPort).toBe("");
+    expect(q("port=80a").appPort).toBe("");
   });
 });

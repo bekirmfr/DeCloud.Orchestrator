@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 import path, { resolve } from 'path';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
+import { buildMarketing } from './marketing/build.mjs';
 
 export default defineConfig({
     // Base public path
@@ -12,7 +13,19 @@ export default defineConfig({
         nodePolyfills({
             globals: { Buffer: true, global: true, process: true },
             protocolImports: true
-        })
+        }),
+        // Public, crawlable marketing pages (/about, /deploy/<app>, /pricing,
+        // /host, sitemap.xml, robots.txt) written straight into dist/ after the
+        // bundle, so the existing static-file middleware serves them. See
+        // marketing/build.mjs.
+        {
+            name: 'decloud-marketing-pages',
+            apply: 'build',
+            closeBundle() {
+                const r = buildMarketing(resolve(__dirname, 'dist'));
+                console.log(`marketing: ${r.pages} public pages written to dist/`);
+            }
+        }
     ],
 
     // Build configuration

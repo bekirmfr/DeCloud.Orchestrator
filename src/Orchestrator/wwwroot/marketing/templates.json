@@ -1,0 +1,262 @@
+[
+  {
+    "slug": "ai-chatbot-ollama",
+    "name": "AI Chatbot (Ollama + Open WebUI)",
+    "short": "Ollama + Open WebUI",
+    "category": "AI & ML",
+    "gpu": true,
+    "headline": "Run your own private ChatGPT alternative",
+    "summary": "Ollama and Open WebUI on a GPU-backed VM you control. Chat with Llama, Mistral or Gemma in the browser. Prompts and files stay on your server.",
+    "searchTitle": "Deploy Ollama + Open WebUI in one click",
+    "min": { "cpu": 4, "ramGb": 3, "diskGb": 30, "vramGb": 3 },
+    "rec": { "cpu": 8, "ramGb": 16, "diskGb": 50, "vramGb": 8 },
+    "get": [
+      "Open WebUI chat interface on your own HTTPS subdomain",
+      "Ollama model engine with GPU offload, ready to pull models",
+      "Full root VM: add models, users and integrations as you like",
+      "No account, no email: sign in with a wallet and pay by the hour"
+    ],
+    "faq": [
+      ["Which models can I run?", "Any model Ollama supports that fits the VRAM you rent. Small models such as Llama 3.2 run on 3 GB; larger models need more VRAM."],
+      ["Is my chat data private?", "The model runs inside your VM. Prompts are not sent to a third-party AI provider."]
+    ]
+  },
+  {
+    "slug": "vllm-inference-server",
+    "name": "vLLM Inference Server",
+    "short": "vLLM",
+    "category": "AI & ML",
+    "gpu": true,
+    "headline": "An OpenAI-compatible LLM endpoint on your own GPU VM",
+    "summary": "vLLM serving Llama, Mistral, Qwen and other open models behind an OpenAI-compatible API. Point existing SDKs at your own endpoint.",
+    "searchTitle": "Deploy a vLLM inference server (OpenAI-compatible API)",
+    "min": { "cpu": 4, "ramGb": 16, "diskGb": 40, "vramGb": 8 },
+    "rec": { "cpu": 8, "ramGb": 32, "diskGb": 80, "vramGb": 16 },
+    "get": [
+      "OpenAI-compatible /v1 API served over HTTPS",
+      "GPU-accelerated inference with vLLM",
+      "Choose the model at deploy time",
+      "Hourly billing: stop the VM when you are not serving traffic"
+    ],
+    "faq": [
+      ["Can I use the OpenAI SDK?", "Yes. vLLM exposes an OpenAI-compatible API, so you change the base URL and key in your client."]
+    ]
+  },
+  {
+    "slug": "stable-diffusion-webui",
+    "name": "Stable Diffusion WebUI Forge",
+    "short": "Stable Diffusion",
+    "category": "AI & ML",
+    "gpu": true,
+    "headline": "Stable Diffusion WebUI Forge on a rented GPU",
+    "summary": "Generate images from text prompts with Stable Diffusion WebUI Forge and popular models pre-installed, on a GPU VM billed by the hour.",
+    "searchTitle": "Deploy Stable Diffusion WebUI Forge in one click",
+    "min": { "cpu": 8, "ramGb": 10, "diskGb": 50, "vramGb": 8 },
+    "rec": { "cpu": 8, "ramGb": 32, "diskGb": 100, "vramGb": 12 },
+    "get": [
+      "WebUI Forge in your browser on an HTTPS subdomain",
+      "Popular checkpoints pre-installed; add your own models and LoRAs",
+      "Your images and prompts stay on your VM",
+      "Stop paying the moment you delete the VM"
+    ],
+    "faq": [
+      ["Do I need my own GPU?", "No. The VM runs on a node operator's GPU; you use it from the browser."]
+    ]
+  },
+  {
+    "slug": "flux-image-generation",
+    "name": "FLUX.1 Image Generation",
+    "short": "FLUX.1",
+    "category": "AI & ML",
+    "gpu": true,
+    "headline": "FLUX.1-dev image generation on 8 GB+ VRAM",
+    "summary": "FLUX.1-dev (NF4 quantized) served through SD WebUI Forge. High-quality open-source image generation on a GPU VM you control.",
+    "searchTitle": "Deploy FLUX.1 image generation in one click",
+    "min": { "cpu": 8, "ramGb": 8, "diskGb": 60, "vramGb": 8 },
+    "rec": { "cpu": 8, "ramGb": 32, "diskGb": 100, "vramGb": 12 },
+    "get": [
+      "FLUX.1-dev NF4 ready to generate after first boot",
+      "Forge WebUI on an HTTPS subdomain",
+      "Runs on 8 GB VRAM thanks to NF4 quantization",
+      "Full VM access for custom workflows"
+    ],
+    "faq": []
+  },
+  {
+    "slug": "pytorch-jupyter",
+    "name": "PyTorch + JupyterLab",
+    "short": "PyTorch + Jupyter",
+    "category": "AI & ML",
+    "gpu": true,
+    "headline": "A GPU notebook for training and fine-tuning",
+    "summary": "PyTorch 2.x with JupyterLab and CUDA support. Run training, LoRA fine-tuning and inference notebooks on a GPU VM billed by the hour.",
+    "searchTitle": "Deploy PyTorch + JupyterLab on a GPU VM",
+    "min": { "cpu": 4, "ramGb": 8, "diskGb": 40, "vramGb": 8 },
+    "rec": { "cpu": 8, "ramGb": 16, "diskGb": 80, "vramGb": 12 },
+    "get": [
+      "JupyterLab in the browser over HTTPS",
+      "PyTorch 2.x with CUDA: inference, training and LoRA fine-tuning",
+      "Persistent disk for datasets and checkpoints",
+      "SSH and browser terminal included"
+    ],
+    "faq": []
+  },
+  {
+    "slug": "stable-diffusion-cpu",
+    "name": "Stable Diffusion WebUI Forge (CPU)",
+    "short": "Stable Diffusion (CPU)",
+    "category": "AI & ML",
+    "gpu": false,
+    "headline": "Stable Diffusion without a GPU",
+    "summary": "Stable Diffusion WebUI Forge in CPU-only mode. Slower than a GPU, but it runs on any node and costs very little to try.",
+    "searchTitle": "Run Stable Diffusion on CPU, no GPU required",
+    "min": { "cpu": 4, "ramGb": 8, "diskGb": 30 },
+    "rec": { "cpu": 8, "ramGb": 12, "diskGb": 50 },
+    "get": [
+      "WebUI Forge in your browser",
+      "No GPU needed",
+      "A cheap way to experiment before renting a GPU VM"
+    ],
+    "faq": []
+  },
+  {
+    "slug": "coolify",
+    "name": "Coolify (self-hosted PaaS)",
+    "short": "Coolify",
+    "category": "Dev Tools",
+    "gpu": false,
+    "headline": "Your own Heroku or Vercel, on infrastructure you control",
+    "summary": "Coolify deploys apps, databases and services from Git with automatic HTTPS. Run it on a DeCloud VM and host many projects from one server.",
+    "searchTitle": "Deploy Coolify (self-hosted Heroku/Vercel alternative)",
+    "min": { "cpu": 2, "ramGb": 4, "diskGb": 40 },
+    "rec": { "cpu": 4, "ramGb": 8, "diskGb": 80 },
+    "get": [
+      "Coolify dashboard ready after first boot",
+      "Deploy from GitHub or GitLab with push-to-deploy",
+      "One-click databases and services inside Coolify",
+      "No vendor lock-in: it is a normal Linux VM underneath"
+    ],
+    "faq": []
+  },
+  {
+    "slug": "code-server",
+    "name": "VS Code Server",
+    "short": "VS Code Server",
+    "category": "Dev Tools",
+    "gpu": false,
+    "headline": "VS Code in your browser, on your own VM",
+    "summary": "A full code-server development environment reachable from any device over HTTPS. Keep your toolchain on a remote Linux VM.",
+    "searchTitle": "Deploy VS Code Server (code-server) in one click",
+    "min": { "cpu": 2, "ramGb": 4, "diskGb": 30 },
+    "rec": { "cpu": 4, "ramGb": 8, "diskGb": 50 },
+    "get": [
+      "code-server on an HTTPS subdomain",
+      "Root access to install any language or toolchain",
+      "Work from a tablet or a locked-down laptop"
+    ],
+    "faq": []
+  },
+  {
+    "slug": "postgresql",
+    "name": "PostgreSQL Database",
+    "short": "PostgreSQL",
+    "category": "Databases",
+    "gpu": false,
+    "headline": "A PostgreSQL server in a few minutes",
+    "summary": "PostgreSQL with a tuned configuration on a dedicated VM, reachable on a public TCP port for your applications.",
+    "searchTitle": "Deploy a PostgreSQL server in one click",
+    "min": { "cpu": 2, "ramGb": 2, "diskGb": 20 },
+    "rec": { "cpu": 4, "ramGb": 8, "diskGb": 50 },
+    "get": [
+      "PostgreSQL listening on a dedicated public port",
+      "Generated credentials shown once at deploy",
+      "Full VM: extensions, tuning and backups are yours to configure"
+    ],
+    "faq": []
+  },
+  {
+    "slug": "minecraft-paper",
+    "name": "Minecraft Paper Server",
+    "short": "Minecraft server",
+    "category": "Gaming",
+    "gpu": false,
+    "headline": "A Minecraft server for you and your friends",
+    "summary": "Multiplayer Minecraft Java Edition on Paper, the fast and stable server software. Pay by the hour and delete it when the session is over.",
+    "searchTitle": "Host a Minecraft Paper server by the hour",
+    "min": { "cpu": 2, "ramGb": 4, "diskGb": 20 },
+    "rec": { "cpu": 4, "ramGb": 8, "diskGb": 50 },
+    "get": [
+      "Paper server for Minecraft Java Edition",
+      "Public address your friends can join",
+      "Root access for plugins and world files"
+    ],
+    "faq": []
+  },
+  {
+    "slug": "private-browser",
+    "name": "Private Browser",
+    "short": "Private browser",
+    "category": "Privacy",
+    "gpu": false,
+    "headline": "A disposable remote browser, streamed to your device",
+    "summary": "An isolated browser running in a remote VM and streamed over WebRTC. Sites see the VM, not your device or home IP. Delete the VM when you are done.",
+    "searchTitle": "Deploy a private remote browser (Neko) in one click",
+    "min": { "cpu": 2, "ramGb": 1, "diskGb": 10 },
+    "rec": { "cpu": 4, "ramGb": 4, "diskGb": 20 },
+    "get": [
+      "Remote browser streamed over WebRTC",
+      "Nothing persists on your own device",
+      "Delete the VM to wipe the session"
+    ],
+    "faq": []
+  },
+  {
+    "slug": "privacy-proxy-shadowsocks",
+    "name": "Privacy Proxy (Shadowsocks)",
+    "short": "Shadowsocks proxy",
+    "category": "Privacy",
+    "gpu": false,
+    "publish": false,
+    "headline": "A personal SOCKS5 proxy on your own VM",
+    "summary": "A lightweight Shadowsocks proxy with TCP and UDP support on a VM that only you use.",
+    "searchTitle": "Deploy a personal Shadowsocks proxy",
+    "min": { "cpu": 1, "ramGb": 0.5, "diskGb": 10 },
+    "rec": { "cpu": 2, "ramGb": 1, "diskGb": 10 },
+    "get": ["Shadowsocks server with TCP and UDP", "Connection details shown at deploy"],
+    "faq": []
+  },
+  {
+    "slug": "web-proxy-browser",
+    "name": "Web Proxy Browser",
+    "short": "Web proxy browser",
+    "category": "Privacy",
+    "gpu": false,
+    "publish": false,
+    "headline": "Private browsing from a browser tab",
+    "summary": "A web proxy you open in a tab: no extensions, no client apps. Traffic exits from your VM.",
+    "searchTitle": "Deploy a personal web proxy browser",
+    "min": { "cpu": 1, "ramGb": 0.5, "diskGb": 10 },
+    "rec": { "cpu": 1, "ramGb": 1, "diskGb": 10 },
+    "get": ["Web proxy UI on an HTTPS subdomain", "Zero setup on your device"],
+    "faq": []
+  },
+  {
+    "slug": "platform-general",
+    "name": "General Purpose Linux VM",
+    "short": "Linux VM",
+    "category": "General",
+    "gpu": false,
+    "headline": "A plain Linux VM, paid by the hour in USDC",
+    "summary": "A full KVM virtual machine with root access, SSH, a browser terminal and automatic HTTPS. No account, no card, no KYC.",
+    "searchTitle": "Rent a Linux VM by the hour with crypto, no KYC",
+    "min": { "cpu": 1, "ramGb": 1, "diskGb": 3 },
+    "rec": { "cpu": 4, "ramGb": 2, "diskGb": 20 },
+    "get": [
+      "Full KVM VM, not a container",
+      "SSH with your own key, plus a terminal and file browser in the app",
+      "HTTPS subdomain and public TCP/UDP ports on request",
+      "Choose CPU, memory, disk, quality tier and region constraints"
+    ],
+    "faq": []
+  }
+]

@@ -1,0 +1,14 @@
+{
+  "origin": "https://decloud.stackfi.tech",
+  "name": "DeCloud",
+  "tagline": "Cloud VMs and GPUs from a decentralized network. Wallet login, hourly USDC billing, no KYC.",
+  "appUrl": "/app",
+  "nodeAgentRepo": "https://github.com/bekirmfr/DeCloud.NodeAgent",
+  "testnetChainIds": ["80002", "80001", "11155111"],
+  "exampleVms": [
+    { "label": "Small app server", "cpu": 2, "ramGb": 4, "diskGb": 40 },
+    { "label": "Database or build box", "cpu": 4, "ramGb": 8, "diskGb": 80 },
+    { "label": "8 GB VRAM GPU VM", "cpu": 8, "ramGb": 16, "diskGb": 50, "vramGb": 8 },
+    { "label": "24 GB VRAM GPU VM", "cpu": 8, "ramGb": 32, "diskGb": 100, "vramGb": 24 }
+  ]
+}

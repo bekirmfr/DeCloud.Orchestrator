@@ -24,6 +24,25 @@ export function validRepoUrl(url: string): boolean {
   return /^https:\/\/[^\s/]+\/\S+$/.test(url) || /^git@[^\s:]+:\S+$/.test(url);
 }
 
+export interface RepoPrefill { sourceUrl: string; sourceRef: string; appPort: string }
+
+/** Prefill for a shared "Deploy on DeCloud" link:
+ *  /app/deploy/repository?repo=<url>&ref=<branch|tag>&port=<n>.
+ *  It only fills the form — the visitor still reviews it and presses Deploy —
+ *  so a link can never deploy by itself. Anything that fails the form's own
+ *  validation is dropped rather than shown, so a bad link is just a blank form. */
+export function prefillFromQuery(params: URLSearchParams): RepoPrefill {
+  const repo = (params.get("repo") ?? "").trim();
+  const ref = (params.get("ref") ?? "").trim();
+  const port = (params.get("port") ?? "").trim();
+  const portOk = /^\d{1,5}$/.test(port) && Number(port) >= 1 && Number(port) <= 65535;
+  return {
+    sourceUrl: repo.length <= 300 && validRepoUrl(repo) ? repo : "",
+    sourceRef: /^[\w./-]{1,100}$/.test(ref) ? ref : "",
+    appPort: portOk ? port : "",
+  };
+}
+
 /** Env var name: letters/digits/underscore, no leading digit. (PORT is rejected
  *  separately — it comes from the App-port field.) */
 export function validEnvKey(key: string): boolean {
