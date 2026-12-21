@@ -6,26 +6,23 @@ using Orchestrator.Services.Tenant;
 namespace Orchestrator.Services;
 
 /// <summary>
-/// Seeds marketplace categories, then delegates template seeding to the two
-/// per-tree seeders. System VM templates live in <see cref="SystemVmTemplateSeeder"/>;
-/// all tenant templates (general, legacy marketplace, and compose-pipeline) live
+/// Seeds marketplace categories, then delegates tenant template seeding.
+/// System VM templates are seeded separately by <see cref="SystemVmTemplateSeedingService"/>
+/// (background, retried until it succeeds, because it needs GitHub); all tenant templates (general, legacy marketplace, and compose-pipeline) live
 /// in <see cref="Tenant.TenantVmTemplateSeeder"/>. This service owns only
 /// category seeding and the top-level failure-domain orchestration.
 /// </summary>
 public class TemplateSeederService
 {
-    private readonly SystemVmTemplateSeeder _systemVmTemplateSeeder;
     private readonly TenantVmTemplateSeeder _tenantVmTemplateSeeder;
     private readonly DataStore _dataStore;
     private readonly ILogger<TemplateSeederService> _logger;
 
     public TemplateSeederService(
-        SystemVmTemplateSeeder systemVmTemplateSeeder,
         TenantVmTemplateSeeder tenantVmTemplateSeeder,
         DataStore dataStore,
         ILogger<TemplateSeederService> logger)
     {
-        _systemVmTemplateSeeder = systemVmTemplateSeeder;
         _tenantVmTemplateSeeder = tenantVmTemplateSeeder;
         _dataStore = dataStore;
         _logger = logger;
@@ -40,8 +37,10 @@ public class TemplateSeederService
 
         // Each seeder runs in its own failure domain. One seeder's failure
         // does not block another — they manage logically independent data.
+        // System VM templates are not seeded here: they need GitHub, so
+        // SystemVmTemplateSeedingService seeds them in the background and
+        // retries until it succeeds.
         await TrySeed("categories", () => SeedCategoriesAsync(force));
-        await TrySeed("system VM", () => _systemVmTemplateSeeder.SeedAsync());
         await TrySeed("tenant", () => _tenantVmTemplateSeeder.SeedAsync(force));
 
         _logger.LogInformation("Template seeding completed");
