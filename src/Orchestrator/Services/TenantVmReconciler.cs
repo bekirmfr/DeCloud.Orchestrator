@@ -171,6 +171,9 @@ public class TenantVmReconciler : BackgroundService
                 // A held VM's run-state belongs to the orchestrator's
                 // compliance machinery — never fight the hold.
                 !v.ComplianceHold &&
+                // The node already answered NOT_FOUND for this VM: starting it there
+                // cannot work. It is Lost, Unrecoverable, or the migration scan's.
+                v.NodeReportedMissingAt == null &&
                 !string.IsNullOrEmpty(v.NodeId) &&
                 // The partition line against the migration scanner: this loop
                 // acts only when the VM's node is reachable. Offline-node VMs

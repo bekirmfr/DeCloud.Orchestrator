@@ -187,7 +187,9 @@ public class VmSchedulerService : BackgroundService
                 !v.ComplianceHold &&
                 v.Spec.ReplicationFactor > 0 &&
                 !string.IsNullOrEmpty(v.NodeId) &&
-                evacuateNodeIds.Contains(v.NodeId) &&
+                // Evacuated node, or the VM's own (online) node said it no longer has
+                // the VM (StartVm answered NOT_FOUND) — then there is nothing to wait for.
+                (evacuateNodeIds.Contains(v.NodeId) || v.NodeReportedMissingAt != null) &&
                 string.IsNullOrEmpty(v.ActiveCommandId) &&
                 // Unrecoverable is a terminal, deliberate classification (no confirmed
                 // replica), written only by ClassifyOfflineVm and MigrateVmAsync — never
