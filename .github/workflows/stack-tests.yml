@@ -1,0 +1,80 @@
+# Stack tests: start the throwaway DeCloud stack (dev/decloud-dev up) and run
+# the scenario tests (tests/DeCloud.Scenarios) against it.
+#
+# One definition, used by all three repositories:
+#   - this repo's ci.yml calls it with orchestrator_ref = the commit under test
+#   - DeCloud.NodeAgent's ci.yml calls it with nodeagent_ref
+#   - DeCloud.Shared's ci.yml calls it with shared_ref
+# A ref left empty means "that repository's default branch", which is what the
+# other repos build against today (Shared is consumed as source at HEAD).
+#
+# The stack is the same one developers run locally: fresh keys, empty database,
+# a local Anvil chain. No secrets are needed or used.
+
+name: stack-tests
+
+on:
+  workflow_call:
+    inputs:
+      orchestrator_ref:
+        type: string
+        default: ''
+      nodeagent_ref:
+        type: string
+        default: ''
+      shared_ref:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  scenarios:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # The project files expect the three repositories side by side, with
+      # Shared in a folder named Decloud.Shared (lowercase c).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bekirmfr/DeCloud.Orchestrator
+          ref: ${{ inputs.orchestrator_ref }}
+          path: DeCloud.Orchestrator
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bekirmfr/DeCloud.NodeAgent
+          ref: ${{ inputs.nodeagent_ref }}
+          path: DeCloud.NodeAgent
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bekirmfr/DeCloud.Shared
+          ref: ${{ inputs.shared_ref }}
+          path: Decloud.Shared
+          persist-credentials: false
+
+      - name: Commits under test
+        run: |
+          for r in DeCloud.Orchestrator DeCloud.NodeAgent Decloud.Shared; do
+            echo "$r $(git -C "$r" rev-parse --short HEAD)"
+          done
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Start the stack
+        run: DeCloud.Orchestrator/dev/decloud-dev up
+
+      - name: Scenario tests
+        run: DeCloud.Orchestrator/dev/decloud-dev test
+
+      - name: Stack logs (on failure)
+        if: failure()
+        run: DeCloud.Orchestrator/dev/decloud-dev logs || true
+
+      - name: Stop the stack
+        if: always()
+        run: DeCloud.Orchestrator/dev/decloud-dev down || true
