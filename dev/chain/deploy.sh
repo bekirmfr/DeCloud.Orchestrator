@@ -35,9 +35,11 @@ if ! cast rpc --rpc-url "$RPC_URL" anvil_nodeInfo >/dev/null 2>&1; then
 fi
 CHAIN_ID="$(cast chain-id --rpc-url "$RPC_URL")"
 
-# Fund the deployer with test ETH (Anvil-only RPC; 1000 ETH).
+# Fund the deployer, and the orchestrator, which pays the gas of settlements,
+# with test ETH (Anvil-only RPC; 1000 ETH each).
 DEPLOYER_ADDRESS="$(cast wallet address "$DEPLOYER_PRIVATE_KEY")"
 cast rpc --rpc-url "$RPC_URL" anvil_setBalance "$DEPLOYER_ADDRESS" 0x3635c9adc5dea00000 >/dev/null
+cast rpc --rpc-url "$RPC_URL" anvil_setBalance "$ORCHESTRATOR_ADDRESS" 0x3635c9adc5dea00000 >/dev/null
 
 # ── 2. Dependencies (pinned, fetched once into the git-ignored lib/) ─────────
 cd "$HERE"
