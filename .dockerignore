@@ -1,0 +1,24 @@
+# Keep the build context to what the image needs, and keep machine-local
+# files out of it: an image must never pick up a developer's local settings.
+.git
+**/bin
+**/obj
+**/node_modules
+**/.vs
+**/.vscode
+**/.idea
+**/*.user
+src/Orchestrator/wwwroot/dist
+src/Orchestrator/wwwroot/dist-app
+**/appsettings.Development.json
+**/appsettings.Production.json
+**/appsettings.*.local.json
+**/secrets.json
+**/*.env
+**/.env*
+!**/.env.production
+install.env
+docs/
+tests/
+tools/
+dev/
