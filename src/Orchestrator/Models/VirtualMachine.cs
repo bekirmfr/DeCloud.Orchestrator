@@ -657,5 +657,20 @@ public record VmSummaryDto(
 
 public record VmDetailResponse(
     VirtualMachine Vm,
-    Node? HostNode
+    HostNodeSummary? HostNode
 );
+
+/// <summary>
+/// What a tenant may see about the node hosting their VM. Deliberately not the
+/// Node record itself: that carries the node's credential hash, token id,
+/// operator wallet, obligations and other operator-side state.
+/// </summary>
+public record HostNodeSummary(
+    string Id,
+    string Name,
+    string? Country,
+    string? Region)
+{
+    public static HostNodeSummary From(Node node) =>
+        new(node.Id, node.Name, node.Locality?.Country, node.Locality?.Region);
+}

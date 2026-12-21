@@ -129,7 +129,7 @@ public class VmsController : ControllerBase
             hostNode = await _dataStore.GetNodeAsync(vm.NodeId);
         }
 
-        return Ok(ApiResponse<VmDetailResponse>.Ok(new VmDetailResponse(vm, hostNode)));
+        return Ok(ApiResponse<VmDetailResponse>.Ok(new VmDetailResponse(vm, hostNode is null ? null : HostNodeSummary.From(hostNode))));
     }
 
     /// <summary>
