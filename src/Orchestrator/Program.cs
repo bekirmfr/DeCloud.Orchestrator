@@ -197,6 +197,8 @@ builder.Services.AddSingleton<SystemVmTemplateSeeder>();
 builder.Services.AddHttpClient<SystemVmTemplateSeeder>()
     .ConfigureHttpClient(c => c.Timeout = TimeSpan.FromSeconds(30));
 builder.Services.AddSingleton<BinaryReleaseResolver>();
+// Seeds relay/dht/blockstore templates in the background, retrying until GitHub answers.
+builder.Services.AddHostedService<SystemVmTemplateSeedingService>();
 builder.Services.AddHttpClient("github-releases");
 
 
@@ -696,7 +698,8 @@ using (var scope = app.Services.CreateScope())
     catch (Exception ex)
     {
         logger.LogError(ex, "Failed to seed marketplace templates on startup");
-        // Don't fail startup - templates can be manually seeded via API
+        // Don't fail startup. Tenant templates are retried on the next start;
+        // system VM templates are seeded by SystemVmTemplateSeedingService.
     }
 }
 
