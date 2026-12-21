@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# =============================================================================
+# decloud-dev: start, inspect and stop the local DeCloud test stack.
+#
+#   dev/decloud-dev up       fresh stack: new keys, empty database, new chain,
+#                            contracts deployed, two simulated nodes evaluated
+#                            and ready for VMs
+#   dev/decloud-dev status   containers and nodes as the orchestrator sees them
+#   dev/decloud-dev logs [service...]
+#   dev/decloud-dev down     stop and delete everything, including the keys
+#
+# Every `up` starts from nothing. The keys and JWT secret are generated here,
+# kept only in dev/.run/stack.env (mode 600, ignored by git) and thrown away by
+# the next `up` or `down`. Nothing reads your own settings or user-secrets.
+#
+# Needs: docker with compose v2.20+, curl, openssl. The three repositories
+# side by side (see dev/README.md).
+# =============================================================================
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RUN_DIR="$HERE/.run"
+ENV_FILE="$RUN_DIR/stack.env"
+ORCH_URL="http://127.0.0.1:5050"
+NODE_PORTS=(5101 5102)
+
+compose() { docker compose -f "$HERE/compose.yml" --env-file "$ENV_FILE" "$@"; }
+say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
+die() { printf 'decloud-dev: %s\n' "$*" >&2; exit 1; }
+
+check_layout() {
+    local root; root="$(cd "$HERE/../.." && pwd)"
+    [ -f "$root/Decloud.Shared/DeCloud.Shared.csproj" ] \
+        || die "expected DeCloud.Shared cloned at $root/Decloud.Shared (folder name with lowercase c)"
+    [ -f "$root/DeCloud.NodeAgent/tests/DeCloud.NodeAgent.SimHost/Dockerfile" ] \
+        || die "expected DeCloud.NodeAgent at $root/DeCloud.NodeAgent, with tests/DeCloud.NodeAgent.SimHost"
+    command -v openssl >/dev/null || die "openssl is required"
+    command -v curl >/dev/null || die "curl is required"
+}
+
+new_key() { echo "0x$(openssl rand -hex 32)"; }
+
+write_fresh_env() {
+    rm -rf "$RUN_DIR"
+    (umask 077; mkdir -p "$RUN_DIR"; cat > "$ENV_FILE" <<EOF
+# Throwaway values for one run of the local stack. Regenerated on every 'up'.
+JWT_KEY=$(openssl rand -hex 32)
+DEPLOYER_PRIVATE_KEY=$(new_key)
+ORCHESTRATOR_PRIVATE_KEY=$(new_key)
+NODE1_PRIVATE_KEY=$(new_key)
+NODE2_PRIVATE_KEY=$(new_key)
+EOF
+    )
+}
+
+# wait_for <seconds> <description> <command...>: run the check until it passes.
+wait_for() {
+    local limit="$1" what="$2"; shift 2
+    local start=$SECONDS
+    until "$@"; do
+        (( SECONDS - start < limit )) || die "timed out after ${limit}s waiting for $what (try: dev/decloud-dev logs)"
+        sleep 2
+    done
+}
+
+nodes_json() { curl -fsS "$ORCH_URL/api/nodes/search" 2>/dev/null; }
+# Registered and online (nodes without obligations are listed too).
+nodes_registered() { local j; j="$(nodes_json)" && [ "$(grep -o '"operatorName":"sim-node-[12]"' <<<"$j" | sort -u | wc -l)" -eq 2 ]; }
+# Listed only once every obligation is Active; schedulingReady once logged in.
+nodes_ready() { local j; j="$(nodes_json)" && [ "$(grep -o '"schedulingReady":true' <<<"$j" | wc -l)" -eq 2 ]; }
+
+cmd_up() {
+    check_layout
+    say "Removing any previous stack"
+    [ -f "$ENV_FILE" ] && compose down -v --remove-orphans >/dev/null 2>&1 || true
+    write_fresh_env
+
+    say "Building and starting (first build takes a few minutes)"
+    compose up -d --build --wait mongo anvil orchestrator node-1 node-2
+
+    say "Waiting for both simulated nodes to register"
+    wait_for 180 "node registration" nodes_registered
+
+    say "Evaluating the nodes (what 'decloud evaluate' does)"
+    for port in "${NODE_PORTS[@]}"; do
+        curl -fsS -o /dev/null -X POST -H 'Content-Type: application/json' -d '{}' \
+            "http://127.0.0.1:$port/api/orchestrator/evaluate" \
+            || die "evaluate failed on node port $port"
+    done
+
+    say "Waiting for system VMs and login"
+    wait_for 300 "nodes to become scheduling-ready" nodes_ready
+
+    . "$RUN_DIR/deployed.env"
+    cat <<EOF
+
+DeCloud local stack is up.
+  Orchestrator  $ORCH_URL   (health: $ORCH_URL/health)
+  Nodes         sim-node-1 http://127.0.0.1:5101   sim-node-2 http://127.0.0.1:5102
+  Chain         http://127.0.0.1:8545 (Anvil, chain $CHAIN_ID)
+  MockUSDC      $USDC_ADDRESS
+  Escrow        $ESCROW_ADDRESS
+  Throwaway keys and secrets: dev/.run/stack.env
+
+Stop and delete everything: dev/decloud-dev down
+EOF
+}
+
+cmd_status() {
+    [ -f "$ENV_FILE" ] || die "no stack (run: dev/decloud-dev up)"
+    compose ps
+    echo
+    nodes_json | sed 's/},{/},\n{/g' || echo "orchestrator not reachable at $ORCH_URL"
+    echo
+}
+
+cmd_logs() {
+    [ -f "$ENV_FILE" ] || die "no stack (run: dev/decloud-dev up)"
+    compose logs --no-color "$@"
+}
+
+cmd_down() {
+    if [ -f "$ENV_FILE" ]; then
+        compose down -v --remove-orphans
+    fi
+    rm -rf "$RUN_DIR"
+    say "Stack and throwaway keys removed"
+}
+
+case "${1:-}" in
+    up)     cmd_up ;;
+    status) cmd_status ;;
+    logs)   shift; cmd_logs "$@" ;;
+    down)   cmd_down ;;
+    *)      sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

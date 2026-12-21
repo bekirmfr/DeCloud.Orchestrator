@@ -18,13 +18,59 @@ work/
   Decloud.Shared/
 ```
 
+## Quick start
+
+Needs Docker (with compose v2.20 or newer), `curl` and `openssl`. On Windows, run it
+from WSL.
+
+```bash
+dev/decloud-dev up       # build, start, deploy, register and evaluate two nodes
+dev/decloud-dev status   # containers, and the nodes as the orchestrator lists them
+dev/decloud-dev logs orchestrator node-1
+dev/decloud-dev down     # stop and delete everything, keys included
+```
+
+`up` always starts from nothing and ends when both simulated nodes are scheduling-ready.
+The first run builds three images and takes a few minutes; later runs take about a minute.
+
+| Service | Address (this machine only) | What it is |
+|---|---|---|
+| orchestrator | http://127.0.0.1:5050 | this repository, built from your working copy |
+| node-1, node-2 | http://127.0.0.1:5101, :5102 | the real NodeAgent with fake VMs, built from `../DeCloud.NodeAgent` (`tests/DeCloud.NodeAgent.SimHost`) |
+| anvil | http://127.0.0.1:8545 | local chain, id 80002 |
+| mongo | (internal) | empty on every start, kept in memory |
+
+## What is real and what is not
+
+Real: the Orchestrator, the NodeAgent code (registration with a signed declaration,
+heartbeats, login, obligations, system templates, artifact downloads), MongoDB, and the
+real `DeCloudEscrow` contract on a local chain. The system templates and DHT binary come
+from DeCloud.Builds on GitHub, verified as in production, so `up` needs internet access.
+
+Simulated: VMs (they "boot" in a few seconds and report ready), node hardware, and all
+host networking. Simulated nodes only take the DHT obligation; Relay and BlockStore need
+real VMs. See `tests/DeCloud.NodeAgent.SimHost/README.md` in the NodeAgent repository.
+
+## Safety
+
+- Every `up` generates new keys (orchestrator wallet, deployer, both node operators) and
+  a new JWT secret into `dev/.run/stack.env` (mode 600, ignored by git). `down` deletes it.
+- Nothing reads your `appsettings.*.json`, user-secrets or `install.env`; the images do not
+  contain them (`.dockerignore`).
+- The orchestrator only talks to the local chain; ingress and Cloudflare are off.
+- `deploy.sh` refuses any chain that is not Anvil.
+- A plain `docker compose up` without the script refuses to start (missing keys).
+
 ## Pieces
 
 | Path | What it is |
 |---|---|
+| `decloud-dev` | the script above |
+| `compose.yml` | the stack; start it through `decloud-dev`, which supplies the keys |
 | `chain/` | Foundry project that deploys a test-only `MockUSDC` and the real `contracts/DeCloudEscrow.sol` to a local Anvil chain. `chain/deploy.sh` refuses any RPC endpoint that is not Anvil. |
+| `chain/Dockerfile` | the `anvil` and `deploy` image: Foundry, solc and OpenZeppelin pinned by SHA-256, nothing downloaded at run time (amd64 only) |
 
-More pieces (compose stack, simulated nodes, scenario tests) follow in later changes.
+Scenario tests and CI follow in later changes.
 
 ## Deploying the contracts by hand
 
