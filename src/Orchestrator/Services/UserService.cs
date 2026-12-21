@@ -1,5 +1,6 @@
 using Microsoft.IdentityModel.Tokens;
 using Nethereum.Signer;
+using Nethereum.Siwe.Core;
 using Nethereum.Util;
 using Orchestrator.Interfaces;
 using Orchestrator.Models;
@@ -297,23 +298,21 @@ public class UserService : IUserService
                     return null;
                 }
 
-                // 2. The recovered address must appear in the signed message.
-                if (!request.Message.Contains(recovered, StringComparison.OrdinalIgnoreCase))
+                // 2. Parse the EIP-4361 message and check it was written for this
+                //    service, this chain and this moment. Without this, a message a
+                //    user signed on another site (carrying a nonce that site fetched
+                //    from us) would log them in here.
+                var siwe = ParseSiweMessage(request.Message);
+                var problem = CheckSiweMessage(siwe, recovered, DateTime.UtcNow);
+                if (problem is not null)
                 {
-                    _logger.LogWarning("Recovered address not present in signed message");
+                    _logger.LogWarning("Wallet sign-in rejected: {Problem}", problem);
                     return null;
                 }
 
                 // 3. Consume the single-use nonce. This is the replay defense:
                 //    a captured (message, signature) pair cannot be reused.
-                var nonceMatch = System.Text.RegularExpressions.Regex.Match(
-                    request.Message, @"Nonce:\s*(\S+)");
-                if (!nonceMatch.Success)
-                {
-                    _logger.LogWarning("Signed message has no Nonce field");
-                    return null;
-                }
-                if (!await _nonceStore.ConsumeAsync(nonceMatch.Groups[1].Value))
+                if (!await _nonceStore.ConsumeAsync(siwe!.Nonce))
                 {
                     _logger.LogWarning("Nonce missing, expired, or already used (possible replay)");
                     return null;
@@ -409,6 +408,65 @@ public class UserService : IUserService
     // =====================================================
     // PRIVATE HELPERS
     // =====================================================
+
+    /// <summary>How far a SIWE "Issued At" may be from the server clock.</summary>
+    private static readonly TimeSpan SiweClockSkew = TimeSpan.FromMinutes(5);
+
+    private static SiweMessage? ParseSiweMessage(string message)
+    {
+        try { return SiweMessageParser.Parse(message); }
+        catch { return null; }
+    }
+
+    /// <summary>
+    /// EIP-4361 checks: returns null when the message is acceptable, otherwise the
+    /// reason. Domains come from Auth:SiweDomains (the hosts the web app is served
+    /// from, e.g. "decloud.stackfi.tech"); none configured means no wallet sign-in.
+    /// </summary>
+    private string? CheckSiweMessage(SiweMessage? siwe, string recovered, DateTime nowUtc)
+    {
+        if (siwe is null || !siwe.HasRequiredFields())
+            return "not a valid EIP-4361 message";
+
+        if (!string.Equals(siwe.Address, recovered, StringComparison.OrdinalIgnoreCase))
+            return "message address is not the signer";
+
+        if (siwe.Version != "1")
+            return $"unsupported SIWE version '{siwe.Version}'";
+
+        var allowedDomains = _configuration.GetSection("Auth:SiweDomains").Get<string[]>() ?? [];
+        if (allowedDomains.Length == 0)
+            return "no Auth:SiweDomains configured";
+        if (!allowedDomains.Contains(siwe.Domain, StringComparer.OrdinalIgnoreCase))
+            return $"message was signed for domain '{siwe.Domain}'";
+
+        if (!System.Uri.TryCreate(siwe.Uri, UriKind.Absolute, out var uri) ||
+            !string.Equals(uri.Authority, siwe.Domain, StringComparison.OrdinalIgnoreCase))
+            return $"URI '{siwe.Uri}' does not belong to domain '{siwe.Domain}'";
+
+        var chainId = _configuration.GetValue<long>("Payment:ChainId");
+        if (siwe.ChainId != chainId.ToString())
+            return $"message is for chain {siwe.ChainId}, this service uses {chainId}";
+
+        if (!DateTime.TryParse(siwe.IssuedAt, null,
+                System.Globalization.DateTimeStyles.AdjustToUniversal, out var issuedAt) ||
+            issuedAt > nowUtc + SiweClockSkew || issuedAt < nowUtc - SiweClockSkew)
+            return $"Issued At '{siwe.IssuedAt}' is not current";
+
+        if (!string.IsNullOrEmpty(siwe.ExpirationTime) &&
+            (!DateTime.TryParse(siwe.ExpirationTime, null,
+                System.Globalization.DateTimeStyles.AdjustToUniversal, out var expires) ||
+             expires <= nowUtc))
+            return "message has expired";
+
+        if (!string.IsNullOrEmpty(siwe.NotBefore) &&
+            (!DateTime.TryParse(siwe.NotBefore, null,
+                System.Globalization.DateTimeStyles.AdjustToUniversal, out var notBefore) ||
+             notBefore > nowUtc))
+            return "message is not valid yet";
+
+        return null;
+    }
 
     /// <summary>
     /// Check if signature is a mock/test signature (dev mode only)
