@@ -627,15 +627,12 @@ public class VmLifecycleManager : IVmLifecycleManager
                 return;
             }
 
-            // Record template fee as usage with the template author's wallet as the "node" (recipient).
-            // 85% goes to author, 15% platform fee — same split as VM billing.
-            var success = await settlementService.RecordUsageAsync(
+            // Owed to the author, minus the platform fee: same split as VM billing.
+            var success = await settlementService.RecordTemplateFeeAsync(
                 userId: vm.OwnerId,
                 vmId: vm.Id,
-                nodeId: template.AuthorRevenueWallet,
-                amount: template.TemplatePrice,
-                periodStart: DateTime.UtcNow,
-                periodEnd: DateTime.UtcNow);
+                authorWallet: template.AuthorRevenueWallet,
+                amount: template.TemplatePrice);
 
             if (success)
             {

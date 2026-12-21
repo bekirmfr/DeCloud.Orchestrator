@@ -15,6 +15,13 @@ public class VmBillingInfo
     public decimal HourlyRateCrypto { get; set; }
 
     /// <summary>
+    /// What <see cref="HourlyRateCrypto"/> is made of, stamped together with it
+    /// when the VM is scheduled. Null for VMs scheduled before this existed;
+    /// their charges carry no split.
+    /// </summary>
+    public CostSplit? HourlyRateSplit { get; set; }
+
+    /// <summary>
     /// Cryptocurrency symbol (e.g., "USDC")
     /// </summary>
     public string CryptoSymbol { get; set; } = "USDC";
@@ -48,6 +55,37 @@ public class VmBillingInfo
     /// name is preserved for MongoDB document compatibility.
     /// </summary>
     public TimeSpan VerifiedRuntime { get; set; }
+}
+
+/// <summary>
+/// An amount of money split by resource. <see cref="Total"/> is always the sum
+/// of the parts, so a split can never disagree with its total.
+/// </summary>
+public sealed class CostSplit
+{
+    // Far below the 6 decimals USDC settles in; keeps the stored numbers short.
+    private const int Decimals = 12;
+
+    public decimal Cpu { get; set; }
+    public decimal Memory { get; set; }
+    public decimal Storage { get; set; }
+    public decimal Bandwidth { get; set; }
+    public decimal Gpu { get; set; }
+    public decimal Replication { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnore]
+    public decimal Total => Cpu + Memory + Storage + Bandwidth + Gpu + Replication;
+
+    /// <summary>This hourly rate charged for <paramref name="hours"/>.</summary>
+    public CostSplit ForHours(decimal hours) => new()
+    {
+        Cpu = Math.Round(Cpu * hours, Decimals),
+        Memory = Math.Round(Memory * hours, Decimals),
+        Storage = Math.Round(Storage * hours, Decimals),
+        Bandwidth = Math.Round(Bandwidth * hours, Decimals),
+        Gpu = Math.Round(Gpu * hours, Decimals),
+        Replication = Math.Round(Replication * hours, Decimals)
+    };
 }
 
 public class BillingEvent

@@ -17,28 +17,35 @@ public interface ISettlementService
     // ═══════════════════════════════════════════════════════════════════════════
 
     /// <summary>
-    /// Record VM usage for billing.
-    /// Creates an unpaid usage record that will be settled on-chain later.
+    /// Record a charge for running a VM, owed to the host node's operator.
+    /// Creates an unpaid ledger row that is settled on-chain later.
     /// </summary>
     /// <param name="userId">User ID</param>
     /// <param name="vmId">VM ID</param>
-    /// <param name="nodeId">Node operator ID</param>
+    /// <param name="nodeId">Host node ID</param>
     /// <param name="amount">Cost in USDC</param>
+    /// <param name="split">What <paramref name="amount"/> is made of; must add up to it. Null when unknown.</param>
     /// <param name="periodStart">Usage period start</param>
     /// <param name="periodEnd">Usage period end</param>
     /// <returns>True if usage was recorded.</returns>
-    Task<bool> RecordUsageAsync(
+    Task<bool> RecordComputeUsageAsync(
         string userId,
         string vmId,
         string nodeId,
         decimal amount,
+        CostSplit? split,
         DateTime periodStart,
         DateTime periodEnd);
 
     /// <summary>
-    /// Record batch usage for multiple VMs
+    /// Record the one-time fee for deploying a paid template, owed to the
+    /// template author's revenue wallet.
     /// </summary>
-    Task<int> RecordBatchUsageAsync(IEnumerable<UsageRecordRequest> usageRequests);
+    Task<bool> RecordTemplateFeeAsync(
+        string userId,
+        string vmId,
+        string authorWallet,
+        decimal amount);
 
     // ═══════════════════════════════════════════════════════════════════════════
     // USAGE QUERIES

@@ -346,7 +346,11 @@ public class BillingService : BackgroundService
             return;
         }
 
-        var cost = hourlyRate * (decimal)billingPeriod.TotalHours;
+        // With a stored split the charge is the sum of its parts, so the parts
+        // recorded below always add up to exactly what the tenant pays.
+        var billedHours = (decimal)billingPeriod.TotalHours;
+        var split = vm.BillingInfo.HourlyRateSplit?.ForHours(billedHours);
+        var cost = split?.Total ?? hourlyRate * billedHours;
 
         if (cost < MinimumBillableCost && evt.Trigger != BillingTrigger.VmStop)
         {
@@ -409,11 +413,12 @@ public class BillingService : BackgroundService
 
         await _dataStore.SaveVmAsync(vm);
 
-        var success = await _settlementService.RecordUsageAsync(
+        var success = await _settlementService.RecordComputeUsageAsync(
             userId: vm.OwnerId!,
             vmId: vm.Id,
             nodeId: vm.NodeId!,
             amount: cost,
+            split: split,
             periodStart: currentPeriodStart,
             periodEnd: now);
 
