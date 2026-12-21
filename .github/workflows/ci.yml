@@ -1,0 +1,24 @@
+# CI for DeCloud.Orchestrator: run the stack tests on every pull request and
+# on every push to master. The stack tests build this repository (Docker
+# image), the NodeAgent and Shared at their default branches, start the
+# throwaway stack and run tests/DeCloud.Scenarios. See stack-tests.yml.
+
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  stack-tests:
+    uses: ./.github/workflows/stack-tests.yml
+    with:
+      orchestrator_ref: ${{ github.sha }}

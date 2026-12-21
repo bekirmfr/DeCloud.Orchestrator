@@ -45,31 +45,42 @@ public sealed class Tenant
     /// <summary>Sign-In With Ethereum (EIP-4361), as the web app's wallet login does.</summary>
     public async Task SignInAsync()
     {
+        var response = await TrySignInAsync();
+        var body = await ReadAsync(response, "sign-in");
+        AccessToken = body.GetProperty("data").GetProperty("accessToken").GetString();
+        Assert.False(string.IsNullOrEmpty(AccessToken), "sign-in returned no access token");
+    }
+
+    /// <summary>
+    /// Send a SIWE sign-in and return the raw response. The defaults are what the
+    /// web app sends; tests override one field to check the server refuses it.
+    /// </summary>
+    public async Task<HttpResponseMessage> TrySignInAsync(
+        string? domain = null, string? uri = null, long? chainId = null, DateTime? issuedAt = null)
+    {
         using var http = _stack.NewClient();
         var nonceResponse = await http.GetFromJsonAsync<JsonElement>("/api/auth/nonce", Stack.Json);
         var nonce = nonceResponse.GetProperty("data").GetProperty("nonce").GetString()!;
 
-        var host = _stack.OrchestratorUrl.Authority;
+        domain ??= _stack.OrchestratorUrl.Authority;
+        uri ??= $"{_stack.OrchestratorUrl.Scheme}://{domain}";
         var message =
-            $"{host} wants you to sign in with your Ethereum account:\n" +
+            $"{domain} wants you to sign in with your Ethereum account:\n" +
             $"{Address}\n\n" +
             "Sign in to DeCloud (scenario test)\n\n" +
-            $"URI: {_stack.OrchestratorUrl.GetLeftPart(UriPartial.Authority)}\n" +
+            $"URI: {uri}\n" +
             "Version: 1\n" +
-            $"Chain ID: {_stack.ChainId}\n" +
+            $"Chain ID: {chainId ?? _stack.ChainId}\n" +
             $"Nonce: {nonce}\n" +
-            $"Issued At: {DateTime.UtcNow:yyyy-MM-ddTHH:mm:ss.fffZ}";
+            $"Issued At: {issuedAt ?? DateTime.UtcNow:yyyy-MM-ddTHH:mm:ss.fffZ}";
 
-        var response = await http.PostAsJsonAsync("/api/auth/wallet", new
+        return await http.PostAsJsonAsync("/api/auth/wallet", new
         {
             walletAddress = Address,
             message,
             signature = Sign(message),
             timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
         });
-        var body = await ReadAsync(response, "sign-in");
-        AccessToken = body.GetProperty("data").GetProperty("accessToken").GetString();
-        Assert.False(string.IsNullOrEmpty(AccessToken), "sign-in returned no access token");
     }
 
     /// <summary>Accept the current Terms of Service, as tos.js does.</summary>

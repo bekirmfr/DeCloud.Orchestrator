@@ -130,6 +130,9 @@ services:
       Urls: http://0.0.0.0:5000
       ConnectionStrings__MongoDB: mongodb://mongo:27017/decloud_dev
       Jwt__Key: ${JWT_KEY:?start the stack with dev/decloud-dev up}
+      # Wallet sign-in is accepted only for the address the stack is reached at.
+      Auth__SiweDomains__0: 127.0.0.1:5050
+      Auth__SiweDomains__1: localhost:5050
       OrchestratorClient__BaseUrl: http://172.31.250.10:5000
       # Local chain only (contract addresses: see entrypoint)
       Payment__RpcUrl: http://anvil:8545
