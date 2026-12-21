@@ -5,6 +5,8 @@
 #   dev/decloud-dev up       fresh stack: new keys, empty database, new chain,
 #                            contracts deployed, two simulated nodes evaluated
 #                            and ready for VMs
+#   dev/decloud-dev test     run the scenario tests (tests/DeCloud.Scenarios)
+#                            against the running stack; extra args go to dotnet test
 #   dev/decloud-dev status   containers and nodes as the orchestrator sees them
 #   dev/decloud-dev logs [service...]
 #   dev/decloud-dev down     stop and delete everything, including the keys
@@ -13,8 +15,8 @@
 # kept only in dev/.run/stack.env (mode 600, ignored by git) and thrown away by
 # the next `up` or `down`. Nothing reads your own settings or user-secrets.
 #
-# Needs: docker with compose v2.20+, curl, openssl. The three repositories
-# side by side (see dev/README.md).
+# Needs: docker with compose v2.20+, curl, openssl, and the .NET 8 SDK for
+# `test`. The three repositories side by side (see dev/README.md).
 # =============================================================================
 set -euo pipefail
 
@@ -106,6 +108,13 @@ Stop and delete everything: dev/decloud-dev down
 EOF
 }
 
+cmd_test() {
+    [ -f "$ENV_FILE" ] || die "no stack (run: dev/decloud-dev up)"
+    command -v dotnet >/dev/null || die "the .NET 8 SDK is required for the scenario tests"
+    DECLOUD_URL="$ORCH_URL" DECLOUD_RPC="http://127.0.0.1:8545" \
+        dotnet test "$HERE/../tests/DeCloud.Scenarios" --logger "console;verbosity=normal" "$@"
+}
+
 cmd_status() {
     [ -f "$ENV_FILE" ] || die "no stack (run: dev/decloud-dev up)"
     compose ps
@@ -129,8 +138,9 @@ cmd_down() {
 
 case "${1:-}" in
     up)     cmd_up ;;
+    test)   shift; cmd_test "$@" ;;
     status) cmd_status ;;
     logs)   shift; cmd_logs "$@" ;;
     down)   cmd_down ;;
-    *)      sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+    *)      sed -n '3,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

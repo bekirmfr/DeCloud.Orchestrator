@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    End-to-end scenario tests against a RUNNING local stack (dev/decloud-dev up).
+    Black box: they talk to the orchestrator over HTTP and to the local chain over
+    JSON-RPC, exactly like a tenant's browser and wallet would. They reference only
+    DeCloud.Shared (the API contract), never the Orchestrator project.
+
+    Deliberately not in Orchestrator.sln: they need the stack, so a plain
+    `dotnet test` of the solution must not pick them up. Run: dev/decloud-dev test
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <!-- Same Nethereum version as the Orchestrator. -->
+    <PackageReference Include="Nethereum.Web3" Version="5.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\Decloud.Shared\DeCloud.Shared.csproj" />
+  </ItemGroup>
+
+</Project>

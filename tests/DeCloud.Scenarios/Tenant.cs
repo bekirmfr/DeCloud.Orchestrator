@@ -1,0 +1,144 @@
+using System.Net.Http.Json;
+using System.Numerics;
+using System.Text.Json;
+using Nethereum.Hex.HexTypes;
+using Nethereum.Signer;
+using Nethereum.Web3;
+using Nethereum.Web3.Accounts;
+using Xunit;
+
+namespace DeCloud.Scenarios;
+
+/// <summary>
+/// A tenant with a brand-new throwaway wallet, doing what the web app and the
+/// wallet do: Sign-In With Ethereum, ToS acceptance, USDC deposit into the escrow.
+/// </summary>
+public sealed class Tenant
+{
+    // Minimal ABIs: only the calls a tenant's wallet makes.
+    private const string UsdcAbi = """
+        [{"type":"function","name":"faucet","stateMutability":"nonpayable","inputs":[{"name":"to","type":"address"},{"name":"amount","type":"uint256"}],"outputs":[]},
+         {"type":"function","name":"approve","stateMutability":"nonpayable","inputs":[{"name":"spender","type":"address"},{"name":"amount","type":"uint256"}],"outputs":[{"type":"bool"}]}]
+        """;
+    private const string EscrowAbi = """
+        [{"type":"function","name":"deposit","stateMutability":"nonpayable","inputs":[{"name":"amount","type":"uint256"}],"outputs":[]}]
+        """;
+
+    private static readonly HexBigInteger Gas = new(500_000);
+
+    private readonly Stack _stack;
+    private readonly EthECKey _key = EthECKey.GenerateKey();
+    private readonly Web3 _web3;
+
+    public string Address { get; }
+    public string? AccessToken { get; private set; }
+
+    public Tenant(Stack stack)
+    {
+        _stack = stack;
+        Address = _key.GetPublicAddress(); // EIP-55 checksummed
+        _web3 = new Web3(new Account(_key, stack.ChainId), stack.RpcUrl);
+    }
+
+    public HttpClient Api() => _stack.NewClient(AccessToken);
+
+    /// <summary>Sign-In With Ethereum (EIP-4361), as the web app's wallet login does.</summary>
+    public async Task SignInAsync()
+    {
+        using var http = _stack.NewClient();
+        var nonceResponse = await http.GetFromJsonAsync<JsonElement>("/api/auth/nonce", Stack.Json);
+        var nonce = nonceResponse.GetProperty("data").GetProperty("nonce").GetString()!;
+
+        var host = _stack.OrchestratorUrl.Authority;
+        var message =
+            $"{host} wants you to sign in with your Ethereum account:\n" +
+            $"{Address}\n\n" +
+            "Sign in to DeCloud (scenario test)\n\n" +
+            $"URI: {_stack.OrchestratorUrl.GetLeftPart(UriPartial.Authority)}\n" +
+            "Version: 1\n" +
+            $"Chain ID: {_stack.ChainId}\n" +
+            $"Nonce: {nonce}\n" +
+            $"Issued At: {DateTime.UtcNow:yyyy-MM-ddTHH:mm:ss.fffZ}";
+
+        var response = await http.PostAsJsonAsync("/api/auth/wallet", new
+        {
+            walletAddress = Address,
+            message,
+            signature = Sign(message),
+            timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+        });
+        var body = await ReadAsync(response, "sign-in");
+        AccessToken = body.GetProperty("data").GetProperty("accessToken").GetString();
+        Assert.False(string.IsNullOrEmpty(AccessToken), "sign-in returned no access token");
+    }
+
+    /// <summary>Accept the current Terms of Service, as tos.js does.</summary>
+    public async Task AcceptTosAsync()
+    {
+        using var http = Api();
+        var tos = (await http.GetFromJsonAsync<JsonElement>("/api/tos", Stack.Json)).GetProperty("data");
+        var version = tos.GetProperty("version").GetString()!;
+        var hash = tos.GetProperty("hash").GetString()!;
+        var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        var message =
+            "DeCloud Terms of Service Acceptance\n" +
+            $"Wallet: {Address}\n" +
+            $"Version: {version}\n" +
+            $"Hash: {hash}\n" +
+            $"Timestamp: {timestamp}";
+
+        var response = await http.PostAsJsonAsync("/api/tos/accept",
+            new { version, hash, timestamp, signature = Sign(message) });
+        var body = await ReadAsync(response, "ToS acceptance");
+        Assert.True(body.GetProperty("data").GetProperty("accepted").GetBoolean());
+    }
+
+    /// <summary>
+    /// Get test USDC from the MockUSDC faucet and deposit it into the real escrow
+    /// contract: the same two transactions (approve, deposit) the web app sends.
+    /// </summary>
+    public async Task DepositAsync(decimal usdc)
+    {
+        var amount = new BigInteger(usdc * 1_000_000m); // USDC has 6 decimals
+
+        // Gas money. anvil_setBalance exists only on Anvil (checked by Stack).
+        await _web3.Client.SendRequestAsync<object>("anvil_setBalance", null,
+            Address, "0x" + BigInteger.Pow(10, 21).ToString("x"));
+
+        var usdcContract = _web3.Eth.GetContract(UsdcAbi, _stack.UsdcAddress);
+        var escrow = _web3.Eth.GetContract(EscrowAbi, _stack.EscrowAddress);
+
+        await SendAsync(usdcContract.GetFunction("faucet"), "faucet", Address, amount);
+        await SendAsync(usdcContract.GetFunction("approve"), "approve", _stack.EscrowAddress, amount);
+        await SendAsync(escrow.GetFunction("deposit"), "deposit", amount);
+    }
+
+    public async Task<decimal> GetBalanceAsync()
+    {
+        using var http = Api();
+        var body = await ReadAsync(await http.GetAsync("/api/payment/balance"), "balance");
+        return body.GetProperty("data").GetProperty("balance").GetDecimal();
+    }
+
+    private async Task SendAsync(Nethereum.Contracts.Function function, string what, params object[] args)
+    {
+        var receipt = await function.SendTransactionAndWaitForReceiptAsync(
+            Address, Gas, null, null, args);
+        Assert.True(receipt.Status.Value == 1, $"{what} transaction reverted ({receipt.TransactionHash})");
+    }
+
+    private string Sign(string message) =>
+        new EthereumMessageSigner().EncodeUTF8AndSign(message, _key);
+
+    /// <summary>Read an ApiResponse and fail the test with the server's own error if it was refused.</summary>
+    public static async Task<JsonElement> ReadAsync(HttpResponseMessage response, string what)
+    {
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.IsSuccessStatusCode,
+            $"{what} failed: HTTP {(int)response.StatusCode} {text}");
+        var body = JsonSerializer.Deserialize<JsonElement>(text, Stack.Json);
+        Assert.True(body.GetProperty("success").GetBoolean(), $"{what} failed: {text}");
+        return body;
+    }
+}

@@ -1,0 +1,93 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using Nethereum.Web3;
+using Xunit;
+
+namespace DeCloud.Scenarios;
+
+/// <summary>
+/// The running local stack: orchestrator URL and local chain. Shared by every test
+/// in the collection. Refuses to run against anything that is not the local stack.
+/// </summary>
+public sealed class Stack : IAsyncLifetime
+{
+    public Uri OrchestratorUrl { get; } =
+        new(Environment.GetEnvironmentVariable("DECLOUD_URL") ?? "http://127.0.0.1:5050");
+
+    public string RpcUrl { get; } =
+        Environment.GetEnvironmentVariable("DECLOUD_RPC") ?? "http://127.0.0.1:8545";
+
+    public long ChainId { get; private set; }
+    public string UsdcAddress { get; private set; } = "";
+    public string EscrowAddress { get; private set; } = "";
+
+    public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    public async Task InitializeAsync()
+    {
+        // Fail closed: these tests create wallets, move test funds and create VMs.
+        // They must only ever see the throwaway local stack.
+        if (!OrchestratorUrl.IsLoopback)
+            throw new InvalidOperationException(
+                $"DECLOUD_URL {OrchestratorUrl} is not on this machine. Scenario tests only run against the local stack.");
+
+        var web3 = new Web3(RpcUrl);
+        try
+        {
+            await web3.Client.SendRequestAsync<JsonElement>("anvil_nodeInfo");
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(
+                $"{RpcUrl} is not an Anvil dev chain. Start the stack with dev/decloud-dev up.", ex);
+        }
+
+        using var http = NewClient();
+        var health = await http.GetAsync("/health");
+        if (!health.IsSuccessStatusCode)
+            throw new InvalidOperationException(
+                $"Orchestrator at {OrchestratorUrl} is not healthy ({(int)health.StatusCode}). Start the stack with dev/decloud-dev up.");
+
+        var info = await http.GetFromJsonAsync<JsonElement>("/api/payment/deposit-info", Json);
+        var data = info.GetProperty("data");
+        ChainId = long.Parse(data.GetProperty("chainId").ToString()); // served as a string
+        UsdcAddress = data.GetProperty("usdcTokenAddress").GetString()!;
+        EscrowAddress = data.GetProperty("escrowContractAddress").GetString()!;
+
+        var chainId = (long)(await web3.Eth.ChainId.SendRequestAsync()).Value;
+        if (chainId != ChainId)
+            throw new InvalidOperationException(
+                $"Orchestrator expects chain {ChainId} but {RpcUrl} is chain {chainId}.");
+    }
+
+    public Task DisposeAsync() => Task.CompletedTask;
+
+    public HttpClient NewClient(string? bearer = null)
+    {
+        var http = new HttpClient { BaseAddress = OrchestratorUrl, Timeout = TimeSpan.FromSeconds(30) };
+        if (bearer is not null)
+            http.DefaultRequestHeaders.Authorization = new("Bearer", bearer);
+        return http;
+    }
+
+    /// <summary>
+    /// Re-check a condition until it holds or the time runs out. For state that the
+    /// system reaches on its own schedule (a VM booting, a heartbeat arriving).
+    /// </summary>
+    public static async Task Eventually(string what, TimeSpan timeout, Func<Task<bool>> condition)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (!await condition())
+        {
+            if (DateTime.UtcNow > deadline)
+                throw new TimeoutException($"Timed out after {timeout.TotalSeconds:0}s waiting for {what}.");
+            await Task.Delay(TimeSpan.FromSeconds(2));
+        }
+    }
+}
+
+[CollectionDefinition(Name)]
+public sealed class StackCollection : ICollectionFixture<Stack>
+{
+    public const string Name = "local stack";
+}
