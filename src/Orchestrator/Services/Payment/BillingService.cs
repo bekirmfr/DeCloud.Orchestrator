@@ -361,6 +361,11 @@ public class BillingService : BackgroundService
             return;
         }
 
+        // Read the balance before closing the period. If it cannot be read (the
+        // RPC server is down) this throws and the period simply stays open: "we
+        // don't know" must not be treated as "no money".
+        var balance = await _balanceService.GetAvailableBalanceAsync(vm.OwnerId);
+
         // From here the period is closed: either charged below, or (no funds)
         // deliberately not charged — the balance hold starts a fresh period on
         // resume, as before.
@@ -378,9 +383,7 @@ public class BillingService : BackgroundService
         // BALANCE CHECK
         // ═══════════════════════════════════════════════════════════════════════
 
-        var hasSufficientBalance = await _balanceService.HasSufficientBalanceAsync(vm.OwnerId, cost);
-
-        if (!hasSufficientBalance)
+        if (balance < cost)
         {
             _logger.LogWarning(
                 "⚠️ Insufficient balance for user {UserId}, pausing billing for VM {VmId}",

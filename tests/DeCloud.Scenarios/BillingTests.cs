@@ -29,7 +29,7 @@ public sealed class BillingTests
         List<JsonElement> usage = new();
         await Stack.Eventually("the VM's first usage record", TimeSpan.FromMinutes(3), async () =>
         {
-            usage = await GetUsageAsync(tenant, vmId);
+            usage = await tenant.GetUsageAsync(vmId);
             return usage.Count > 0;
         });
 
@@ -46,9 +46,7 @@ public sealed class BillingTests
         // The charge comes off the tenant's balance.
         Assert.True(await tenant.GetBalanceAsync() < 25m, "balance did not go down");
 
-        using var api = tenant.Api();
-        await Tenant.ReadAsync(await api.DeleteAsync($"/api/vms/{vmId}"), "delete VM");
-        await tenant.WaitForVmAsync(vmId, VmStatus.Deleted, VmTimeout);
+        await tenant.DeleteVmAsync(vmId);
     }
 
     /// <summary>Every compute charge says what it is made of, and the parts are the whole.</summary>
@@ -65,12 +63,5 @@ public sealed class BillingTests
         Assert.True(Part("cpu") > 0m && Part("memory") > 0m && Part("storage") > 0m && Part("bandwidth") > 0m,
             $"a resource was not charged: {split}");
         Assert.Equal(0m, Part("gpu"));
-    }
-
-    private static async Task<List<JsonElement>> GetUsageAsync(Tenant tenant, string vmId)
-    {
-        using var api = tenant.Api();
-        var body = await Tenant.ReadAsync(await api.GetAsync($"/api/payment/usage?vmId={vmId}"), "usage");
-        return body.GetProperty("data").EnumerateArray().ToList();
     }
 }

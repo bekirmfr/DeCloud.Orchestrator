@@ -2,7 +2,6 @@
 // Balance calculation service - completely stateless
 
 using Orchestrator.Models;
-using Orchestrator.Models.Balance;
 
 namespace Orchestrator.Services.Balance;
 
@@ -29,10 +28,4 @@ public interface IBalanceService
     /// Get available balance only (shortcut method)
     /// </summary>
     Task<decimal> GetAvailableBalanceAsync(string userId);
-
-    /// <summary>
-    /// Get balance breakdown for debugging/analytics
-    /// Shows component breakdown: confirmed, pending, unpaid
-    /// </summary>
-    Task<BalanceBreakdown> GetBalanceBreakdownAsync(string userId);
 }

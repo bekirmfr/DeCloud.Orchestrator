@@ -4,7 +4,6 @@
 using Orchestrator.Interfaces;
 using Orchestrator.Interfaces.Blockchain;
 using Orchestrator.Models;
-using Orchestrator.Models.Balance;
 using Orchestrator.Services.Settlement;
 
 namespace Orchestrator.Services.Balance;
@@ -124,46 +123,5 @@ public class BalanceService : IBalanceService
     {
         var balanceInfo = await GetBalanceInfoAsync(userId);
         return balanceInfo.AvailableBalance;
-    }
-
-    /// <summary>
-    /// Get balance breakdown for debugging/analytics
-    /// </summary>
-    public async Task<BalanceBreakdown> GetBalanceBreakdownAsync(string userId)
-    {
-        var user = await _userService.GetUserByIdAsync(userId);
-        if (user == null)
-        {
-            throw new Exception($"User {userId} not found");
-        }
-
-        // Get all components
-        var onChainBalance = await _blockchainService.GetEscrowBalanceAsync(user.WalletAddress);
-        var pendingDeposits = await _blockchainService.GetPendingDepositsAsync(user.WalletAddress);
-        var unpaidUsage = await _settlementService.GetUnpaidUsageAsync(userId);
-        var unpaidRecords = await _settlementService.GetUnpaidUsageRecordsAsync(userId);
-        var currentBlock = await _blockchainService.GetCurrentBlockAsync();
-
-        var pendingAmount = pendingDeposits.Sum(d => d.Amount);
-        // See GetBalanceInfoAsync: pending deposits are already inside the on-chain
-        // balance; subtract them so confirmed and pending don't double-count.
-        var confirmedBalance = Math.Max(0m, onChainBalance - pendingAmount);
-        var availableBalance = confirmedBalance - unpaidUsage;
-        var totalBalance = confirmedBalance + pendingAmount - unpaidUsage;
-
-        return new BalanceBreakdown
-        {
-            UserId = userId,
-            WalletAddress = user.WalletAddress,
-            ConfirmedBalance = confirmedBalance,
-            PendingDeposits = pendingDeposits,
-            PendingDepositsTotal = pendingAmount,
-            UnpaidUsage = unpaidUsage,
-            UnpaidUsageRecordCount = unpaidRecords.Count,
-            AvailableBalance = Math.Max(0, availableBalance),
-            TotalBalance = totalBalance,
-            CalculatedAt = DateTime.UtcNow,
-            BlockNumber = currentBlock
-        };
     }
 }

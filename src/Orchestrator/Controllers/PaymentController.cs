@@ -15,17 +15,20 @@ namespace Orchestrator.Controllers;
 public class PaymentController : ControllerBase
 {
     private readonly DataStore _dataStore;
+    private readonly UsageLedger _ledger;
     private readonly IBalanceService _balanceService;
     private readonly PaymentConfig _paymentConfig;
     private readonly ILogger<PaymentController> _logger;
 
     public PaymentController(
         DataStore dataStore,
+        UsageLedger ledger,
         IBalanceService balanceService,
         PaymentConfig paymentConfig,
         ILogger<PaymentController> logger)
     {
         _dataStore = dataStore;
+        _ledger = ledger;
         _balanceService = balanceService;
         _paymentConfig = paymentConfig;
         _logger = logger;
@@ -80,10 +83,7 @@ public class PaymentController : ControllerBase
             var balanceInfo = await _balanceService.GetBalanceInfoAsync(userId);
 
             // Get recent usage for display
-            var recentUsage = _dataStore.UnsettledUsage.Values
-                .Where(u => u.UserId == userId)
-                .OrderByDescending(u => u.CreatedAt)
-                .Take(10)
+            var recentUsage = (await _ledger.GetHistoryAsync(userId, vmId: null, skip: 0, take: 10))
                 .Select(UsageSummary.From)
                 .ToList();
 
@@ -128,23 +128,17 @@ public class PaymentController : ControllerBase
     /// Get usage history
     /// </summary>
     [HttpGet("usage")]
-    public ActionResult<ApiResponse<List<UsageSummary>>> GetUsageHistory(
+    public async Task<ActionResult<ApiResponse<List<UsageSummary>>>> GetUsageHistory(
         [FromQuery] string? vmId = null,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20)
     {
         var userId = GetUserId();
 
-        var query = _dataStore.UnsettledUsage.Values
-            .Where(u => u.UserId == userId);
+        page = Math.Max(page, 1);
+        pageSize = Math.Clamp(pageSize, 1, 100);
 
-        if (!string.IsNullOrEmpty(vmId))
-            query = query.Where(u => u.VmId == vmId);
-
-        var usage = query
-            .OrderByDescending(u => u.CreatedAt)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
+        var usage = (await _ledger.GetHistoryAsync(userId, vmId, (page - 1) * pageSize, pageSize))
             .Select(UsageSummary.From)
             .ToList();
 
@@ -252,6 +246,9 @@ public record UsageSummary
     public CostSplit? Split { get; init; }
     public TimeSpan Duration { get; init; }
     public DateTime CreatedAt { get; init; }
+    /// <summary>True once the charge is paid on-chain, by <see cref="SettlementTxHash"/>.</summary>
+    public bool Settled { get; init; }
+    public string? SettlementTxHash { get; init; }
 
     public static UsageSummary From(UsageRecord u) => new()
     {
@@ -268,6 +265,8 @@ public record UsageSummary
             Replication = u.ReplicationCost ?? 0m
         },
         Duration = u.Duration,
-        CreatedAt = u.CreatedAt
+        CreatedAt = u.CreatedAt,
+        Settled = u.SettledOnChain,
+        SettlementTxHash = u.SettledOnChain ? u.SettlementTxHash : null
     };
 }

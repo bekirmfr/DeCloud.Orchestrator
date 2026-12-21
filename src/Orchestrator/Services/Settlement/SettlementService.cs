@@ -1,14 +1,15 @@
-﻿using Orchestrator.Interfaces;
+﻿using Nethereum.Util;
+using Orchestrator.Interfaces;
+using Orchestrator.Interfaces.Blockchain;
 using Orchestrator.Models;
 using Orchestrator.Models.Payment;
 using Orchestrator.Persistence;
-using static Orchestrator.Services.Settlement.ISettlementService;
 
 namespace Orchestrator.Services.Settlement;
 
 /// <summary>
-/// Service for managing VM usage tracking and on-chain settlements
-/// CLEAN: No circular dependencies - only depends on DataStore and BlockchainService
+/// Records charges in the ledger and works out what can be settled on-chain.
+/// The settling itself is done by <see cref="OnChainSettlementService"/>.
 /// </summary>
 public class SettlementService : ISettlementService
 {
@@ -16,20 +17,23 @@ public class SettlementService : ISettlementService
     private readonly DataStore _dataStore;
     private readonly IUserService _userService;
     private readonly IWalletBlocklistService _blocklist;
-    private readonly PaymentConfig _paymentConfig;
+    private readonly IBlockchainService _blockchain;
+    private readonly UsageLedger _ledger;
 
     public SettlementService(
         ILogger<SettlementService> logger,
         DataStore dataStore,
         IUserService userService,
         IWalletBlocklistService blocklist,
-        PaymentConfig paymentConfig)
+        IBlockchainService blockchain,
+        UsageLedger ledger)
     {
         _logger = logger;
         _dataStore = dataStore;
         _userService = userService;
         _blocklist = blocklist;
-        _paymentConfig = paymentConfig;
+        _blockchain = blockchain;
+        _ledger = ledger;
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -100,10 +104,11 @@ public class SettlementService : ISettlementService
         if (charge.TotalCost < 0)
             throw new ArgumentException("Amount must be non-negative", nameof(charge));
 
-        charge.PlatformFee = charge.TotalCost * (_paymentConfig.PlatformFeePercent / 100m);
+        // What the contract would take today; replaced by what it did take once settled.
+        charge.PlatformFee = charge.TotalCost * await _blockchain.GetPlatformFeeRatioAsync();
         charge.NodeShare = charge.TotalCost - charge.PlatformFee;
 
-        await _dataStore.SaveUsageRecordAsync(charge);
+        await _ledger.AddAsync(charge);
 
         _logger.LogInformation(
             "Recorded {Kind} charge: VM={VmId}, Amount={Amount}, RecordId={RecordId}",
@@ -116,231 +121,99 @@ public class SettlementService : ISettlementService
     // USAGE QUERIES
     // ═══════════════════════════════════════════════════════════════════════════
 
-    /// <summary>
-    /// Get total unpaid usage for a user
-    /// </summary>
-    public Task<decimal> GetUnpaidUsageAsync(string userId)
-    {
-        var unpaidUsage = _dataStore.UnsettledUsage.Values
-            .Where(u => u.UserId == userId && !u.SettledOnChain)
-            .Sum(u => u.TotalCost);
+    /// <inheritdoc />
+    public Task<decimal> GetUnpaidUsageAsync(string userId) => _ledger.GetUnpaidAsync(userId);
 
-        return Task.FromResult(unpaidUsage);
-    }
-
-    /// <summary>
-    /// Get unpaid usage records for a user
-    /// </summary>
-    public Task<List<UsageRecord>> GetUnpaidUsageRecordsAsync(string userId)
-    {
-        var records = _dataStore.UnsettledUsage.Values
-            .Where(u => u.UserId == userId && !u.SettledOnChain)
-            .OrderByDescending(u => u.CreatedAt)
-            .ToList();
-
-        return Task.FromResult(records);
-    }
-
-    /// <summary>
-    /// Get all usage records for a user
-    /// </summary>
-    public Task<List<UsageRecord>> GetUsageHistoryAsync(
-        string userId,
-        DateTime? fromDate = null,
-        DateTime? toDate = null,
-        int skip = 0,
-        int take = 100)
-    {
-        var query = _dataStore.UnsettledUsage.Values
-            .Where(u => u.UserId == userId);
-
-        if (fromDate.HasValue)
-            query = query.Where(u => u.CreatedAt >= fromDate.Value);
-
-        if (toDate.HasValue)
-            query = query.Where(u => u.CreatedAt <= toDate.Value);
-
-        var records = query
-            .OrderByDescending(u => u.CreatedAt)
-            .Skip(skip)
-            .Take(take)
-            .ToList();
-
-        return Task.FromResult(records);
-    }
-
-    /// <summary>
-    /// Get unpaid usage for a specific VM
-    /// </summary>
-    public Task<decimal> GetVmUnpaidUsageAsync(string vmId)
-    {
-        var unpaidUsage = _dataStore.UnsettledUsage.Values
-            .Where(u => u.VmId == vmId && !u.SettledOnChain)
-            .Sum(u => u.TotalCost);
-
-        return Task.FromResult(unpaidUsage);
-    }
+    /// <inheritdoc />
+    public Task<NodeEarnings> GetNodeEarningsAsync(string nodeId) => _ledger.GetNodeEarningsAsync(nodeId);
 
     // ═══════════════════════════════════════════════════════════════════════════
-    // SETTLEMENT OPERATIONS
+    // SETTLEMENT
     // ═══════════════════════════════════════════════════════════════════════════
 
-    /// <summary>
-    /// Mark usage records as settled on-chain
-    /// </summary>
-    public async Task MarkUsageAsSettledAsync(IEnumerable<string> usageRecordIds, string settlementTxHash)
+    /// <inheritdoc />
+    public async Task<List<SettlementBatch>> GetPendingSettlementsAsync()
     {
-        var ids = usageRecordIds.ToList();
-        int markedCount = 0;
+        var owed = await _ledger.GetOwedAsync();
 
-        foreach (var usageRecordId in ids)
-        {
-            if (_dataStore.UnsettledUsage.TryGetValue(usageRecordId, out var usageRecord))
-            {
-                usageRecord.SettledOnChain = true;
-                usageRecord.SettlementTxHash = settlementTxHash;
-                await _dataStore.SaveUsageRecordAsync(usageRecord);
-                markedCount++;
-            }
-        }
+        // A charge is owed to the operator of the node that ran the VM, or to
+        // the wallet named on it (a template's author).
+        var nodeWallets = new Dictionary<string, string?>();
+        foreach (var nodeId in owed.Where(c => c.Kind == UsageKind.Compute).Select(c => c.NodeId).Distinct())
+            nodeWallets[nodeId] = await PayableWalletAsync((await _dataStore.GetNodeAsync(nodeId))?.WalletAddress, $"node {nodeId}");
 
-        _logger.LogInformation(
-            "Marked {Count} usage records as settled, tx={TxHash}",
-            markedCount, settlementTxHash[..16] + "...");
-    }
+        var authorWallets = new Dictionary<string, string?>();
+        foreach (var wallet in owed.Where(c => c.Kind != UsageKind.Compute).Select(c => c.PayeeWallet ?? "").Distinct())
+            authorWallets[wallet] = await PayableWalletAsync(wallet, "template author");
 
-    /// <summary>
-    /// Get usage records ready for settlement
-    /// Groups by user/node for batch settlement
-    /// </summary>
-    public async Task<List<SettlementBatch>> GetPendingSettlementsAsync(decimal minAmount = 1.0m)
-    {
-        // Get all unpaid usage records
-        var unpaidRecords = _dataStore.UnsettledUsage.Values
-            .Where(u => !u.SettledOnChain)
-            .ToList();
-
-        // Group by user + node
-        var grouped = unpaidRecords
-            .GroupBy(u => new { u.UserId, u.NodeId, u.VmId })
-            .Select(g => new
-            {
-                g.Key.UserId,
-                g.Key.NodeId,
-                g.Key.VmId,
-                Records = g.ToList(),
-                TotalAmount = g.Sum(r => r.TotalCost),
-                NodeShare = g.Sum(r => r.NodeShare),
-                PlatformFee = g.Sum(r => r.PlatformFee)
-            })
-            .Where(g => g.TotalAmount >= minAmount)
-            .ToList();
-
-        // Build settlement batches
         var batches = new List<SettlementBatch>();
 
-        foreach (var group in grouped)
+        foreach (var ofUser in owed.GroupBy(c => c.UserId))
         {
-            // Get user and node wallets
-            var user = await _userService.GetUserByIdAsync(group.UserId);
-            var node = await _dataStore.GetNodeAsync(group.NodeId);
+            var payable = ofUser
+                .Select(c => (Charge: c, Payee: c.Kind == UsageKind.Compute ? nodeWallets[c.NodeId] : authorWallets[c.PayeeWallet ?? ""]))
+                .Where(x => x.Payee != null)
+                .ToList();
+            if (payable.Count == 0) continue;
 
-            if (user == null || node == null)
+            var user = await _userService.GetUserByIdAsync(ofUser.Key);
+            if (user == null)
             {
-                _logger.LogWarning(
-                    "Skipping settlement: user {UserId} or node {NodeId} not found",
-                    group.UserId, group.NodeId);
+                _logger.LogWarning("Not settling the charges of user {UserId}: not found", ofUser.Key);
                 continue;
             }
 
-            // Compliance: never settle on-chain to a suspended or denylisted operator.
-            // This is the only path that pays node wallets, so the gate lives here.
-            // Records stay unsettled (not dropped) — reversible: pre-block earnings
-            // settle normally once the wallet is cleared. Withhold-of-service only.
-            if (await _blocklist.IsWalletBlockedAsync(node.WalletAddress))
+            // The contract skips a line the balance does not cover. Ask only for
+            // what is there, oldest first; the rest stays owed.
+            var available = await _blockchain.GetEscrowBalanceAsync(user.WalletAddress);
+            var covered = new List<(UsageRecord Charge, string? Payee)>();
+            foreach (var item in payable)
             {
-                _logger.LogWarning(
-                    "Withholding settlement for node {NodeId}: operator {Wallet} is blocked",
-                    group.NodeId, node.WalletAddress);
-                continue;
+                if (item.Charge.TotalCost > available) continue;
+                available -= item.Charge.TotalCost;
+                covered.Add(item);
             }
 
-            batches.Add(new SettlementBatch
-            {
-                UserId = group.UserId,
-                UserWallet = user.WalletAddress,
-                NodeId = group.NodeId,
-                NodeWallet = node.WalletAddress,
-                VmId = group.VmId,
-                UsageRecordIds = group.Records.Select(r => r.Id).ToList(),
-                TotalAmount = group.TotalAmount,
-                NodeShare = group.NodeShare,
-                PlatformFee = group.PlatformFee,
-                OldestUsage = group.Records.Min(r => r.CreatedAt),
-                LatestUsage = group.Records.Max(r => r.CreatedAt)
-            });
+            batches.AddRange(covered
+                .GroupBy(x => (Payee: x.Payee!, x.Charge.VmId))
+                .Select(g => new SettlementBatch
+                {
+                    UserId = user.Id,
+                    UserWallet = user.WalletAddress,
+                    PayeeWallet = g.Key.Payee,
+                    VmId = g.Key.VmId,
+                    UsageRecordIds = g.Select(x => x.Charge.Id).ToList(),
+                    Amount = Math.Round(g.Sum(x => x.Charge.TotalCost), 6, MidpointRounding.ToZero),
+                    IncludesCompute = g.Any(x => x.Charge.Kind == UsageKind.Compute)
+                })
+                .Where(b => b.Amount > 0m));
         }
-
-        _logger.LogInformation(
-            "Found {Count} settlement batches totaling {Total} USDC",
-            batches.Count, batches.Sum(b => b.TotalAmount));
 
         return batches;
     }
 
-    // ═══════════════════════════════════════════════════════════════════════════
-    // NODE PAYOUTS
-    // ═══════════════════════════════════════════════════════════════════════════
-
     /// <summary>
-    /// Get total pending payout for a node operator.
-    /// Returns the node's share of usage that has been recorded but not yet
-    /// settled on-chain. Once settled, the amount moves to settlement history.
+    /// The wallet in one spelling, or null when it must not or cannot be paid.
+    /// Charges owed to such a wallet stay owed, so they settle normally once the
+    /// wallet is cleared or corrected.
     /// </summary>
-    public Task<decimal> GetNodePendingPayoutAsync(string nodeId)
+    private async Task<string?> PayableWalletAsync(string? wallet, string payee)
     {
-        var pendingPayout = _dataStore.UnsettledUsage.Values
-            .Where(u => u.NodeId == nodeId && !u.SettledOnChain)
-            .Sum(u => u.NodeShare);
+        // One bad address would make the contract call for the whole batch fail.
+        if (!wallet.IsValidEthereumAddressHexFormat() || wallet.IsAnEmptyAddress())
+        {
+            _logger.LogWarning("Not settling charges owed to {Payee}: no valid wallet address", payee);
+            return null;
+        }
 
-        return Task.FromResult(pendingPayout);
-    }
+        // Compliance: never settle on-chain to a suspended or denylisted wallet.
+        // This is the only path that pays them, so the gate lives here.
+        if (await _blocklist.IsWalletBlockedAsync(wallet!))
+        {
+            _logger.LogWarning("Withholding settlement for {Payee}: wallet {Wallet} is blocked", payee, wallet);
+            return null;
+        }
 
-    /// <summary>
-    /// Node earnings split by settlement state (the node's NodeShare of usage):
-    /// pending (recorded, not yet settled on-chain) and settled. Total is the
-    /// sum. Computed from the in-memory usage cache — no Mongo scan.
-    /// </summary>
-    public Task<NodeEarnings> GetNodeEarningsAsync(string nodeId)
-    {
-        var forNode = _dataStore.UnsettledUsage.Values.Where(u => u.NodeId == nodeId).ToList();
-        var pending = forNode.Where(u => !u.SettledOnChain).Sum(u => u.NodeShare);
-        var settled = forNode.Where(u => u.SettledOnChain).Sum(u => u.NodeShare);
-        return Task.FromResult(new NodeEarnings(pending, settled));
-    }
-
-
-    /// <summary>
-    /// Get settlement history for a node
-    /// </summary>
-    public Task<List<UsageRecord>> GetNodeSettlementHistoryAsync(
-        string nodeId,
-        DateTime? fromDate = null,
-        DateTime? toDate = null)
-    {
-        var query = _dataStore.UnsettledUsage.Values
-            .Where(u => u.NodeId == nodeId && u.SettledOnChain);
-
-        if (fromDate.HasValue)
-            query = query.Where(u => u.CreatedAt >= fromDate.Value);
-
-        if (toDate.HasValue)
-            query = query.Where(u => u.CreatedAt <= toDate.Value);
-
-        var records = query
-            .OrderByDescending(u => u.CreatedAt)
-            .ToList();
-
-        return Task.FromResult(records);
+        return wallet.ConvertToEthereumChecksumAddress();
     }
 }

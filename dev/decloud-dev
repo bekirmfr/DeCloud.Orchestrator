@@ -111,6 +111,8 @@ EOF
 cmd_test() {
     [ -f "$ENV_FILE" ] || die "no stack (run: dev/decloud-dev up)"
     command -v dotnet >/dev/null || die "the .NET 8 SDK is required for the scenario tests"
+    # The orchestrator's throwaway wallet is also the stack's admin (compose.yml).
+    DECLOUD_ADMIN_KEY="$(. "$ENV_FILE"; echo "$ORCHESTRATOR_PRIVATE_KEY")" \
     DECLOUD_URL="$ORCH_URL" DECLOUD_RPC="http://127.0.0.1:8545" \
         dotnet test "$HERE/../tests/DeCloud.Scenarios" --logger "console;verbosity=normal" "$@"
 }

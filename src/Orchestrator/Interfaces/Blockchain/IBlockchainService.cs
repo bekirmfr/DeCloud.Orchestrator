@@ -41,47 +41,36 @@ public interface IBlockchainService
     Task<long> GetCurrentBlockAsync();
 
     /// <summary>
-    /// Check if transaction has been mined
+    /// Share of each settled charge the escrow contract keeps for the platform
+    /// (0.15 = 15%). Read from the contract, which is what enforces it.
     /// </summary>
-    Task<bool> IsTransactionMinedAsync(string txHash);
-
-    /// <summary>
-    /// Get transaction confirmation count
-    /// </summary>
-    Task<int> GetTransactionConfirmationsAsync(string txHash);
+    Task<decimal> GetPlatformFeeRatioAsync();
 
     // ═══════════════════════════════════════════════════════════════════════════
-    // WRITE OPERATIONS (Settlement Transactions)
+    // SETTLEMENT TRANSACTIONS
+    // Signing and sending are separate so the transaction can be stored in between.
     // ═══════════════════════════════════════════════════════════════════════════
 
     /// <summary>
-    /// Execute settlement transaction on escrow contract
-    /// Settles usage charges: deducts from user balance, pays node operator
+    /// Sign a settleCycle() transaction (compute + storage in one step) without
+    /// sending it. Throws if the contract would reject it.
     /// </summary>
-    /// <param name="userWallet">User's wallet address</param>
-    /// <param name="nodeWallet">Node operator's wallet address</param>
-    /// <param name="amount">Total amount to settle (USDC)</param>
-    /// <param name="nodeShare">Amount for node operator (85%)</param>
-    /// <param name="platformFee">Platform fee (15%)</param>
-    /// <returns>Transaction hash</returns>
-    Task<string> ExecuteSettlementAsync(
-        string userWallet,
-        string nodeWallet,
-        decimal amount,
-        string vmId);
+    Task<SignedSettlement> SignSettleCycleAsync(SettleCycleRequest request);
 
     /// <summary>
-    /// Execute batch settlements in single transaction (gas optimization)
-    /// Future enhancement for reducing gas costs
+    /// Send a signed transaction. Sending the same one again is harmless. A
+    /// refusal by the network is logged, not thrown: only the receipt or
+    /// <see cref="IsNonceUsedUpAsync"/> tells what became of it.
     /// </summary>
-    /// <param name="settlements">List of settlements to execute</param>
-    /// <returns>Transaction hash</returns>
-    Task<string> ExecuteBatchSettlementAsync(List<SettlementTransaction> settlements);
+    Task BroadcastAsync(string rawTransaction);
+
+    /// <summary>What a settlement transaction did, or null when it is not in a block.</summary>
+    Task<SettlementReceipt?> GetSettlementReceiptAsync(string txHash);
 
     /// <summary>
-    /// Execute atomic settleCycle() — bills compute + storage in one transaction.
-    /// Replaces batchReportUsage() for VMs with replicationFactor > 0.
-    /// Storage pool is distributed to BlockStore operators proportional to UsedBytes.
+    /// True when a transaction with this nonce has been final for
+    /// RequiredConfirmations blocks. Any other transaction with the same nonce
+    /// can then never be mined.
     /// </summary>
-    Task<string> ExecuteSettleCycleAsync(SettleCycleRequest request);
+    Task<bool> IsNonceUsedUpAsync(long nonce);
 }
