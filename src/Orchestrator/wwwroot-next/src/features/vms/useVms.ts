@@ -42,7 +42,7 @@ export interface PagedResult<T> {
 export const VMS_PAGE_SIZE = 20;
 
 // ── Detail shapes (GET /api/vms/{id} → ApiResponse<VmDetailResponse>) ──
-// VmDetailResponse returns the FULL VirtualMachine + host Node. We type only the
+// VmDetailResponse returns the FULL VirtualMachine + a host-node summary. We type only the
 // owner-facing subset the cockpit renders (not reconciler/migration internals).
 export interface VmAccessInfo {
   sshHost?: string | null;
@@ -87,15 +87,17 @@ export interface VmDetail {
   stoppedAt?: string | null;
 }
 
-export interface Node {
+// GET /api/vms/{id} → HostNodeSummary: only what a tenant may see about the host.
+export interface HostNodeSummary {
   id: string;
-  publicIp?: string | null;
-  hostname?: string | null;
+  name: string;
+  country?: string | null;
+  region?: string | null;
 }
 
 export interface VmDetailResponse {
   vm: VmDetail;
-  hostNode?: Node | null;
+  hostNode?: HostNodeSummary | null;
 }
 
 export function useVm(api: Api, id: string) {
