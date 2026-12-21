@@ -1,0 +1,176 @@
+# =============================================================================
+# DeCloud local test stack (TEST ONLY)
+#
+# Start it with dev/decloud-dev, not with `docker compose up` directly: the
+# script generates fresh throwaway keys and a JWT secret, deploys the contracts,
+# and passes the results in. Nothing here reads your own settings, user-secrets
+# or install.env, and nothing points at Amoy, Cloudflare or real DNS.
+#
+#   mongo         empty database on every start (tmpfs, nothing kept on disk)
+#   anvil         throwaway local chain, chain id 80002
+#   deploy        one-shot job: MockUSDC + the real DeCloudEscrow onto anvil;
+#                 writes the addresses to dev/.run/deployed.env
+#   orchestrator  this repository, built from source
+#   node-1/node-2 simulated nodes: the real NodeAgent with fake VMs
+#                 (DeCloud.NodeAgent/tests/DeCloud.NodeAgent.SimHost)
+#
+# Ports are published on 127.0.0.1 only:
+#   orchestrator http://127.0.0.1:5050   node-1 :5101   node-2 :5102   anvil :8545
+#
+# Expects the three repositories side by side (see dev/README.md).
+# =============================================================================
+name: decloud-dev
+
+networks:
+  devnet:
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
+
+x-devchain-build: &devchain-build
+  context: ./chain
+  additional_contexts:
+    contracts: ../contracts
+
+x-sim-node: &sim-node
+  image: decloud-simnode:dev
+  build:
+    context: ../../DeCloud.NodeAgent
+    dockerfile: tests/DeCloud.NodeAgent.SimHost/Dockerfile
+    additional_contexts:
+      shared: ../../Decloud.Shared
+  restart: "no"
+  depends_on:
+    orchestrator:
+      condition: service_healthy
+  networks:
+    devnet: {}
+
+services:
+  mongo:
+    image: mongo:8.0.40
+    tmpfs:
+      - /data/db
+    networks: [devnet]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  anvil:
+    image: decloud-devchain:dev
+    build: *devchain-build
+    ports:
+      - "127.0.0.1:8545:8545"
+    networks: [devnet]
+    healthcheck:
+      test: ["CMD", "cast", "chain-id", "--rpc-url", "http://127.0.0.1:8545"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  deploy:
+    # One-shot job: runs once per start, after anvil is up, before the orchestrator.
+    image: decloud-devchain:dev
+    build: *devchain-build
+    depends_on:
+      anvil:
+        condition: service_healthy
+    restart: "no"
+    command:
+      - bash
+      - -c
+      - |
+        set -eu
+        export ORCHESTRATOR_ADDRESS="$$(cast wallet address "$$ORCHESTRATOR_PRIVATE_KEY")"
+        ./deploy.sh
+        echo "ORCHESTRATOR_ADDRESS=$$ORCHESTRATOR_ADDRESS" >> "$$OUT_FILE"
+    environment:
+      RPC_URL: http://anvil:8545
+      DEPLOYER_PRIVATE_KEY: ${DEPLOYER_PRIVATE_KEY:?start the stack with dev/decloud-dev up}
+      ORCHESTRATOR_PRIVATE_KEY: ${ORCHESTRATOR_PRIVATE_KEY:?start the stack with dev/decloud-dev up}
+      OUT_FILE: /out/deployed.env
+    volumes:
+      - ./.run:/out
+    networks: [devnet]
+
+  orchestrator:
+    image: decloud-orchestrator:dev
+    build:
+      context: ..
+      additional_contexts:
+        shared: ../../Decloud.Shared
+    depends_on:
+      mongo:
+        condition: service_healthy
+      deploy:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:5050:5000"
+    networks:
+      devnet:
+        ipv4_address: 172.31.250.10
+    volumes:
+      - ./.run/deployed.env:/run/decloud/deployed.env:ro
+    # The contract addresses exist only after the deploy job, so they are read at start.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -eu
+        . /run/decloud/deployed.env
+        export Payment__ChainId="$$CHAIN_ID"
+        export Payment__EscrowContractAddress="$$ESCROW_ADDRESS"
+        export Payment__UsdcTokenAddress="$$USDC_ADDRESS"
+        export Payment__OrchestratorWalletAddress="$$ORCHESTRATOR_ADDRESS"
+        export Admin__WalletAddress="$$ORCHESTRATOR_ADDRESS"
+        exec dotnet Orchestrator.dll
+    environment:
+      Urls: http://0.0.0.0:5000
+      ConnectionStrings__MongoDB: mongodb://mongo:27017/decloud_dev
+      Jwt__Key: ${JWT_KEY:?start the stack with dev/decloud-dev up}
+      OrchestratorClient__BaseUrl: http://172.31.250.10:5000
+      # Local chain only (contract addresses: see entrypoint)
+      Payment__RpcUrl: http://anvil:8545
+      Payment__OrchestratorPrivateKey: ${ORCHESTRATOR_PRIVATE_KEY:?start the stack with dev/decloud-dev up}
+      Payment__RequiredConfirmations: "1"
+      # No public ingress, no DNS
+      CentralIngress__Enabled: "false"
+      CentralIngress__AutoRegisterOnStart: "false"
+      CentralIngress__DnsApiToken: ""
+      Cloudflare__ApiToken: ""
+      Cloudflare__ZoneId: ""
+    healthcheck:
+      # The runtime image has no curl; bash can speak plain HTTP.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/5000 && printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q ' 200 '"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+
+  node-1:
+    <<: *sim-node
+    ports:
+      - "127.0.0.1:5101:5100"
+    networks:
+      devnet:
+        ipv4_address: 172.31.250.11
+    environment:
+      Sim__OperatorPrivateKey: ${NODE1_PRIVATE_KEY:?start the stack with dev/decloud-dev up}
+      OrchestratorClient__BaseUrl: http://172.31.250.10:5000
+      Node__PublicIp: 172.31.250.11
+      Node__Name: sim-node-1
+
+  node-2:
+    <<: *sim-node
+    ports:
+      - "127.0.0.1:5102:5100"
+    networks:
+      devnet:
+        ipv4_address: 172.31.250.12
+    environment:
+      Sim__OperatorPrivateKey: ${NODE2_PRIVATE_KEY:?start the stack with dev/decloud-dev up}
+      OrchestratorClient__BaseUrl: http://172.31.250.10:5000
+      Node__PublicIp: 172.31.250.12
+      Node__Name: sim-node-2
