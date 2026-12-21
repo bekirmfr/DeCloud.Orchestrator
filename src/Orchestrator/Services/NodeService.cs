@@ -2577,7 +2577,13 @@ public class NodeService : INodeService
     /// </summary>
     private async Task SyncVmStateFromHeartbeatAsync(string nodeId, NodeHeartbeat heartbeat)
     {
-        if (heartbeat.ActiveVms == null || !heartbeat.ActiveVms.Any())
+        // An empty VM list is only trusted when the agent marks it complete
+        // (VmsListedAt is sent once its VM manager has loaded every VM). Right after
+        // an agent restart the list is empty because nothing is loaded yet; treating
+        // that as "no VMs" would mark every VM on the node Error. Older agents never
+        // send VmsListedAt and keep the previous skip.
+        if (heartbeat.ActiveVms == null ||
+            (!heartbeat.ActiveVms.Any() && heartbeat.VmsListedAt == null))
             return;
 
         var nodeVms = await _dataStore.GetVmsByNodeAsync(nodeId);
