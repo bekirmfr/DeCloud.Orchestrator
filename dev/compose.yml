@@ -138,6 +138,11 @@ services:
       Payment__RpcUrl: http://anvil:8545
       Payment__OrchestratorPrivateKey: ${ORCHESTRATOR_PRIVATE_KEY:?start the stack with dev/decloud-dev up}
       Payment__RequiredConfirmations: "1"
+      # Bill every few seconds so billing scenarios finish quickly
+      # (production defaults: every 5 min, first run after 1 min, 1 min minimum period)
+      Billing__PeriodicInterval: "00:00:05"
+      Billing__InitialDelay: "00:00:05"
+      Billing__MinimumPeriod: "00:00:05"
       # No public ingress, no DNS
       CentralIngress__Enabled: "false"
       CentralIngress__AutoRegisterOnStart: "false"

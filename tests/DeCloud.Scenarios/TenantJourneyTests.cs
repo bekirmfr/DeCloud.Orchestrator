@@ -36,59 +36,22 @@ public sealed class TenantJourneyTests
     [Fact]
     public async Task Vm_is_scheduled_runs_and_is_deleted()
     {
-        var tenant = new Tenant(_stack);
-        await tenant.SignInAsync();
-        await tenant.AcceptTosAsync();
-        await tenant.DepositAsync(25m);
-        await Stack.Eventually("deposited balance", TimeSpan.FromSeconds(30), async () =>
-            await tenant.GetBalanceAsync() >= 25m);
+        var tenant = await Tenant.ReadyWithDepositAsync(_stack, 25m);
+        var vmId = await tenant.CreateSmallVmAsync();
 
-        using var api = tenant.Api();
-        var created = await Tenant.ReadAsync(await api.PostAsJsonAsync("/api/vms", new
-        {
-            name = "scenario-" + Guid.NewGuid().ToString("N")[..8],
-            spec = new
-            {
-                virtualCpuCores = 1,
-                memoryBytes = 1L * 1024 * 1024 * 1024,
-                diskBytes = 10L * 1024 * 1024 * 1024,
-            },
-        }), "create VM");
-        var vmId = created.GetProperty("data").GetProperty("vmId").GetString()!;
-
-        JsonElement vm = default;
-        await Stack.Eventually("VM to be Running", VmTimeout, async () =>
-        {
-            vm = await GetVmAsync(api, vmId);
-            var status = (VmStatus)vm.GetProperty("status").GetInt32();
-            Assert.NotEqual(VmStatus.Error, status);
-            return status == VmStatus.Running;
-        });
+        var vm = await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
         var nodeId = vm.GetProperty("nodeId").GetString();
         Assert.False(string.IsNullOrEmpty(nodeId), "running VM has no node");
 
         // A tenant sees which node hosts the VM, never the node's internal record
         // (its credential hash, token id, operator wallet, obligations...).
-        var detail = (await Tenant.ReadAsync(await api.GetAsync($"/api/vms/{vmId}"), "get VM"))
-            .GetProperty("data");
-        var hostNode = detail.GetProperty("hostNode");
+        var hostNode = (await tenant.GetVmAsync(vmId)).GetProperty("hostNode");
         Assert.Equal(nodeId, hostNode.GetProperty("id").GetString());
         foreach (var field in new[] { "apiKeyHash", "currentJti", "walletAddress", "sshCaPublicKey", "systemVmObligations", "machineId" })
             Assert.False(hostNode.TryGetProperty(field, out _), $"VM details expose the host node's {field}");
 
-        var deleted = await api.DeleteAsync($"/api/vms/{vmId}");
-        await Tenant.ReadAsync(deleted, "delete VM");
-
-        await Stack.Eventually("VM to be Deleted", VmTimeout, async () =>
-        {
-            var current = await GetVmAsync(api, vmId);
-            return (VmStatus)current.GetProperty("status").GetInt32() == VmStatus.Deleted;
-        });
-    }
-
-    private static async Task<JsonElement> GetVmAsync(HttpClient api, string vmId)
-    {
-        var body = await Tenant.ReadAsync(await api.GetAsync($"/api/vms/{vmId}"), "get VM");
-        return body.GetProperty("data").GetProperty("vm");
+        using var api = tenant.Api();
+        await Tenant.ReadAsync(await api.DeleteAsync($"/api/vms/{vmId}"), "delete VM");
+        await tenant.WaitForVmAsync(vmId, VmStatus.Deleted, VmTimeout);
     }
 }

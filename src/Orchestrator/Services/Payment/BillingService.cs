@@ -17,7 +17,7 @@ namespace Orchestrator.Services.Payment;
 /// UPDATED: Uses BalanceService for balance validation (no circular dependency)
 /// 
 /// Triggers:
-/// 1. Periodic timer (every 5 minutes) - bills all running VMs
+/// 1. Periodic timer (Billing:PeriodicInterval, default 5 minutes) - bills all running VMs
 /// 2. VM stop event - immediate billing
 /// 3. Manual trigger - for admin/testing
 /// 
@@ -33,22 +33,22 @@ public class BillingService : BackgroundService
     private readonly ISettlementService _settlementService;
     private readonly IBalanceService _balanceService;
     private readonly ILogger<BillingService> _logger;
+    private readonly BillingOptions _options;
 
     // Event-driven billing queue
     private readonly Channel<BillingEvent> _billingQueue;
-
-    // Periodic billing timer
-    private readonly TimeSpan _periodicBillingInterval = TimeSpan.FromMinutes(5);
 
     public BillingService(
         DataStore dataStore,
         ISettlementService settlementService,
         IBalanceService balanceService,
+        IOptions<BillingOptions> options,
         ILogger<BillingService> logger)
     {
         _dataStore = dataStore;
         _settlementService = settlementService;
         _balanceService = balanceService;
+        _options = options.Value;
         _logger = logger;
 
         // Create bounded channel (max 1000 pending events)
@@ -121,8 +121,7 @@ public class BillingService : BackgroundService
 
     private async Task PeriodicBillingTimerAsync(CancellationToken ct)
     {
-        // Wait 1 minute before first run
-        await Task.Delay(TimeSpan.FromMinutes(1), ct);
+        await Task.Delay(_options.InitialDelay, ct);
 
         while (!ct.IsCancellationRequested)
         {
@@ -135,7 +134,7 @@ public class BillingService : BackgroundService
                 _logger.LogError(ex, "Error enqueuing periodic billing");
             }
 
-            await Task.Delay(_periodicBillingInterval, ct);
+            await Task.Delay(_options.PeriodicInterval, ct);
         }
     }
 
@@ -318,30 +317,20 @@ public class BillingService : BackgroundService
         var lastBillingAt = vm.BillingInfo.LastBillingAt ?? vm.StartedAt ?? now;
         var currentPeriodStart = vm.BillingInfo.CurrentPeriodStart ?? lastBillingAt;
 
-        // Track the period for this billing attempt
+        // The open period: everything since the last charge (or resume/start).
         var billingPeriod = now - currentPeriodStart;
 
-        // All runtime is accrued under the verified counter — heartbeat-based
-        // billing makes no per-cycle verified/unverified distinction.
-        vm.BillingInfo.VerifiedRuntime += billingPeriod;
-
-        // Always advance CurrentPeriodStart to now so the next billing cycle
-        // measures only the NEW period — not from the original start time.
-        // Without this, skipped cycles (cost < 0.01, period < 1min) cause
-        // runtime to be double-counted and billing periods to grow unboundedly.
-        vm.BillingInfo.CurrentPeriodStart = now;
-
-        await _dataStore.SaveVmAsync(vm);
-
-        // Don't bill if period < 1 minute (avoid spam)
-        if (billingPeriod < TimeSpan.FromMinutes(1) && evt.Trigger != BillingTrigger.VmStop)
+        // Too short to charge on its own: leave the period OPEN. Nothing is
+        // recorded and CurrentPeriodStart stays put, so the next cycle charges
+        // this time together with its own. (Previously the period start was
+        // advanced before this check, which silently dropped the time.)
+        // Runtime is accrued only when a period is closed below, so nothing is
+        // counted twice.
+        if (billingPeriod < _options.MinimumPeriod && evt.Trigger != BillingTrigger.VmStop)
         {
             _logger.LogDebug(
-                "VM {VmId}: runtime tracked ({Runtime:F2}min) but not billing " +
-                "(period={Period:F2}min < 1min threshold)",
-                vm.Id,
-                vm.BillingInfo.VerifiedRuntime.TotalMinutes,
-                billingPeriod.TotalMinutes);
+                "VM {VmId}: period {Period:F2}min below the {Min:F2}min minimum — kept open for the next cycle",
+                vm.Id, billingPeriod.TotalMinutes, _options.MinimumPeriod.TotalMinutes);
             return;
         }
 
@@ -359,11 +348,25 @@ public class BillingService : BackgroundService
 
         var cost = hourlyRate * (decimal)billingPeriod.TotalHours;
 
-        if (cost < MinimumBillableCost) // supports low-rate VMs at 5-min cadence
+        if (cost < MinimumBillableCost && evt.Trigger != BillingTrigger.VmStop)
         {
+            // Same as above: keep the period open until it is worth charging.
             _logger.LogDebug(
-                "VM {VmId}: cost {Cost:F6} USDC below 0.0001 minimum — skipping.",
+                "VM {VmId}: cost {Cost:F6} USDC below the 0.0001 minimum — kept open for the next cycle",
                 vm.Id, cost);
+            return;
+        }
+
+        // From here the period is closed: either charged below, or (no funds)
+        // deliberately not charged — the balance hold starts a fresh period on
+        // resume, as before.
+        vm.BillingInfo.VerifiedRuntime += billingPeriod;
+        vm.BillingInfo.CurrentPeriodStart = now;
+
+        if (cost < MinimumBillableCost)
+        {
+            // Only reachable on VmStop: a final remainder below 0.0001 USDC.
+            await _dataStore.SaveVmAsync(vm);
             return;
         }
 

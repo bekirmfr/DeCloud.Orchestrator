@@ -125,6 +125,56 @@ public sealed class Tenant
         await SendAsync(escrow.GetFunction("deposit"), "deposit", amount);
     }
 
+    /// <summary>Signed in, ToS accepted, and <paramref name="usdc"/> deposited and visible.</summary>
+    public static async Task<Tenant> ReadyWithDepositAsync(Stack stack, decimal usdc)
+    {
+        var tenant = new Tenant(stack);
+        await tenant.SignInAsync();
+        await tenant.AcceptTosAsync();
+        await tenant.DepositAsync(usdc);
+        await Stack.Eventually("deposited balance", TimeSpan.FromSeconds(30), async () =>
+            await tenant.GetBalanceAsync() >= usdc);
+        return tenant;
+    }
+
+    /// <summary>Create the smallest ordinary VM (1 vCPU, 1 GB RAM, 10 GB disk); returns its id.</summary>
+    public async Task<string> CreateSmallVmAsync()
+    {
+        using var api = Api();
+        var created = await ReadAsync(await api.PostAsJsonAsync("/api/vms", new
+        {
+            name = "scenario-" + Guid.NewGuid().ToString("N")[..8],
+            spec = new
+            {
+                virtualCpuCores = 1,
+                memoryBytes = 1L * 1024 * 1024 * 1024,
+                diskBytes = 10L * 1024 * 1024 * 1024,
+            },
+        }), "create VM");
+        return created.GetProperty("data").GetProperty("vmId").GetString()!;
+    }
+
+    public async Task<JsonElement> GetVmAsync(string vmId)
+    {
+        using var api = Api();
+        var body = await ReadAsync(await api.GetAsync($"/api/vms/{vmId}"), "get VM");
+        return body.GetProperty("data");
+    }
+
+    /// <summary>Wait until the VM reaches <paramref name="status"/>; fails at once if it goes to Error.</summary>
+    public async Task<JsonElement> WaitForVmAsync(string vmId, DeCloud.Shared.Enums.VmStatus status, TimeSpan timeout)
+    {
+        JsonElement vm = default;
+        await Stack.Eventually($"VM {vmId} to be {status}", timeout, async () =>
+        {
+            vm = (await GetVmAsync(vmId)).GetProperty("vm");
+            var current = (DeCloud.Shared.Enums.VmStatus)vm.GetProperty("status").GetInt32();
+            Assert.NotEqual(DeCloud.Shared.Enums.VmStatus.Error, current);
+            return current == status;
+        });
+        return vm;
+    }
+
     public async Task<decimal> GetBalanceAsync()
     {
         using var http = Api();

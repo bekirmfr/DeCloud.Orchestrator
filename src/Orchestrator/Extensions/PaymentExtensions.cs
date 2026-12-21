@@ -34,6 +34,12 @@ public static class PaymentExtensions
         // Bind and validate configuration
         services.Configure<PaymentConfig>(paymentSection);
         services.Configure<PricingConfig>(configuration.GetSection("Pricing"));
+        services.AddOptions<BillingOptions>()
+            .Bind(configuration.GetSection("Billing"))
+            .Validate(o => o.PeriodicInterval > TimeSpan.Zero && o.InitialDelay >= TimeSpan.Zero
+                           && o.MinimumPeriod >= TimeSpan.Zero,
+                "Billing intervals must not be negative, and PeriodicInterval must be positive")
+            .ValidateOnStart();
 
         // Add configuration validation on startup
         services.AddOptions<PaymentConfig>()
