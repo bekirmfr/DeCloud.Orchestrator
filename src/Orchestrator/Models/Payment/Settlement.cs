@@ -36,19 +36,6 @@ namespace Orchestrator.Models.Payment
     }
 
     /// <summary>
-    /// Request to record usage
-    /// </summary>
-    public class UsageRecordRequest
-    {
-        public string UserId { get; set; } = string.Empty;
-        public string VmId { get; set; } = string.Empty;
-        public string NodeId { get; set; } = string.Empty;
-        public decimal Amount { get; set; }
-        public DateTime PeriodStart { get; set; }
-        public DateTime PeriodEnd { get; set; }
-    }
-
-    /// <summary>
     /// Input for settleCycle() — atomic compute + storage settlement.
     /// Per-VM arrays must be parallel (same index = same VM).
     /// Per-storage-node arrays are independent.

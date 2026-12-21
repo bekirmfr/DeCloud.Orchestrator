@@ -36,77 +36,80 @@ public class SettlementService : ISettlementService
     // USAGE RECORDING
     // ═══════════════════════════════════════════════════════════════════════════
 
-    /// <summary>
-    /// Record VM usage for billing.
+    /// <inheritdoc />
+    /// <remarks>
     /// Balance validation is handled by the caller (BillingService via BalanceService).
-    /// </summary>
-    public async Task<bool> RecordUsageAsync(
+    /// </remarks>
+    public Task<bool> RecordComputeUsageAsync(
         string userId,
         string vmId,
         string nodeId,
         decimal amount,
+        CostSplit? split,
         DateTime periodStart,
         DateTime periodEnd)
     {
-        if (amount < 0) throw new ArgumentException("Amount must be non-negative", nameof(amount));
         if (periodEnd < periodStart) throw new ArgumentException("periodEnd must be >= periodStart");
+        if (split != null && split.Total != amount)
+            throw new ArgumentException($"Cost split adds up to {split.Total}, not {amount}", nameof(split));
 
-        var platformFeeRatio = _paymentConfig.PlatformFeePercent / 100m;
-        var platformFee = amount * platformFeeRatio;
-        var nodeShare = amount * (1 - platformFeeRatio);
-
-        var usageRecord = new UsageRecord
+        return SaveChargeAsync(new UsageRecord
         {
-            Id = Guid.NewGuid().ToString(),
-            VmId = vmId,
+            Kind = UsageKind.Compute,
             UserId = userId,
+            VmId = vmId,
             NodeId = nodeId,
             PeriodStart = periodStart,
             PeriodEnd = periodEnd,
             TotalCost = amount,
-            NodeShare = nodeShare,
-            PlatformFee = platformFee,
-            SettledOnChain = false,
-            CreatedAt = DateTime.UtcNow
-        };
-
-        await _dataStore.SaveUsageRecordAsync(usageRecord);
-
-        _logger.LogInformation(
-            "Recorded usage: VM={VmId}, Amount={Amount}, RecordId={RecordId}",
-            vmId,
-            amount,
-            usageRecord.Id);
-
-        return true;
+            CpuCost = split?.Cpu,
+            MemoryCost = split?.Memory,
+            StorageCost = split?.Storage,
+            BandwidthCost = split?.Bandwidth,
+            GpuCost = split?.Gpu,
+            ReplicationCost = split?.Replication
+        });
     }
 
-    /// <summary>
-    /// Record batch usage for multiple VMs
-    /// </summary>
-    public async Task<int> RecordBatchUsageAsync(IEnumerable<UsageRecordRequest> usageRequests)
+    /// <inheritdoc />
+    public Task<bool> RecordTemplateFeeAsync(
+        string userId,
+        string vmId,
+        string authorWallet,
+        decimal amount)
     {
-        int successCount = 0;
+        if (string.IsNullOrWhiteSpace(authorWallet))
+            throw new ArgumentException("Author wallet is required", nameof(authorWallet));
 
-        foreach (var request in usageRequests)
+        var now = DateTime.UtcNow;
+        return SaveChargeAsync(new UsageRecord
         {
-            var success = await RecordUsageAsync(
-                request.UserId,
-                request.VmId,
-                request.NodeId,
-                request.Amount,
-                request.PeriodStart,
-                request.PeriodEnd);
+            Kind = UsageKind.TemplateFee,
+            UserId = userId,
+            VmId = vmId,
+            PayeeWallet = authorWallet,
+            PeriodStart = now,
+            PeriodEnd = now,
+            TotalCost = amount
+        });
+    }
 
-            if (success)
-                successCount++;
-        }
+    /// <summary>Split the charge between payee and platform, and store it as unpaid.</summary>
+    private async Task<bool> SaveChargeAsync(UsageRecord charge)
+    {
+        if (charge.TotalCost < 0)
+            throw new ArgumentException("Amount must be non-negative", nameof(charge));
+
+        charge.PlatformFee = charge.TotalCost * (_paymentConfig.PlatformFeePercent / 100m);
+        charge.NodeShare = charge.TotalCost - charge.PlatformFee;
+
+        await _dataStore.SaveUsageRecordAsync(charge);
 
         _logger.LogInformation(
-            "Batch usage recorded: {Success}/{Total} records",
-            successCount, usageRequests.Count());
+            "Recorded {Kind} charge: VM={VmId}, Amount={Amount}, RecordId={RecordId}",
+            charge.Kind, charge.VmId, charge.TotalCost, charge.Id);
 
-        return successCount;
+        return true;
     }
 
     // ═══════════════════════════════════════════════════════════════════════════

@@ -2,6 +2,7 @@ using DeCloud.Shared.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Orchestrator.Models;
+using Orchestrator.Models.Payment;
 using Orchestrator.Persistence;
 using Orchestrator.Services.Balance;
 using System.Security.Claims;
@@ -83,13 +84,7 @@ public class PaymentController : ControllerBase
                 .Where(u => u.UserId == userId)
                 .OrderByDescending(u => u.CreatedAt)
                 .Take(10)
-                .Select(u => new UsageSummary
-                {
-                    VmId = u.VmId,
-                    Cost = u.TotalCost,
-                    Duration = u.Duration,
-                    CreatedAt = u.CreatedAt
-                })
+                .Select(UsageSummary.From)
                 .ToList();
 
             // Current hourly burn — only VMs actually accruing cost. A VM paused
@@ -150,13 +145,7 @@ public class PaymentController : ControllerBase
             .OrderByDescending(u => u.CreatedAt)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .Select(u => new UsageSummary
-            {
-                VmId = u.VmId,
-                Cost = u.TotalCost,
-                Duration = u.Duration,
-                CreatedAt = u.CreatedAt
-            })
+            .Select(UsageSummary.From)
             .ToList();
 
         return Ok(ApiResponse<List<UsageSummary>>.Ok(usage));
@@ -256,7 +245,29 @@ public record PendingDepositSummary
 public record UsageSummary
 {
     public string VmId { get; init; } = string.Empty;
+    /// <summary>What the charge is for: "Compute", "TemplateFee", ...</summary>
+    public string Kind { get; init; } = string.Empty;
     public decimal Cost { get; init; }
+    /// <summary>What <see cref="Cost"/> is made of. Absent when it was not recorded.</summary>
+    public CostSplit? Split { get; init; }
     public TimeSpan Duration { get; init; }
     public DateTime CreatedAt { get; init; }
+
+    public static UsageSummary From(UsageRecord u) => new()
+    {
+        VmId = u.VmId,
+        Kind = u.Kind.ToString(),
+        Cost = u.TotalCost,
+        Split = u.CpuCost is null ? null : new CostSplit
+        {
+            Cpu = u.CpuCost.Value,
+            Memory = u.MemoryCost ?? 0m,
+            Storage = u.StorageCost ?? 0m,
+            Bandwidth = u.BandwidthCost ?? 0m,
+            Gpu = u.GpuCost ?? 0m,
+            Replication = u.ReplicationCost ?? 0m
+        },
+        Duration = u.Duration,
+        CreatedAt = u.CreatedAt
+    };
 }

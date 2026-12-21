@@ -38,6 +38,7 @@ public sealed class BillingTests
         var elapsed = DateTime.UtcNow - runningSeen;
 
         Assert.True(usage.All(u => u.GetProperty("cost").GetDecimal() > 0m), "usage with no cost");
+        Assert.All(usage, AssertComputeChargeAddsUp);
         // Billed time covers the running time, minus at most the current open period.
         Assert.True(billed >= elapsed - TimeSpan.FromSeconds(20),
             $"billed {billed.TotalSeconds:0}s of about {elapsed.TotalSeconds:0}s running: time was dropped");
@@ -48,6 +49,22 @@ public sealed class BillingTests
         using var api = tenant.Api();
         await Tenant.ReadAsync(await api.DeleteAsync($"/api/vms/{vmId}"), "delete VM");
         await tenant.WaitForVmAsync(vmId, VmStatus.Deleted, VmTimeout);
+    }
+
+    /// <summary>Every compute charge says what it is made of, and the parts are the whole.</summary>
+    private static void AssertComputeChargeAddsUp(JsonElement charge)
+    {
+        Assert.Equal("Compute", charge.GetProperty("kind").GetString());
+
+        var split = charge.GetProperty("split");
+        decimal Part(string name) => split.GetProperty(name).GetDecimal();
+
+        Assert.Equal(charge.GetProperty("cost").GetDecimal(),
+            Part("cpu") + Part("memory") + Part("storage") + Part("bandwidth") + Part("gpu") + Part("replication"));
+        // The small VM has CPU, memory, disk and a bandwidth tier, and no GPU.
+        Assert.True(Part("cpu") > 0m && Part("memory") > 0m && Part("storage") > 0m && Part("bandwidth") > 0m,
+            $"a resource was not charged: {split}");
+        Assert.Equal(0m, Part("gpu"));
     }
 
     private static async Task<List<JsonElement>> GetUsageAsync(Tenant tenant, string vmId)

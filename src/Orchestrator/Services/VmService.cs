@@ -1007,9 +1007,11 @@ public class VmService : IVmService
         // `config` (fetched above for compute-point sizing) also carries the tier
         // PriceMultiplier — the same value TierCapability advertises. Billing used
         // to hardcode its own copy, which is how the two drifted apart.
-        vm.BillingInfo.HourlyRateCrypto = HourlyRateCalculator.Calculate(
+        var hourlyRate = HourlyRateCalculator.Calculate(
             vm.Spec, selectedNode.Pricing, _pricingConfig, config,
-            vm.CurrentManifestBlockCount, vm.CurrentManifestBlockSizeKb).Total;
+            vm.CurrentManifestBlockCount, vm.CurrentManifestBlockSizeKb);
+        vm.BillingInfo.HourlyRateCrypto = hourlyRate.Total;
+        vm.BillingInfo.HourlyRateSplit = hourlyRate.ToCostSplit();
 
         // Track VM hosting in node reputation
         var reputationService = _serviceProvider.GetService<INodeReputationService>();

@@ -365,6 +365,8 @@ public class DataStore
 
         try
         {
+            await UsageLedgerMigration.RunAsync(_database!, _logger);
+
             // Load ONLY online nodes (heartbeat within last 5 minutes)
             var onlineNodesCutoff = DateTime.UtcNow - NodeOnlineThreshold;
             var nodes = await NodesCollection!
@@ -1974,9 +1976,7 @@ public class DataStore
 
     /// <summary>
     /// Per-template earnings for the given author revenue wallets, summed from the
-    /// settlement ledger (usageRecords). Template fees are written by
-    /// SettleTemplateFeeAsync with a zero-length period (PeriodStart == PeriodEnd),
-    /// which separates them from compute settlements crediting the same wallet.
+    /// settlement ledger (usageRecords, Kind = TemplateFee).
     /// Attribution is VmId → VirtualMachine.TemplateId; VMs are retained after
     /// deletion (soft-delete), so historical fees resolve too. Returns net
     /// (NodeShare) and gross (TotalCost) keyed by template id.
@@ -1989,7 +1989,7 @@ public class DataStore
         try
         {
             var fees = await UsageRecordsCollection!
-                .Find(r => revenueWallets.Contains(r.NodeId) && r.PeriodStart == r.PeriodEnd)
+                .Find(r => r.Kind == UsageKind.TemplateFee && revenueWallets.Contains(r.PayeeWallet!))
                 .ToListAsync();
             if (fees.Count == 0) return result;
 

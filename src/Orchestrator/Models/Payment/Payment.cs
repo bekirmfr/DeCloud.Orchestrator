@@ -1,6 +1,9 @@
 // src/Orchestrator/Models/Payment.cs
 // Payment-related models for DeCloud
 
+using MongoDB.Bson;
+using MongoDB.Bson.Serialization.Attributes;
+
 namespace Orchestrator.Models;
 
 public enum DepositStatus
@@ -34,16 +37,47 @@ public class NodePayout
 }
 
 /// <summary>
-/// Records individual usage for billing
+/// What a ledger row charges for. Stored as a number: never renumber.
 /// </summary>
+public enum UsageKind
+{
+    /// <summary>Not classified. No writer produces this; it marks a row nobody tagged.</summary>
+    Unknown = 0,
+    /// <summary>Running a VM: paid to the host node's operator.</summary>
+    Compute = 1,
+    /// <summary>One-time fee for deploying a paid template: paid to its author.</summary>
+    TemplateFee = 2,
+    /// <summary>Reserved: storage reward paid to a storage node.</summary>
+    StorageReward = 3,
+    /// <summary>Reserved: donation to the platform.</summary>
+    Donation = 4
+}
+
+/// <summary>
+/// One charge in the ledger (Mongo collection "usageRecords").
+/// Amounts are stored as Decimal128. The driver's default for decimal is a
+/// string, which MongoDB's $sum silently counts as zero.
+/// </summary>
+[BsonIgnoreExtraElements]
 public class UsageRecord
 {
     public string Id { get; set; } = Guid.NewGuid().ToString();
-    
+
+    public UsageKind Kind { get; set; }
+
     // References
     public string VmId { get; set; } = string.Empty;
     public string UserId { get; set; } = string.Empty;
+
+    /// <summary>Host node of a compute charge. Empty when no node is paid (template fees).</summary>
     public string NodeId { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Wallet that receives <see cref="NodeShare"/> when it is not a node's
+    /// operator: the author's revenue wallet for a template fee. Null for
+    /// compute, where the payee is the node's current wallet.
+    /// </summary>
+    public string? PayeeWallet { get; set; }
     
     // Time period
     public DateTime PeriodStart { get; set; }
@@ -51,9 +85,28 @@ public class UsageRecord
     public TimeSpan Duration => PeriodEnd - PeriodStart;
 
     // Billing
+    [BsonRepresentation(BsonType.Decimal128)]
     public decimal TotalCost { get; set; }
-    public decimal NodeShare { get; set; }       // 85%
-    public decimal PlatformFee { get; set; }     // 15%
+    [BsonRepresentation(BsonType.Decimal128)]
+    public decimal NodeShare { get; set; }       // TotalCost - PlatformFee
+    [BsonRepresentation(BsonType.Decimal128)]
+    public decimal PlatformFee { get; set; }     // PaymentConfig.PlatformFeePercent
+
+    // What TotalCost is made of. For a compute charge the six parts add up to
+    // TotalCost exactly. All null when the split is not known: template fees,
+    // and compute recorded before the split existed.
+    [BsonRepresentation(BsonType.Decimal128)]
+    public decimal? CpuCost { get; set; }
+    [BsonRepresentation(BsonType.Decimal128)]
+    public decimal? MemoryCost { get; set; }
+    [BsonRepresentation(BsonType.Decimal128)]
+    public decimal? StorageCost { get; set; }
+    [BsonRepresentation(BsonType.Decimal128)]
+    public decimal? BandwidthCost { get; set; }
+    [BsonRepresentation(BsonType.Decimal128)]
+    public decimal? GpuCost { get; set; }
+    [BsonRepresentation(BsonType.Decimal128)]
+    public decimal? ReplicationCost { get; set; }
 
     // Settlement status
     public bool SettledOnChain { get; set; }

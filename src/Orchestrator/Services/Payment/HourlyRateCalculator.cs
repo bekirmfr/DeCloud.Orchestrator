@@ -198,4 +198,16 @@ public record HourlyRateBreakdown(
     decimal GpuCost,
     decimal ReplicationCost,
     decimal Total,
-    string Currency);
+    string Currency)
+{
+    /// <summary>The parts that make up <see cref="Total"/>, to store with the VM's rate.</summary>
+    public CostSplit ToCostSplit() => new()
+    {
+        Cpu = CpuCost,
+        Memory = MemoryCost,
+        Storage = StorageCost,
+        Bandwidth = BandwidthCost,
+        Gpu = GpuCost,
+        Replication = ReplicationCost
+    };
+}
