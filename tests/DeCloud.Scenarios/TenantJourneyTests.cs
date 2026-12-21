@@ -67,6 +67,15 @@ public sealed class TenantJourneyTests
         var nodeId = vm.GetProperty("nodeId").GetString();
         Assert.False(string.IsNullOrEmpty(nodeId), "running VM has no node");
 
+        // A tenant sees which node hosts the VM, never the node's internal record
+        // (its credential hash, token id, operator wallet, obligations...).
+        var detail = (await Tenant.ReadAsync(await api.GetAsync($"/api/vms/{vmId}"), "get VM"))
+            .GetProperty("data");
+        var hostNode = detail.GetProperty("hostNode");
+        Assert.Equal(nodeId, hostNode.GetProperty("id").GetString());
+        foreach (var field in new[] { "apiKeyHash", "currentJti", "walletAddress", "sshCaPublicKey", "systemVmObligations", "machineId" })
+            Assert.False(hostNode.TryGetProperty(field, out _), $"VM details expose the host node's {field}");
+
         var deleted = await api.DeleteAsync($"/api/vms/{vmId}");
         await Tenant.ReadAsync(deleted, "delete VM");
 
