@@ -99,6 +99,14 @@ public class VirtualMachine
     /// </summary>
     public DateTime? NodeConfirmedAt { get; set; }
     /// <summary>
+    /// When this VM's own node answered StartVm with NOT_FOUND: the node checked its
+    /// memory, its database and libvirt and has no such VM. Restarting it there can
+    /// never work, so auto-resume skips it; a replicated VM with a confirmed replica is
+    /// rebuilt elsewhere by the migration scan (same pipeline as an offline node).
+    /// Cleared when a create (migration) is confirmed on a node.
+    /// </summary>
+    public DateTime? NodeReportedMissingAt { get; set; }
+    /// <summary>
     /// Last time this VM was reported in a node heartbeat.
     /// Owned exclusively by SyncVmStateFromHeartbeatAsync — stamped on every
     /// heartbeat cycle on the post-transition re-fetched object.

@@ -1968,6 +1968,17 @@ public class NodeService : INodeService
                     TransitionContext.CommandFailed(commandId, nodeId,
                         $"Stop failed: {ack.ErrorMessage ?? "Unknown error"}"));
             }
+            else if (registration?.CommandType == NodeCommandType.StartVm &&
+                     affectedVm.NodeId == nodeId &&
+                     string.IsNullOrEmpty(affectedVm.MigrationSourceNodeId) &&
+                     affectedVm.Status is VmStatus.Error or VmStatus.Stopped &&
+                     (ack.ErrorMessage ?? "").StartsWith("NOT_FOUND:", StringComparison.Ordinal))
+            {
+                // The VM's own node says it has no such VM (it checked memory, its
+                // database and libvirt; any lookup error gets a different code).
+                // Without this, auto-resume re-sends StartVm every cycle forever.
+                await MarkVmMissingOnNodeAsync(affectedVm, nodeId, commandId, failLifecycleManager);
+            }
 
             // Event is now emitted by lifecycle manager, but keep command-specific error event
             await _eventService.EmitAsync(new OrchestratorEvent
@@ -2021,6 +2032,9 @@ public class NodeService : INodeService
             _logger.LogInformation(
                 "Creation confirmed for VM {VmId} - transitioning to Running",
                 affectedVm.Id);
+
+            // A confirmed create means the VM exists on a node again.
+            affectedVm.NodeReportedMissingAt = null;
 
             // Clear compliance flag after successful migration
             if (affectedVm.NonCompliantSince != null)
@@ -3467,6 +3481,59 @@ public class NodeService : INodeService
                 "VM {VmId} ({Name}) on offline node {NodeId}: {LazysyncStatus}",
                 vm.Id, vm.Name, nodeId, lazysyncStatus);
         }
+    }
+
+    /// <summary>
+    /// The VM's own (online) node answered StartVm with NOT_FOUND. Classify it the same
+    /// way as a VM whose node went offline: ephemeral → Lost, replicated without a
+    /// confirmed replica → Unrecoverable, confirmed replica → Migrating/Recovering, which
+    /// the migration scan picks up through NodeReportedMissingAt. Auto-resume skips any
+    /// VM carrying that marker.
+    /// </summary>
+    private async Task MarkVmMissingOnNodeAsync(
+        VirtualMachine vm, string nodeId, string commandId, IVmLifecycleManager lifecycleManager)
+    {
+        var manifest = vm.Spec.ReplicationFactor > 0
+            ? await _dataStore.GetManifestAsync(vm.Id)
+            : null;
+        var lazysyncStatus = ClassifyOfflineVm(vm, manifest);
+
+        if (vm.Status != VmStatus.Error)
+        {
+            await lifecycleManager.TransitionAsync(
+                vm.Id,
+                VmStatus.Error,
+                TransitionContext.CommandFailed(commandId, nodeId, "VM not found on its node"));
+        }
+
+        // Re-fetch: the lifecycle manager persists internally.
+        var updated = await _dataStore.GetVmAsync(vm.Id);
+        if (updated == null) return;
+
+        updated.NodeReportedMissingAt = DateTime.UtcNow;
+        updated.LazysyncStatus = lazysyncStatus;
+        var (message, level) = lazysyncStatus switch
+        {
+            LazysyncStatus.Lost => (
+                "The node no longer has this VM. It had no replica (replicationFactor=0), " +
+                "so it is lost; deploy it again to run it.",
+                VmMessageLevel.Error),
+            LazysyncStatus.Unrecoverable => (
+                "The node no longer has this VM and no confirmed replica exists — " +
+                "redeployment from scratch required.",
+                VmMessageLevel.Error),
+            _ => (
+                $"The node no longer has this VM — rebuilding it from its confirmed " +
+                $"replica (v{manifest!.ConfirmedVersion}).",
+                VmMessageLevel.Warning)
+        };
+        updated.PushMessage(message, level, "reconciler");
+        updated.UpdatedAt = DateTime.UtcNow;
+        await _dataStore.SaveVmAsync(updated);
+
+        _logger.LogWarning(
+            "VM {VmId} not found on its node {NodeId} (StartVm {CommandId}): {LazysyncStatus}",
+            vm.Id, nodeId, commandId, lazysyncStatus);
     }
 
     /// <summary>
