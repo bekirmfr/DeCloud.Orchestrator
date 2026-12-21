@@ -25,6 +25,7 @@ from WSL.
 
 ```bash
 dev/decloud-dev up       # build, start, deploy, register and evaluate two nodes
+dev/decloud-dev test     # scenario tests against the running stack (needs the .NET 8 SDK)
 dev/decloud-dev status   # containers, and the nodes as the orchestrator lists them
 dev/decloud-dev logs orchestrator node-1
 dev/decloud-dev down     # stop and delete everything, keys included
@@ -51,6 +52,18 @@ Simulated: VMs (they "boot" in a few seconds and report ready), node hardware, a
 host networking. Simulated nodes only take the DHT obligation; Relay and BlockStore need
 real VMs. See `tests/DeCloud.NodeAgent.SimHost/README.md` in the NodeAgent repository.
 
+## Scenario tests
+
+`tests/DeCloud.Scenarios` (xUnit) drives the running stack from the outside, the way a
+tenant's browser and wallet do: a brand-new wallet signs in with Sign-In With Ethereum,
+accepts the ToS, gets test USDC from the MockUSDC faucet, deposits it into the escrow,
+creates a VM, waits for it to run on a simulated node, and deletes it. Each test uses its
+own fresh wallet, so tests don't depend on each other or on order.
+
+They refuse to run unless the orchestrator is on this machine and the chain is Anvil.
+They are not in `Orchestrator.sln` on purpose: they need the stack running. Pass a
+filter like any `dotnet test`: `dev/decloud-dev test --filter Deposit`.
+
 ## Safety
 
 - Every `up` generates new keys (orchestrator wallet, deployer, both node operators) and
@@ -69,8 +82,9 @@ real VMs. See `tests/DeCloud.NodeAgent.SimHost/README.md` in the NodeAgent repos
 | `compose.yml` | the stack; start it through `decloud-dev`, which supplies the keys |
 | `chain/` | Foundry project that deploys a test-only `MockUSDC` and the real `contracts/DeCloudEscrow.sol` to a local Anvil chain. `chain/deploy.sh` refuses any RPC endpoint that is not Anvil. |
 | `chain/Dockerfile` | the `anvil` and `deploy` image: Foundry, solc and OpenZeppelin pinned by SHA-256, nothing downloaded at run time (amd64 only) |
+| `../tests/DeCloud.Scenarios` | the scenario tests |
 
-Scenario tests and CI follow in later changes.
+CI follows in a later change.
 
 ## Deploying the contracts by hand
 

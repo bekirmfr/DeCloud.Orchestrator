@@ -161,6 +161,8 @@ services:
       OrchestratorClient__BaseUrl: http://172.31.250.10:5000
       Node__PublicIp: 172.31.250.11
       Node__Name: sim-node-1
+      # Fast enough for the Standard tier (benchmark 2500), the default for tenant VMs.
+      Sim__BenchmarkScore: "2500"
 
   node-2:
     <<: *sim-node
@@ -174,3 +176,4 @@ services:
       OrchestratorClient__BaseUrl: http://172.31.250.10:5000
       Node__PublicIp: 172.31.250.12
       Node__Name: sim-node-2
+      Sim__BenchmarkScore: "2500"
