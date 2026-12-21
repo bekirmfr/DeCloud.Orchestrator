@@ -406,7 +406,7 @@ builder.Services.AddAuthentication(options =>
     // Allow SignalR and WebSocket proxy to use token from query string
     options.Events = new JwtBearerEvents
     {
-        OnTokenValidated = context =>
+        OnTokenValidated = async context =>
         {
             // Check JWT revocation list
             var jti = context.Principal?.FindFirst("jti")?.Value;
@@ -418,12 +418,30 @@ builder.Services.AddAuthentication(options =>
                 if (revocationService.IsRevoked(jti))
                 {
                     context.Fail("Token has been revoked");
-                    return Task.CompletedTask;
+                    return;
                 }
             }
 
-            // Existing SignalR/WebSocket token handling...
-            return Task.CompletedTask;
+            // A node token is valid only while it is the node's current one.
+            // Registration issues a new token and records its id in
+            // Node.CurrentJti, so every earlier token for that node (and any
+            // token for a node that no longer exists) is refused here. Fails
+            // closed: no node_id, no jti, no node record or a different jti.
+            if (context.Principal?.IsInRole("node") == true)
+            {
+                var nodeId = context.Principal.FindFirst("node_id")?.Value;
+                var node = string.IsNullOrEmpty(nodeId)
+                    ? null
+                    : await context.HttpContext.RequestServices
+                        .GetRequiredService<DataStore>().GetNodeAsync(nodeId);
+
+                if (node is null ||
+                    string.IsNullOrEmpty(jti) ||
+                    !string.Equals(node.CurrentJti, jti, StringComparison.Ordinal))
+                {
+                    context.Fail("Node token is not the node's current token");
+                }
+            }
         },
         OnMessageReceived = context =>
         {
