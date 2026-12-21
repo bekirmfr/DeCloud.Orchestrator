@@ -218,6 +218,9 @@ public class DataStore
                 Builders<UsageRecord>.IndexKeys.Ascending(r => r.SettledOnChain).Descending(r => r.CreatedAt),
                 new CreateIndexOptions { Name = "idx_settled_created" }),
             new CreateIndexModel<UsageRecord>(
+                Builders<UsageRecord>.IndexKeys.Ascending(r => r.PayeeWallet),
+                new CreateIndexOptions { Name = "idx_payee" }),
+            new CreateIndexModel<UsageRecord>(
                 Builders<UsageRecord>.IndexKeys.Ascending(r => r.NodeId),
                 new CreateIndexOptions { Name = "idx_node" }),
             new CreateIndexModel<UsageRecord>(
@@ -614,6 +617,21 @@ public class DataStore
         return await VmsCollection!
             .Find(vm => vm.OwnerId == ownerId && vm.Status == statusFilter)
             .ToListAsync();
+    }
+
+    /// <summary>What statistics call a VM. Deleted VMs included.</summary>
+    public sealed record VmLabel(string Name, string? TemplateId, string? TemplateName);
+
+    public async Task<Dictionary<string, VmLabel>> GetVmLabelsAsync(IEnumerable<string> vmIds)
+    {
+        if (!_useMongoDB) return new();
+
+        var ids = vmIds.Distinct().ToList();
+        var vms = await VmsCollection!
+            .Find(vm => ids.Contains(vm.Id))
+            .Project(vm => new { vm.Id, vm.Name, vm.TemplateId, vm.TemplateName })
+            .ToListAsync();
+        return vms.ToDictionary(v => v.Id, v => new VmLabel(v.Name, v.TemplateId, v.TemplateName));
     }
 
     /// <summary>

@@ -77,14 +77,17 @@ public sealed class CostSplit
     public decimal Total => Cpu + Memory + Storage + Bandwidth + Gpu + Replication;
 
     /// <summary>This hourly rate charged for <paramref name="hours"/>.</summary>
-    public CostSplit ForHours(decimal hours) => new()
+    public CostSplit ForHours(decimal hours) => Times(hours);
+
+    /// <summary>Every part multiplied by <paramref name="factor"/>.</summary>
+    public CostSplit Times(decimal factor) => new()
     {
-        Cpu = Math.Round(Cpu * hours, Decimals),
-        Memory = Math.Round(Memory * hours, Decimals),
-        Storage = Math.Round(Storage * hours, Decimals),
-        Bandwidth = Math.Round(Bandwidth * hours, Decimals),
-        Gpu = Math.Round(Gpu * hours, Decimals),
-        Replication = Math.Round(Replication * hours, Decimals)
+        Cpu = Math.Round(Cpu * factor, Decimals),
+        Memory = Math.Round(Memory * factor, Decimals),
+        Storage = Math.Round(Storage * factor, Decimals),
+        Bandwidth = Math.Round(Bandwidth * factor, Decimals),
+        Gpu = Math.Round(Gpu * factor, Decimals),
+        Replication = Math.Round(Replication * factor, Decimals)
     };
 }
 

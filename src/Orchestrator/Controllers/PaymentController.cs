@@ -5,6 +5,7 @@ using Orchestrator.Models;
 using Orchestrator.Models.Payment;
 using Orchestrator.Persistence;
 using Orchestrator.Services.Balance;
+using Orchestrator.Services.Payment;
 using System.Security.Claims;
 
 namespace Orchestrator.Controllers;
@@ -16,6 +17,7 @@ public class PaymentController : ControllerBase
 {
     private readonly DataStore _dataStore;
     private readonly UsageLedger _ledger;
+    private readonly StatisticsService _statistics;
     private readonly IBalanceService _balanceService;
     private readonly PaymentConfig _paymentConfig;
     private readonly ILogger<PaymentController> _logger;
@@ -23,12 +25,14 @@ public class PaymentController : ControllerBase
     public PaymentController(
         DataStore dataStore,
         UsageLedger ledger,
+        StatisticsService statistics,
         IBalanceService balanceService,
         PaymentConfig paymentConfig,
         ILogger<PaymentController> logger)
     {
         _dataStore = dataStore;
         _ledger = ledger;
+        _statistics = statistics;
         _balanceService = balanceService;
         _paymentConfig = paymentConfig;
         _logger = logger;
@@ -145,9 +149,74 @@ public class PaymentController : ControllerBase
         return Ok(ApiResponse<List<UsageSummary>>.Ok(usage));
     }
 
+    /// <summary>
+    /// What each of the caller's VMs cost per day, week or month, and for what.
+    /// </summary>
+    /// <param name="period">Day, Week or Month.</param>
+    /// <param name="from">Start of the range. Default: the last 30 days, 12 weeks or 12 months.</param>
+    /// <param name="timeZone">IANA name, such as Europe/Istanbul: where a day begins. Default UTC.</param>
+    [HttpGet("spending")]
+    public async Task<ActionResult<ApiResponse<List<SpendingRow>>>> GetSpending(
+        [FromQuery] StatsPeriod period = StatsPeriod.Day,
+        [FromQuery] DateTime? from = null,
+        [FromQuery] string timeZone = "UTC")
+    {
+        if (!TimeZoneInfo.TryFindSystemTimeZoneById(timeZone, out var zone))
+            return BadRequest(ApiResponse<List<SpendingRow>>.Fail("INVALID_TIME_ZONE", "Unknown time zone"));
+
+        return Ok(ApiResponse<List<SpendingRow>>.Ok(
+            await _statistics.GetSpendingAsync(GetUserId(), period, StartOfRange(period, from, zone), zone)));
+    }
+
+    /// <summary>
+    /// What the caller's wallet earned per day, week or month from each of its
+    /// nodes and templates, after the platform fee. Parameters as for spending.
+    /// </summary>
+    [HttpGet("earnings")]
+    public async Task<ActionResult<ApiResponse<List<EarningsRow>>>> GetEarnings(
+        [FromQuery] StatsPeriod period = StatsPeriod.Day,
+        [FromQuery] DateTime? from = null,
+        [FromQuery] string timeZone = "UTC")
+    {
+        if (!TimeZoneInfo.TryFindSystemTimeZoneById(timeZone, out var zone))
+            return BadRequest(ApiResponse<List<EarningsRow>>.Fail("INVALID_TIME_ZONE", "Unknown time zone"));
+
+        var wallet = User.FindFirst("wallet")?.Value;
+        if (string.IsNullOrEmpty(wallet))
+            return Unauthorized(ApiResponse<List<EarningsRow>>.Fail("UNAUTHORIZED", "No wallet claim on token."));
+
+        return Ok(ApiResponse<List<EarningsRow>>.Ok(
+            await _statistics.GetEarningsAsync(wallet, period, StartOfRange(period, from, zone), zone)));
+    }
+
     // ═══════════════════════════════════════════════════════════════════
     // HELPER METHODS
     // ═══════════════════════════════════════════════════════════════════
+
+    /// <summary>
+    /// Midnight that starts the first whole period of the range, so the oldest
+    /// bar of a chart is never a partial one.
+    /// </summary>
+    private static DateTime StartOfRange(StatsPeriod period, DateTime? from, TimeZoneInfo zone)
+    {
+        var now = DateTime.UtcNow;
+        var start = from?.ToUniversalTime() ?? period switch
+        {
+            StatsPeriod.Day => now.AddDays(-29),
+            StatsPeriod.Week => now.AddDays(-7 * 11),
+            _ => now.AddMonths(-11)
+        };
+
+        var day = TimeZoneInfo.ConvertTimeFromUtc(start, zone).Date;
+        day = period switch
+        {
+            StatsPeriod.Day => day,
+            StatsPeriod.Week => day.AddDays(-(((int)day.DayOfWeek + 6) % 7)), // back to Monday
+            _ => day.AddDays(1 - day.Day)
+        };
+        // In a few zones clocks jump forward at midnight, so 00:00 does not exist that day.
+        return TimeZoneInfo.ConvertTimeToUtc(zone.IsInvalidTime(day) ? day.AddHours(1) : day, zone);
+    }
 
     private static string GetChainName(string chainId) => chainId switch
     {

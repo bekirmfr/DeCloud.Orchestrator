@@ -35,6 +35,13 @@ public sealed class SettlementTests
 
         await AssertSuccessfulAsync(usage);
         await AssertEscrowPaidAsync(tenant, 25m, usage);
+
+        // The monthly statistics add up to the same charges, split by resource.
+        var month = await tenant.GetStatisticsAsync("spending");
+        Assert.All(month, row => Assert.Equal(vmId, row.GetProperty("vmId").GetString()));
+        Assert.Equal(usage.Sum(Cost), month.Sum(r => r.GetProperty("total").GetDecimal()));
+        Assert.Equal(usage.Sum(u => u.GetProperty("split").GetProperty("cpu").GetDecimal()),
+            month.Sum(r => r.GetProperty("resources").GetProperty("cpu").GetDecimal()));
     }
 
     [Fact]
@@ -70,6 +77,14 @@ public sealed class SettlementTests
         var earnings = await Tenant.ReadAsync(
             await authorApi.GetAsync("/api/marketplace/templates/my/earnings"), "template earnings");
         Assert.Equal(price * 0.85m, earnings.GetProperty("data").GetProperty(templateId).GetProperty("net").GetDecimal());
+
+        // Both sides see the fee in their statistics: the author after the platform fee.
+        var earned = Assert.Single(await author.GetStatisticsAsync("earnings"));
+        Assert.Equal("Template", earned.GetProperty("source").GetString());
+        Assert.Equal(templateId, earned.GetProperty("sourceId").GetString());
+        Assert.Equal(price * 0.85m, earned.GetProperty("total").GetDecimal());
+        Assert.Equal(price * 0.85m, earned.GetProperty("settled").GetDecimal());
+        Assert.Equal(price, (await tenant.GetStatisticsAsync("spending")).Sum(r => r.GetProperty("templateFees").GetDecimal()));
 
         await tenant.DeleteVmAsync(vmId);
         var usage = await WaitUntilAllSettledAsync(tenant, vmId);
