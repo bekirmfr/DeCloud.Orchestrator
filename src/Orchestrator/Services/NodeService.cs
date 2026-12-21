@@ -2667,7 +2667,18 @@ public class NodeService : INodeService
                     vm.UpdatedAt = DateTime.UtcNow;
                 }
 
-                if (!isTransitionalStatus && (vm.Status != newStatus || vm.PowerState != newPowerState))
+                // The node's own transitional state says nothing yet either: a VM the
+                // node reports as Provisioning is still being created, started or
+                // restarted (the agent sets Provisioning for those steps, and a heartbeat
+                // can catch it there, even after the create ack). The
+                // next heartbeat reports where it landed. Before this, "Provisioning"
+                // fell through ParseVmStatus to Error, so every freshly created VM seen
+                // mid-boot was flipped Running -> Error -> Running.
+                var nodeReportsBooting = string.Equals(
+                    reported.State, nameof(VmStatus.Provisioning), StringComparison.OrdinalIgnoreCase);
+
+                if (!isTransitionalStatus && !nodeReportsBooting &&
+                    (vm.Status != newStatus || vm.PowerState != newPowerState))
                 {
                     // ════════════════════════════════════════════════════════════
                     // IMPORTANT: Update access info BEFORE transitioning status.
