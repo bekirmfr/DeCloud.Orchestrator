@@ -2032,6 +2032,10 @@ public class NodeService : INodeService
                     affectedVm.Id);
             }
 
+            // Node-clock time of the confirmation, for heartbeat ghost detection.
+            affectedVm.NodeConfirmedAt = ack.CompletedAt;
+            await _dataStore.SaveVmAsync(affectedVm);
+
             await lifecycleManager.TransitionAsync(
                 affectedVm.Id,
                 VmStatus.Running,
@@ -2887,14 +2891,23 @@ public class NodeService : INodeService
         //   Stale Provisioning VMs are caught by ProvisioningTimeout in SystemVmReconciliationService
         //   and by a dedicated user-VM watchdog, not by heartbeat ghost detection.
         // - Deleting / Stopping / Deleted: managed by command acknowledgment.
+        //
+        // A VM the node confirmed AFTER it read the VM list for this heartbeat
+        // cannot be in the list (the agent reads the list, does other work, then
+        // sends). Both times are in the node's clock, so they compare exactly.
+        // Older agents send no VmsListedAt and keep the previous behaviour.
         var reportedVmIds = heartbeat.ActiveVms
             .Select(v => v.VmId)
             .ToHashSet();
+        var vmsListedAt = heartbeat.VmsListedAt;
 
         var ghostVms = nodeVms
             .Where(v =>
                 v.Status == VmStatus.Running &&
-                !reportedVmIds.Contains(v.Id))
+                !reportedVmIds.Contains(v.Id) &&
+                !(vmsListedAt.HasValue &&
+                  v.NodeConfirmedAt.HasValue &&
+                  v.NodeConfirmedAt.Value >= vmsListedAt.Value))
             .ToList();
 
         foreach (var ghost in ghostVms)

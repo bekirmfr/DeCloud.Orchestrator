@@ -91,6 +91,14 @@ public class VirtualMachine
     public DateTime? StoppedAt { get; set; }
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
     /// <summary>
+    /// When the current node confirmed it created this VM: the create ack's
+    /// CompletedAt, in that node's clock. Reset on every create/migration ack.
+    /// Heartbeat ghost detection compares it with the heartbeat's VmsListedAt
+    /// (same clock) so a VM created after the node read its VM list is not
+    /// mistaken for a VM that disappeared.
+    /// </summary>
+    public DateTime? NodeConfirmedAt { get; set; }
+    /// <summary>
     /// Last time this VM was reported in a node heartbeat.
     /// Owned exclusively by SyncVmStateFromHeartbeatAsync — stamped on every
     /// heartbeat cycle on the post-transition re-fetched object.
