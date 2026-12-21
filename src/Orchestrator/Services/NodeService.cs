@@ -485,10 +485,15 @@ public class NodeService : INodeService
             DhtInfo = existingNode?.DhtInfo,
             RelayInfo = existingNode?.RelayInfo,
             CgnatInfo = existingNode?.CgnatInfo,
+            // Hash the region exactly as the agent hashes it in every heartbeat
+            // (its configured value, "default" when unset). Mapping "default" to
+            // "unknown" here made every node without an explicit region fail
+            // login with a false "settings drift". The display value in
+            // Locality.Region is unaffected.
             RegisteredSettingsHash = SettingsHash.Compute(
                 request.WalletAddress,
                 country,
-                region == "default" ? "unknown" : region)
+                region)
         };
 
         // =====================================================
