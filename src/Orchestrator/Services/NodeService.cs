@@ -481,14 +481,21 @@ public class NodeService : INodeService
             SystemVmObligations = existingNode?.SystemVmObligations ?? new List<SystemVmObligation>(),
             PerformanceEvaluation = existingNode?.PerformanceEvaluation,
             AllocationConfig = existingNode?.AllocationConfig,
-            AllocatedResources = existingNode?.AllocatedResources,
+            // Never null: a node between register and evaluate is read by
+            // marketplace search and heartbeats, and the model's default is new().
+            AllocatedResources = existingNode?.AllocatedResources ?? new ResourceSnapshot(),
             DhtInfo = existingNode?.DhtInfo,
             RelayInfo = existingNode?.RelayInfo,
             CgnatInfo = existingNode?.CgnatInfo,
+            // Hash the region exactly as the agent hashes it in every heartbeat
+            // (its configured value, "default" when unset). Mapping "default" to
+            // "unknown" here made every node without an explicit region fail
+            // login with a false "settings drift". The display value in
+            // Locality.Region is unaffected.
             RegisteredSettingsHash = SettingsHash.Compute(
                 request.WalletAddress,
                 country,
-                region == "default" ? "unknown" : region)
+                region)
         };
 
         // =====================================================
