@@ -1,0 +1,10 @@
+# Foundry project for the local dev chain only (see dev/README.md).
+# Compiles the real escrow contract from ../../contracts plus the test-only MockUSDC.
+[profile.default]
+src = "src"
+libs = ["lib"]
+out = "out"
+cache_path = "cache"
+solc_version = "0.8.24"
+remappings = ["@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"]
+allow_paths = ["../../contracts"]
