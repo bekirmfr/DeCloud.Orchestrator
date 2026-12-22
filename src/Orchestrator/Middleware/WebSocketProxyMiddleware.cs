@@ -157,10 +157,10 @@ public class WebSocketProxyMiddleware
             nodeEndpoint, vmId, upstreamUrl.Split('?')[0] + "?...", routingInfo);
 
         // Proxy the WebSocket connection
-        await ProxyWebSocketAsync(context, upstreamUrl, vmId);
+        await ProxyWebSocketAsync(context, upstreamUrl, vmId, node);
     }
 
-    private async Task ProxyWebSocketAsync(HttpContext context, string upstreamUrl, string vmId)
+    private async Task ProxyWebSocketAsync(HttpContext context, string upstreamUrl, string vmId, Node node)
     {
         try
         {
@@ -172,6 +172,7 @@ public class WebSocketProxyMiddleware
 
             // Configure connection with longer timeout for CGNAT routes
             upstreamWebSocket.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
+            context.RequestServices.GetRequiredService<Orchestrator.Services.NodeAgentKeys>().Apply(upstreamWebSocket.Options, node);
             var connectionTimeout = CancellationTokenSource.CreateLinkedTokenSource(
                 context.RequestAborted,
                 new CancellationTokenSource(TimeSpan.FromSeconds(60)).Token);

@@ -1,3 +1,4 @@
+using Orchestrator.Persistence;
 using Microsoft.Extensions.Options;
 using Orchestrator.Models;
 using System.Text;
@@ -54,11 +55,18 @@ public class CentralCaddyManager : ICentralCaddyManager
         WriteIndented = false
     };
 
+    private readonly NodeAgentKeys _agentKeys;
+    private readonly DataStore _dataStore;
+
     public CentralCaddyManager(
         HttpClient httpClient,
         IOptions<CentralIngressOptions> options,
-        ILogger<CentralCaddyManager> logger)
+        ILogger<CentralCaddyManager> logger,
+        NodeAgentKeys agentKeys,
+        DataStore dataStore)
     {
+        _agentKeys = agentKeys;
+        _dataStore = dataStore;
         _httpClient = httpClient;
         _options = options.Value;
         _logger = logger;
@@ -375,16 +383,16 @@ public class CentralCaddyManager : ICentralCaddyManager
 
     // ─── Public surgical API ─────────────────────────────────────────────────
 
-    public Task<bool> UpsertVmRouteAsync(CentralIngressRoute route, CancellationToken ct = default)
+    public async Task<bool> UpsertVmRouteAsync(CentralIngressRoute route, CancellationToken ct = default)
     {
         if (string.IsNullOrEmpty(route.NodePublicIp))
         {
             _logger.LogWarning("Skipping route upsert for VM {VmId}: no NodePublicIp", route.VmId);
-            return Task.FromResult(false);
+            return false;
         }
 
         var atId = $"vm-{route.VmId}";
-        return UpsertRouteByIdAsync(atId, BuildRouteConfig(route), ct);
+        return await UpsertRouteByIdAsync(atId, BuildRouteConfig(route, await AgentKeyAsync(route.NodeId)), ct);
     }
 
     public Task<bool> RemoveVmRouteAsync(string vmId, CancellationToken ct = default)
@@ -392,11 +400,12 @@ public class CentralCaddyManager : ICentralCaddyManager
         return RemoveRouteByIdAsync($"vm-{vmId}", ct);
     }
 
-    public Task<bool> UpsertCustomDomainRouteAsync(
+    public async Task<bool> UpsertCustomDomainRouteAsync(
         CustomDomain customDomain, CentralIngressRoute vmRoute, CancellationToken ct = default)
     {
         var atId = $"cd-{customDomain.Id}";
-        return UpsertRouteByIdAsync(atId, BuildCustomDomainRouteConfig(customDomain, vmRoute), ct);
+        return await UpsertRouteByIdAsync(
+            atId, BuildCustomDomainRouteConfig(customDomain, vmRoute, await AgentKeyAsync(vmRoute.NodeId)), ct);
     }
 
     public Task<bool> RemoveCustomDomainRouteAsync(string customDomainId, CancellationToken ct = default)
@@ -419,9 +428,13 @@ public class CentralCaddyManager : ICentralCaddyManager
         // VmPrivateIp is metadata only — BuildRouteConfig routes to NodePublicIp:5100
         // and rewrites to /api/vms/{vmId}/proxy/http/{port}. Filtering on VmPrivateIp
         // silently drops migrated VMs whose private IP hasn't been updated on the new node.
+        var agentKeys = new Dictionary<string, string?>();
+        foreach (var nodeId in vmRoutes.Select(r => r.NodeId).Distinct())
+            agentKeys[nodeId] = await AgentKeyAsync(nodeId);
+
         var caddyVmRoutes = vmRoutes
             .Where(r => !string.IsNullOrEmpty(r.NodePublicIp))
-            .Select(BuildRouteConfig)
+            .Select(r => BuildRouteConfig(r, agentKeys[r.NodeId]))
             .ToList();
 
         // Build custom domain routes — each custom domain maps to a VM's existing route info
@@ -430,7 +443,7 @@ public class CentralCaddyManager : ICentralCaddyManager
         {
             if (vmRouteLookup.TryGetValue(cd.VmId, out var vmRoute))
             {
-                caddyVmRoutes.Add(BuildCustomDomainRouteConfig(cd, vmRoute));
+                caddyVmRoutes.Add(BuildCustomDomainRouteConfig(cd, vmRoute, agentKeys[vmRoute.NodeId]));
             }
         }
 
@@ -647,7 +660,7 @@ public class CentralCaddyManager : ICentralCaddyManager
     /// <summary>
     /// Build route configuration for a single VM
     /// </summary>
-    private object BuildRouteConfig(CentralIngressRoute route)
+    private object BuildRouteConfig(CentralIngressRoute route, string? agentKey)
     {
         var subdomain = route.Subdomain.EndsWith($".{_options.BaseDomain}")
             ? route.Subdomain
@@ -678,14 +691,14 @@ public class CentralCaddyManager : ICentralCaddyManager
                 {
                     request = new
                     {
-                        set = new Dictionary<string, string[]>
+                        set = WithAgentKey(agentKey, new Dictionary<string, string[]>
                         {
                             ["Host"] = new[] { "{http.request.host}" },
                             ["X-Forwarded-For"] = new[] { "{http.request.remote.host}" },
                             ["X-Forwarded-Proto"] = new[] { "{http.request.scheme}" },
                             ["X-Forwarded-Host"] = new[] { "{http.request.host}" },
                             ["X-Real-IP"] = new[] { "{http.request.remote.host}" }
-                        }
+                        })
                     }
                 },
                 transport = new
@@ -707,7 +720,7 @@ public class CentralCaddyManager : ICentralCaddyManager
     /// <summary>
     /// Build route configuration for a custom domain pointing to a VM
     /// </summary>
-    private object BuildCustomDomainRouteConfig(CustomDomain customDomain, CentralIngressRoute vmRoute)
+    private object BuildCustomDomainRouteConfig(CustomDomain customDomain, CentralIngressRoute vmRoute, string? agentKey)
     {
         return new Dictionary<string, object>
         {
@@ -734,14 +747,14 @@ public class CentralCaddyManager : ICentralCaddyManager
                 {
                     request = new
                     {
-                        set = new Dictionary<string, string[]>
+                        set = WithAgentKey(agentKey, new Dictionary<string, string[]>
                         {
                             ["Host"] = new[] { "{http.request.host}" },
                             ["X-Forwarded-For"] = new[] { "{http.request.remote.host}" },
                             ["X-Forwarded-Proto"] = new[] { "{http.request.scheme}" },
                             ["X-Forwarded-Host"] = new[] { "{http.request.host}" },
                             ["X-Real-IP"] = new[] { "{http.request.remote.host}" }
-                        }
+                        })
                     }
                 },
                 transport = new
@@ -763,6 +776,22 @@ public class CentralCaddyManager : ICentralCaddyManager
     /// <summary>
     /// Build catch-all route for unmatched subdomains
     /// </summary>
+    /// <summary>The hosting node's agent key (null for an unknown node).</summary>
+    private async Task<string?> AgentKeyAsync(string nodeId) =>
+        _agentKeys.For(await _dataStore.GetNodeAsync(nodeId));
+
+    /// <summary>
+    /// Adds the hosting node's agent key to the headers Caddy sets, so the node
+    /// accepts the forwarded tenant traffic. The node's HTTP proxy strips it before
+    /// anything reaches the VM. The key changes when the node registers again;
+    /// registration reloads all routes.
+    /// </summary>
+    private static Dictionary<string, string[]> WithAgentKey(string? agentKey, Dictionary<string, string[]> headers)
+    {
+        if (agentKey != null) headers[NodeAgentKeys.Header] = new[] { agentKey };
+        return headers;
+    }
+
     private object BuildCatchAllRoute()
     {
         return new Dictionary<string, object>

@@ -371,15 +371,17 @@ public class LazysyncManager : BackgroundService
                 cids = confirmedCids
             });
 
-            using var content = new StringContent(
-                payload, System.Text.Encoding.UTF8, "application/json");
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{agentUrl}/api/blockstore/confirmed")
+            {
+                Content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json")
+            };
+            _serviceProvider.GetRequiredService<NodeAgentKeys>().Apply(request.Headers, node);
 
             // Short timeout — this is best-effort, not on the critical path.
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(10));
 
-            var response = await _httpClient.PostAsync(
-                $"{agentUrl}/api/blockstore/confirmed", content, cts.Token);
+            var response = await _httpClient.SendAsync(request, cts.Token);
 
             if (response.IsSuccessStatusCode)
                 _logger.LogDebug(
