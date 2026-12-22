@@ -132,6 +132,8 @@ services:
       # Wallet sign-in is accepted only for the address the stack is reached at.
       Auth__SiweDomains__0: 127.0.0.1:5050
       Auth__SiweDomains__1: localhost:5050
+      # Front-end dev server (wwwroot-next, Vite) pointed at this stack.
+      Auth__SiweDomains__2: localhost:3001
       OrchestratorClient__BaseUrl: http://10.20.250.10:5000
       # Local chain only (contract addresses: see entrypoint)
       Payment__RpcUrl: http://anvil:8545
