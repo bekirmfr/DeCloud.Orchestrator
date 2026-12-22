@@ -228,9 +228,11 @@ public class VmLifecycleManager : IVmLifecycleManager
             case VmStatus.Running:
                 vm.PowerState = VmPowerState.Running;
                 vm.StartedAt ??= context.CompletedAt ?? DateTime.UtcNow;
-                // A VM only reaches Running through deploy, a StartVm ack, or a
-                // heartbeat confirming one of those — always intent-bearing.
-                vm.DesiredStatus = VmStatus.Running;
+                // A VM reaches Running through deploy, a StartVm ack, or a heartbeat
+                // confirming one of those. The exception: a guest that is still shutting
+                // down is reported as running, which must not undo the stop.
+                if (context.Trigger != TransitionTrigger.Heartbeat || vm.DesiredStatus != VmStatus.Stopped)
+                    vm.DesiredStatus = VmStatus.Running;
                 break;
 
             case VmStatus.Stopping:

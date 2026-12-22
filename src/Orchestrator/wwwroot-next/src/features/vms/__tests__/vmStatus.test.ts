@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { vmStatusBadge, allowedActions, normalizeStatus, vmActionOrdinal, type VmStatus } from "../vmStatus";
+import { vmStatusBadge, allowedActions, normalizeStatus, vmActionOrdinal, unpaidStopTime, wasStoppedUnpaid, type VmStatus } from "../vmStatus";
 
 describe("normalizeStatus — accepts name, ordinal, or numeric string", () => {
   it("passes through a valid name", () => {
@@ -75,6 +75,20 @@ describe("allowedActions — UX button gating (server is the authority)", () => 
     expect(allowedActions("Provisioning", "Off", false)).toEqual([]);
     expect(allowedActions("Error", "Off", false)).toEqual([]);
     expect(allowedActions("Deleted", "Off", false)).toEqual([]);
+  });
+});
+
+describe("a VM whose owner's balance ran out", () => {
+  const stopAt = "2026-12-23T09:30:00Z";
+  it("shows a stop time only while running unpaid", () => {
+    expect(unpaidStopTime("Running", stopAt)).not.toBeNull();
+    expect(unpaidStopTime("Running", null)).toBeNull();
+    expect(unpaidStopTime("Stopped", stopAt)).toBeNull();
+  });
+  it("tells an unpaid stop from one by the owner before the deadline", () => {
+    expect(wasStoppedUnpaid("Stopped", "2026-12-23T09:33:00Z", stopAt)).toBe(true);
+    expect(wasStoppedUnpaid("Stopped", "2026-12-22T20:00:00Z", stopAt)).toBe(false);
+    expect(wasStoppedUnpaid("Stopped", "2026-12-23T09:33:00Z", null)).toBe(false);
   });
 });
 

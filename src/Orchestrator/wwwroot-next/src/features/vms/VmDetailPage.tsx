@@ -3,7 +3,7 @@ import { useParams, Link, useNavigate, Outlet } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import { revealPassword } from "./walletPassword";
 import { useVm, useVmAction, useDeleteVm, useVmMetrics, type VmDetail, type VmMetrics } from "./useVms";
-import { vmStatusBadge, allowedActions, normalizeStatus, type BadgeTone, type VmAction } from "./vmStatus";
+import { vmStatusBadge, allowedActions, normalizeStatus, unpaidStopTime, wasStoppedUnpaid, type BadgeTone, type VmAction } from "./vmStatus";
 import type { AppError } from "../../api/errors";
 import { useVmRealtime } from "../../realtime/useVmRealtime";
 
@@ -141,6 +141,7 @@ export function VmDetailPage() {
   if (!data) return null;
 
   const vm = data.vm;
+  const stopTime = unpaidStopTime(vm.status, vm.billingInfo?.unpaidStopAt);
   const actions = allowedActions(vm.status, vm.powerState, vm.complianceHold);
 
   function onAction(a: VmAction) {
@@ -175,7 +176,17 @@ export function VmDetailPage() {
         </div>
       </header>
 
-      {vm.statusMessage && (
+      {stopTime && (
+        <p role="alert" style={{ color: "var(--warning)", fontSize: "var(--text-sm)" }}>
+          Your balance has run out. This VM will be stopped on {stopTime} unless you <Link to="/wallet">deposit funds</Link>.
+        </p>
+      )}
+      {wasStoppedUnpaid(vm.status, vm.stoppedAt, vm.billingInfo?.unpaidStopAt) && (
+        <p style={{ color: "var(--warning)", fontSize: "var(--text-sm)" }}>
+          Stopped because your balance ran out. The disk is kept: <Link to="/wallet">deposit funds</Link>, then start it again.
+        </p>
+      )}
+      {vm.statusMessage && !stopTime && (
         <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>{vm.statusMessage}</p>
       )}
 

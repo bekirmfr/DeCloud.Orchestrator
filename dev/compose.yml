@@ -144,6 +144,8 @@ services:
       Billing__PeriodicInterval: "00:00:05"
       Billing__InitialDelay: "00:00:05"
       Billing__MinimumPeriod: "00:00:05"
+      # Stop a VM 30 s after its owner's balance ran out (production default: 24 hours)
+      Billing__UnpaidGracePeriod: "00:00:30"
       # Settle every few seconds, however little is owed
       # (appsettings.json: every minute, at least 1 USDC in total)
       Payment__SettlementInterval: "00:00:05"

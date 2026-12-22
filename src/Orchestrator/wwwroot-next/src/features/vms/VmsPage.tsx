@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import { useUserRealtime } from "../../realtime/useUserRealtime";
 import { useVms, VMS_PAGE_SIZE, type VmSummary } from "./useVms";
-import { vmStatusBadge, type BadgeTone } from "./vmStatus";
+import { vmStatusBadge, unpaidStopTime, type BadgeTone } from "./vmStatus";
 import type { AppError } from "../../api/errors";
 
 // Phase 3 · step 1a — the VM list. Paged (GET /api/vms), status-badged, links to
@@ -90,6 +90,11 @@ export function VmsPage() {
                     </Link>
                     {vm.complianceHold && (
                       <span style={{ marginLeft: 8, fontSize: "var(--text-xs)", color: "var(--warning)" }}>held</span>
+                    )}
+                    {unpaidStopTime(vm.status, vm.unpaidStopAt) && (
+                      <span style={{ marginLeft: 8, fontSize: "var(--text-xs)", color: "var(--warning)" }}>
+                        balance ran out, stops {unpaidStopTime(vm.status, vm.unpaidStopAt)}
+                      </span>
                     )}
                   </td>
                   <td style={{ padding: "10px 12px" }}><StatusBadge status={vm.status} /></td>

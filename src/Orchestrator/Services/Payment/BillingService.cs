@@ -3,6 +3,7 @@
 
 using DeCloud.Shared.Enums;
 using Microsoft.Extensions.Options;
+using Orchestrator.Interfaces;
 using Orchestrator.Models;
 using Orchestrator.Models.Payment;
 using Orchestrator.Persistence;
@@ -32,6 +33,8 @@ public class BillingService : BackgroundService
     private readonly DataStore _dataStore;
     private readonly ISettlementService _settlementService;
     private readonly IBalanceService _balanceService;
+    private readonly IVmService _vmService;
+    private readonly IVmNotificationService _notifications;
     private readonly ILogger<BillingService> _logger;
     private readonly BillingOptions _options;
     private readonly PricingConfig _pricing;
@@ -43,6 +46,8 @@ public class BillingService : BackgroundService
         DataStore dataStore,
         ISettlementService settlementService,
         IBalanceService balanceService,
+        IVmService vmService,
+        IVmNotificationService notifications,
         IOptions<BillingOptions> options,
         PricingConfig pricing,
         ILogger<BillingService> logger)
@@ -50,6 +55,8 @@ public class BillingService : BackgroundService
         _dataStore = dataStore;
         _settlementService = settlementService;
         _balanceService = balanceService;
+        _vmService = vmService;
+        _notifications = notifications;
         _options = options.Value;
         _pricing = pricing;
         _logger = logger;
@@ -204,7 +211,7 @@ public class BillingService : BackgroundService
         // stop→start gap must not exist as billable time. Runs before the
         // staleness guard (a reset is valid regardless of heartbeat state).
         // Deliberately does NOT touch IsPaused — a balance-hold pause must
-        // survive a restart, and only BalanceAdded may lift it.
+        // survive a restart, and only money may lift it.
 
         if (evt.Trigger == BillingTrigger.VmStart)
         {
@@ -223,8 +230,7 @@ public class BillingService : BackgroundService
 
         const string PauseReasonStaleHeartbeat = "Node heartbeat stale";
         const string PauseReasonInsufficientBalance = "Insufficient balance";
-        // Smallest amount worth billing. Doubles as the probe for "does this
-        // owner have any funds at all" when clearing a balance hold.
+        // Smallest amount worth billing.
         const decimal MinimumBillableCost = 0.0001m;
         var stalenessThreshold = TimeSpan.FromSeconds(90); // 3 missed cycles at 30s cadence
         var node = await _dataStore.GetNodeAsync(vm.NodeId);
@@ -259,36 +265,20 @@ public class BillingService : BackgroundService
         // ═══════════════════════════════════════════════════════════════════════
         // PAUSED-STATE GUARD
         // ═══════════════════════════════════════════════════════════════════════
-        // Resume on: explicit BalanceAdded/HeartbeatResumed triggers, OR
-        // automatically when paused for stale heartbeat and the heartbeat is
-        // now fresh (handled by the staleness guard above falling through).
+        // A pause ends when its cause is gone, whatever event brought us here: the
+        // heartbeat is fresh again, or the balance is back.
 
         if (vm.BillingInfo.IsPaused)
         {
-            // A balance hold clears itself once funds are back, rather than
-            // waiting for a BalanceAdded event that may never arrive: deposits
-            // confirm asynchronously on-chain, and the only other way out of
-            // this branch is the VmStop fall-through — which bills but leaves
-            // IsPaused set. A VM could therefore sit "paused" indefinitely while
-            // its owner had a positive balance, and any consumer of the flag
-            // (e.g. the dashboard's burn rate) would silently under-report.
-            //
-            // Same principle as the reconciler elsewhere: check the condition,
-            // don't trust the event. Probed against the minimum billable amount
-            // — the exact cost is computed further down, and this only asks
-            // "is there any money at all".
-            var balanceHoldCleared =
-                vm.BillingInfo.PauseReason == PauseReasonInsufficientBalance &&
-                await _balanceService.HasSufficientBalanceAsync(vm.OwnerId, MinimumBillableCost);
-
+            // Check the balance itself instead of waiting for an event: deposits
+            // confirm on-chain, on their own time. A few leftover cents don't count
+            // as "back", or they would restart the grace period over and over. If the
+            // balance cannot be read this throws and nothing changes: "we don't know"
+            // must not stop a VM.
             var shouldResume =
-                evt.Trigger == BillingTrigger.BalanceAdded ||
-                evt.Trigger == BillingTrigger.HeartbeatResumed ||
-                balanceHoldCleared ||
-                vm.BillingInfo.PauseReason == PauseReasonStaleHeartbeat; // safe: heartbeat
-                                                                         // is fresh — staleness
-                                                                         // check returned early
-                                                                         // above when it wasn't
+                vm.BillingInfo.PauseReason != PauseReasonInsufficientBalance || // stale heartbeat: it returned
+                                                                                // early above if still stale
+                await _balanceService.GetAvailableBalanceAsync(vm.OwnerId) >= vm.BillingInfo.HourlyRateCrypto;
 
             if (shouldResume)
             {
@@ -298,16 +288,22 @@ public class BillingService : BackgroundService
                 vm.BillingInfo.PauseReason = null;
                 // Start the next period at "now" so the gap is not billed.
                 vm.BillingInfo.CurrentPeriodStart = DateTime.UtcNow;
+                if (vm.BillingInfo.UnpaidStopAt != null)
+                {
+                    vm.BillingInfo.UnpaidStopAt = null;
+                    vm.PushMessage("Your balance is back. This VM will not be stopped.", VmMessageLevel.Info, "billing");
+                }
+                await _dataStore.SaveVmAsync(vm);
                 _logger.LogInformation(
                     "VM {VmId}: billing RESUMED (trigger: {Trigger}, prior reason: {Reason})",
                     vm.Id, evt.Trigger, previousReason);
                 // fall through to normal billing
             }
-            else if (evt.Trigger != BillingTrigger.VmStop)
+            else
             {
-                _logger.LogDebug(
-                    "VM {VmId}: billing paused (reason: {Reason}) — skipping cycle.",
-                    vm.Id, vm.BillingInfo.PauseReason);
+                // Unpaid time is never billed, not even when the VM stops.
+                if (evt.Trigger != BillingTrigger.VmStop)
+                    await EnforceUnpaidDeadlineAsync(vm);
                 return;
             }
         }
@@ -409,6 +405,8 @@ public class BillingService : BackgroundService
             vm.BillingInfo.PauseReason = PauseReasonInsufficientBalance;
 
             await _dataStore.SaveVmAsync(vm);
+            if (evt.Trigger != BillingTrigger.VmStop)
+                await EnforceUnpaidDeadlineAsync(vm);
             return;
         }
 
@@ -465,6 +463,36 @@ public class BillingService : BackgroundService
             evt.Trigger,
             vm.BillingInfo.VerifiedRuntime.TotalMinutes,
             vm.BillingInfo.TotalBilled);
+    }
+
+    /// <summary>
+    /// A running VM nobody pays for: warn its owner once, saying when it will be stopped,
+    /// and stop it when that time has come. Its disk stays, and the owner can start it
+    /// again after a deposit.
+    /// </summary>
+    private async Task EnforceUnpaidDeadlineAsync(VirtualMachine vm)
+    {
+        if (vm.BillingInfo.UnpaidStopAt is not { } stopAt)
+        {
+            stopAt = DateTime.UtcNow + _options.UnpaidGracePeriod;
+            var warning = $"Your balance has run out. This VM will be stopped at {stopAt:yyyy-MM-dd HH:mm} UTC " +
+                          "unless you deposit funds.";
+            vm.BillingInfo.UnpaidStopAt = stopAt;
+            vm.PushMessage(warning, VmMessageLevel.Warning, "billing");
+            await _dataStore.SaveVmAsync(vm);
+            await _notifications.BroadcastStatusAsync(vm.Id, vm.OwnerId, vm.Status, warning);
+            return;
+        }
+
+        if (DateTime.UtcNow < stopAt) return;
+
+        // Ask the guest to shut down first. If it was stopped after the deadline and
+        // still runs, it ignored that: cut the power.
+        var action = vm.StoppedAt > stopAt ? VmAction.ForceStop : VmAction.Stop;
+        _logger.LogWarning("VM {VmId}: unpaid past {StopAt:u}: {Action}", vm.Id, stopAt, action);
+        vm.PushMessage("Stopped because your balance ran out. The disk is kept: deposit funds to start it again.",
+            VmMessageLevel.Warning, "billing");
+        await _vmService.PerformVmActionAsync(vm.Id, action);
     }
 
     /// <summary>The nodes to pay for this VM's copies: online, and not the host itself (it may have become one by migration).</summary>

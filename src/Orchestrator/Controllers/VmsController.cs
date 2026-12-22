@@ -2,6 +2,7 @@ using DeCloud.Shared.Enums;
 using DeCloud.Shared.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Orchestrator.Services.Balance;
 using Orchestrator.Interfaces;
 using Orchestrator.Interfaces.VmScheduling;
 using Orchestrator.Models;
@@ -22,6 +23,7 @@ public class VmsController : ControllerBase
     private readonly IConstraintEvaluator _constraintEvaluator;
     private readonly IVmSchedulingService _schedulingService;
     private readonly DataStore _dataStore;
+    private readonly IBalanceService _balanceService;
     private readonly HttpClient _httpClient;
     private readonly ILogger<VmsController> _logger;
 
@@ -31,6 +33,7 @@ public class VmsController : ControllerBase
         IConstraintEvaluator constraintEvaluator,
         IVmSchedulingService schedulingService,
         DataStore dataStore,
+        IBalanceService balanceService,
         HttpClient httpClient,
         ILogger<VmsController> logger)
     {
@@ -39,6 +42,7 @@ public class VmsController : ControllerBase
         _constraintEvaluator = constraintEvaluator;
         _schedulingService = schedulingService;
         _dataStore = dataStore;
+        _balanceService = balanceService;
         _httpClient = httpClient;
         _logger = logger;
     }
@@ -176,6 +180,15 @@ public class VmsController : ControllerBase
             return BadRequest(ApiResponse<bool>.Fail(
                 "INVALID_ACTION",
                 $"Cannot {request.Action} a VM in {vm.Status} state"));
+        }
+
+        // Billing resumes at the same amount (BillingService).
+        if (request.Action == VmAction.Start &&
+            await _balanceService.GetAvailableBalanceAsync(vm.OwnerId!) < vm.BillingInfo.HourlyRateCrypto)
+        {
+            return BadRequest(ApiResponse<bool>.Fail(
+                "INSUFFICIENT_BALANCE",
+                $"Your balance must cover at least one hour of this VM ({vm.BillingInfo.HourlyRateCrypto:0.####} USDC). Deposit funds to start it."));
         }
 
         var success = await _vmService.PerformVmActionAsync(vmId, request.Action, userId);
