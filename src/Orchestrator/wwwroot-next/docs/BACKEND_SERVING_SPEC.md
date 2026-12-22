@@ -110,6 +110,8 @@ document.getElementById('login-overlay').classList.remove('active');
 
 ## 3. Change 3 — the `/`-flip to the SSG landing (needed for **Phase 4/6**)
 
+**Status (2026-12-22): SHIPPED, more simply than planned below.** The landing is `wwwroot/index.html`, built into the existing `dist/`, so `Program.cs` routing did not change: `dist/` is now the public pages, `dist-app/` the app. Pages in other languages are not built.
+
 **Requirement:** at cutover, `/` (+ locale prefixes) serve the pre-rendered landing; `/app/*` is the sole app; old app removed.
 
 **Grounded mechanism:**

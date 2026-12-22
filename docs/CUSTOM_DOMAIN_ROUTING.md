@@ -134,9 +134,9 @@ GET    /api/central-ingress/domain-check?domain=...       — Caddy on-demand TL
 
 The `domain-check` endpoint returns 200 if domain is registered + active, 404 otherwise. Must be `[AllowAnonymous]` since Caddy calls it internally.
 
-### 5. Frontend — `wwwroot/src/app.js`, `index.html`, `styles.css`
+### 5. Frontend — `wwwroot-next/src/features/domains`
 
-Add "Custom Domains" button on each VM row (next to Direct Access), opening a modal:
+The VM page opens a modal at `/app/vms/:id/domains`:
 
 **Modal contents:**
 - Domain list table: Domain, Port, Status badge, Actions (Verify/Remove)
@@ -159,9 +159,7 @@ Add "Custom Domains" button on each VM row (next to Direct Access), opening a mo
 | `Services/CentralIngressService.cs` | Add custom domain CRUD, DNS verification, lifecycle integration, `_customDomains` cache |
 | `Services/CentralCaddyManager.cs` | Accept custom domains in reload, generate routes, on-demand TLS config |
 | `Controllers/CentralIngressController.cs` | Add 5 endpoints for custom domain management |
-| `wwwroot/src/app.js` | Custom domains modal + CRUD UI |
-| `wwwroot/index.html` | Modal HTML + button in VM table |
-| `wwwroot/styles.css` | Modal styles + status badges |
+| `wwwroot-next/src/features/domains` | Custom domains modal (`DomainsModal`) |
 
 No changes to NodeAgent — custom domain traffic reaches the NodeAgent via the same proxy path as subdomain traffic.
 

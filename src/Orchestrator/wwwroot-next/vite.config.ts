@@ -5,7 +5,7 @@ import react from "@vitejs/plugin-react";
 // - Served under /app in production, so base must be "/app/".
 // - Builds into ../wwwroot/dist-app, which Program.cs serves at RequestPath "/app"
 //   (see the /app static provider + the amended MapFallback).
-// - Dev runs on its own port (3001) so the legacy app's Vite (:3000) is untouched;
+// - Dev runs on its own port (3001) beside the public pages' Vite (:3000);
 //   /api, /hub and /ws are proxied to the .NET backend on :5050, matching the
 //   backend's endpoints (REST, the SignalR hub /hub/orchestrator, and the
 //   terminal/sftp WebSocket proxy).
