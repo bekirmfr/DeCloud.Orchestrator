@@ -277,11 +277,11 @@ public class LazysyncManager : BackgroundService
             }
         }
 
-        // Sync block count to VM record for accurate billing
-        
+        // Replication is billed on what was just confirmed: the checked blocks,
+        // not the count the node reported.
         if (vm != null)
         {
-            vm.CurrentManifestBlockCount = manifest.BlockCount;
+            vm.CurrentManifestBlockCount = currentCids.Count;
             vm.CurrentManifestBlockSizeKb = manifest.BlockSizeKb;
             vm.LastLazysyncAt = DateTime.UtcNow;
             vm.LazysyncStatus = LazysyncStatus.Protected;
@@ -378,6 +378,8 @@ public class LazysyncManager : BackgroundService
         if (vm != null)
         {
             vm.LazysyncStatus = LazysyncStatus.Replicating;
+            // No copies left, so nothing to bill until they are confirmed again.
+            vm.CurrentManifestBlockCount = null;
             await dataStore.SaveVmAsync(vm);
         }
 

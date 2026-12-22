@@ -28,9 +28,10 @@ namespace Orchestrator.Services.Payment;
 ///   - Bandwidth (platform-priced, flat per hour by tier).
 ///   - GPU (operator-priced, per-GB-VRAM × allocated VRAM).
 ///   - Replication (platform-priced, block-count × blockSizeMB × replicationFactor × rate).
-///     Zero when <c>ReplicationFactor == 0</c>. When <c>manifestBlockCount</c> is
-///     null, falls back to a 5%-of-disk estimate so billing has a non-zero
-///     replication line before the first lazysync cycle completes.
+///     Zero when <c>ReplicationFactor == 0</c>. When <c>confirmedBlockCount</c> is
+///     null (a quote), assumes 5% of the disk. Billing passes the confirmed count
+///     and keeps this part up to date while the VM runs; the other parts stay as
+///     they were when the VM was scheduled.
 ///
 /// Rate resolution (operator → default → floor) is delegated to
 /// <see cref="PricingResolver"/>: one rule, one place.
@@ -53,10 +54,10 @@ public static class HourlyRateCalculator
     /// to compute the platform-default rate (used by the public estimator).
     ///
     /// <para>
-    /// <paramref name="manifestBlockCount"/> is the current lazysync-confirmed
-    /// block count for the VM's overlay. Null when no manifest exists yet
-    /// (newly-scheduled VM, or estimator call); falls back to a 5%-of-disk
-    /// estimate. Always charges at least 1 block when ReplicationFactor &gt; 0.
+    /// <paramref name="confirmedBlockCount"/> is how many blocks of the VM's disk
+    /// are confirmed to be stored on other nodes. Leave it null for a quote,
+    /// which then assumes 5% of the disk. Never for a bill: billing charges
+    /// what is stored, so 0 until the first copy is confirmed.
     /// </para>
     /// </summary>
     public static HourlyRateBreakdown Calculate(
@@ -64,8 +65,7 @@ public static class HourlyRateCalculator
         NodePricing? nodePricing,
         PricingConfig cfg,
         SchedulingConfig schedulingConfig,
-        int? manifestBlockCount = null,
-        int manifestBlockSizeKb = BlockSizeConstants.VmOverlayKb)
+        int? confirmedBlockCount = null)
     {
         // Resolve effective rates: operator's pricing where set, platform
         // defaults where not, every field clamped to floor. PricingResolver
@@ -123,8 +123,8 @@ public static class HourlyRateCalculator
         var gpuCost = gpuVramGb * rates.GpuVramPerGbPerHour;
 
         // Replication (platform-priced, block-based).
-        var replicationCost = CalculateReplicationCost(
-            spec, cfg, manifestBlockCount, manifestBlockSizeKb);
+        var replicationCost = ReplicationPerHour(
+            cfg, spec.ReplicationFactor, confirmedBlockCount ?? EstimatedBlockCount(spec));
 
         var total = cpuCost + memoryCost + storageCost
                   + bandwidthCost + gpuCost + replicationCost;
@@ -142,35 +142,20 @@ public static class HourlyRateCalculator
     }
 
     /// <summary>
-    /// Storage replication cost: chargeable when the VM has a non-zero
-    /// replication factor. Falls back to a 5%-of-disk block estimate when
-    /// no manifest exists yet (first lazysync cycle hasn't completed). At
-    /// least 1 block is charged so a newly-scheduled non-ephemeral VM
-    /// isn't free for its first audit interval.
+    /// Price per hour of keeping <paramref name="blockCount"/> blocks of a VM's
+    /// disk in <paramref name="replicationFactor"/> copies. Platform-priced: the
+    /// operator has no say in it. A VM's disk is always cut into blocks of
+    /// <see cref="BlockSizeConstants.VmOverlayKb"/>.
     /// </summary>
-    private static decimal CalculateReplicationCost(
-        VmSpec spec, PricingConfig cfg,
-        int? manifestBlockCount, int manifestBlockSizeKb)
+    public static decimal ReplicationPerHour(PricingConfig cfg, int replicationFactor, int blockCount)
     {
-        if (spec.ReplicationFactor == 0)
-            return 0m;
-
-        var effectiveBlockSizeKb = manifestBlockSizeKb > 0
-            ? manifestBlockSizeKb
-            : BlockSizeConstants.VmOverlayKb;
-
-        var blockCount = manifestBlockCount ?? (int)(
-            (spec.DiskBytes * 0.05m) / (effectiveBlockSizeKb * 1024m));
-        blockCount = Math.Max(blockCount, 1); // at least 1 block
-
-        // cost_per_mb = StoragePerMbPerHour (platform floor, not operator rate)
-        var costPerMb = Math.Max(cfg.DefaultReplicationPerMbPerHour, cfg.FloorReplicationPerMbPerHour);
-
-        // blockSizeMb = blockSizeKb / 1024 (e.g., 1.0 for VmOverlay, 64.0 for ModelShard)
-        var blockSizeMb = (decimal)effectiveBlockSizeKb / 1024m;
-
-        return blockCount * blockSizeMb * spec.ReplicationFactor * costPerMb;
+        var pricePerMb = Math.Max(cfg.DefaultReplicationPerMbPerHour, cfg.FloorReplicationPerMbPerHour);
+        return blockCount * (BlockSizeConstants.VmOverlayKb / 1024m) * replicationFactor * pricePerMb;
     }
+
+    /// <summary>For quotes: nobody knows yet how much of the disk will be written, so assume 5%.</summary>
+    private static int EstimatedBlockCount(VmSpec spec) =>
+        (int)(spec.DiskBytes * 0.05m / (BlockSizeConstants.VmOverlayKb * 1024m));
 }
 
 /// <summary>

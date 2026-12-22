@@ -7,30 +7,6 @@ using System.Numerics;
 namespace Orchestrator.Models.Payment
 {
     /// <summary>
-    /// Input for settleCycle() — atomic compute + storage settlement.
-    /// Per-VM arrays must be parallel (same index = same VM).
-    /// Per-storage-node arrays are independent.
-    /// </summary>
-    public class SettleCycleRequest
-    {
-        // Per-VM arrays (parallel)
-        public List<string> UserWallets { get; set; } = [];
-        public List<string> ComputeNodeWallets { get; set; } = [];
-        public List<decimal> ComputeAmounts { get; set; } = [];
-        public List<int> BlockCounts { get; set; } = [];
-        public List<int> BlockSizeKbs { get; set; } = [];
-        public List<int> ReplicationFactors { get; set; } = [];
-        public List<string> VmIds { get; set; } = [];
-
-        // Per-storage-node arrays (parallel)
-        public List<string> StorageNodeWallets { get; set; } = [];
-        public List<long> StorageNodeUsedBytes { get; set; } = [];
-
-        // Cycle identifier for on-chain auditability
-        public string CycleId { get; set; } = DateTime.UtcNow.ToString("O");
-    }
-
-    /// <summary>
     /// Everything one user owes one payee for one VM: one line of a settlement
     /// transaction. (User, payee, VM) is unique within a transaction, which is
     /// how the contract's payment events are matched back to charges.
@@ -48,8 +24,6 @@ namespace Orchestrator.Models.Payment
         /// <summary>USDC, cut to the 6 decimals the token has.</summary>
         [BsonRepresentation(BsonType.Decimal128)]
         public decimal Amount { get; set; }
-        /// <summary>False when the batch holds only a template fee.</summary>
-        public bool IncludesCompute { get; set; }
     }
 
     /// <summary>Stored as a number: never renumber.</summary>
@@ -122,55 +96,40 @@ namespace Orchestrator.Models.Payment
         public string VmId { get; set; } = string.Empty;
     }
 
-    // ═══════════════════════════════════════════════════════════════════════════
-    // settleCycle() FUNCTION MESSAGE DTOs
-    // Strongly-typed Nethereum DTOs for correct ABI tuple encoding.
-    // Anonymous C# objects are NOT reliably encoded as ABI tuples by GetFunction().
-    // ═══════════════════════════════════════════════════════════════════════════
-
-    [Function("settleCycle")]
-    public class SettleCycleFunctionMessage : FunctionMessage
-    {
-        [Parameter("tuple", "vmData", 1)]
-        public CycleVmDataDto VmData { get; set; } = new();
-
-        [Parameter("tuple", "storageData", 2)]
-        public CycleStorageDataDto StorageData { get; set; } = new();
-
-        [Parameter("string", "cycleId", 3)]
-        public string CycleId { get; set; } = string.Empty;
-    }
-
-    public class CycleVmDataDto
+    /// <summary>
+    /// batchReportUsage() on the escrow: line i moves Amounts[i] from Users[i] to
+    /// Nodes[i], minus the platform fee.
+    /// </summary>
+    [Function("batchReportUsage")]
+    public class BatchReportUsageMessage : FunctionMessage
     {
         [Parameter("address[]", "users", 1)]
         public List<string> Users { get; set; } = [];
 
-        [Parameter("address[]", "computeNodes", 2)]
-        public List<string> ComputeNodes { get; set; } = [];
+        [Parameter("address[]", "nodes", 2)]
+        public List<string> Nodes { get; set; } = [];
 
-        [Parameter("uint256[]", "computeAmounts", 3)]
-        public List<BigInteger> ComputeAmounts { get; set; } = [];
+        [Parameter("uint256[]", "amounts", 3)]
+        public List<BigInteger> Amounts { get; set; } = [];
 
-        [Parameter("uint256[]", "blockCounts", 4)]
-        public List<BigInteger> BlockCounts { get; set; } = [];
-
-        [Parameter("uint256[]", "blockSizeKbs", 5)]
-        public List<BigInteger> BlockSizeKbs { get; set; } = [];
-
-        [Parameter("uint256[]", "replicationFactors", 6)]
-        public List<BigInteger> ReplicationFactors { get; set; } = [];
-
-        [Parameter("string[]", "vmIds", 7)]
+        [Parameter("string[]", "vmIds", 4)]
         public List<string> VmIds { get; set; } = [];
     }
 
-    public class CycleStorageDataDto
-    {
-        [Parameter("address[]", "storageNodes", 1)]
-        public List<string> StorageNodes { get; set; } = [];
+    // ── Checking the ledger against the contract ────────────────────────────
 
-        [Parameter("uint256[]", "storageBytes", 2)]
-        public List<BigInteger> StorageBytes { get; set; } = [];
+    /// <summary>What one VM's charges say a transaction paid, and what the contract says it paid.</summary>
+    public record SettledLine(string TxHash, string VmId, decimal Amount);
+    public record SettlementMismatch(string TxHash, string VmId, decimal InLedger, decimal InContract);
+
+    /// <summary>The outcome of comparing everything we call settled with everything the escrow ever settled.</summary>
+    public record LedgerCheck(
+        DateTime CheckedAt, decimal InLedger, decimal InContract, List<SettlementMismatch> Mismatches)
+    {
+        /// <summary>
+        /// 0 when they agree. Above 0: charges are marked settled that the contract
+        /// did not pay. Below 0: it paid something the ledger does not know about.
+        /// </summary>
+        public decimal Difference => InLedger - InContract;
     }
 }

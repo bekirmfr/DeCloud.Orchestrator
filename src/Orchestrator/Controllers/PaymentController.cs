@@ -6,6 +6,7 @@ using Orchestrator.Models.Payment;
 using Orchestrator.Persistence;
 using Orchestrator.Services.Balance;
 using Orchestrator.Services.Payment;
+using Orchestrator.Services.Settlement;
 using System.Security.Claims;
 
 namespace Orchestrator.Controllers;
@@ -18,6 +19,7 @@ public class PaymentController : ControllerBase
     private readonly DataStore _dataStore;
     private readonly UsageLedger _ledger;
     private readonly StatisticsService _statistics;
+    private readonly LedgerCheckService _ledgerCheck;
     private readonly IBalanceService _balanceService;
     private readonly PaymentConfig _paymentConfig;
     private readonly ILogger<PaymentController> _logger;
@@ -26,6 +28,7 @@ public class PaymentController : ControllerBase
         DataStore dataStore,
         UsageLedger ledger,
         StatisticsService statistics,
+        LedgerCheckService ledgerCheck,
         IBalanceService balanceService,
         PaymentConfig paymentConfig,
         ILogger<PaymentController> logger)
@@ -33,6 +36,7 @@ public class PaymentController : ControllerBase
         _dataStore = dataStore;
         _ledger = ledger;
         _statistics = statistics;
+        _ledgerCheck = ledgerCheck;
         _balanceService = balanceService;
         _paymentConfig = paymentConfig;
         _logger = logger;
@@ -188,6 +192,15 @@ public class PaymentController : ControllerBase
         return Ok(ApiResponse<List<EarningsRow>>.Ok(
             await _statistics.GetEarningsAsync(wallet, period, StartOfRange(period, from, zone), zone)));
     }
+
+    /// <summary>
+    /// The last comparison of our settled charges with the escrow contract. It is
+    /// made before every settlement run; null when none has completed yet.
+    /// </summary>
+    [HttpGet("ledger-check")]
+    [Authorize(Roles = "Admin")]
+    public ActionResult<ApiResponse<LedgerCheck?>> GetLedgerCheck() =>
+        Ok(ApiResponse<LedgerCheck?>.Ok(_ledgerCheck.Last));
 
     // ═══════════════════════════════════════════════════════════════════
     // HELPER METHODS

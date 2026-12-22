@@ -18,6 +18,7 @@ namespace Orchestrator.Services.Settlement;
 ///   5. once it is RequiredConfirmations deep, release the lines it skipped
 /// Every run first finishes what earlier runs left open (steps 3 to 5), with the
 /// same stored transaction, and sends nothing new while an old one is not mined.
+/// Then it compares the ledger with the contract, before anything new is sent.
 /// </summary>
 public class OnChainSettlementService : BackgroundService
 {
@@ -29,7 +30,7 @@ public class OnChainSettlementService : BackgroundService
     private readonly ISettlementService _settlementService;
     private readonly IBlockchainService _blockchain;
     private readonly UsageLedger _ledger;
-    private readonly DataStore _dataStore;
+    private readonly LedgerCheckService _ledgerCheck;
     private readonly PaymentConfig _config;
     private readonly ILogger<OnChainSettlementService> _logger;
 
@@ -37,14 +38,14 @@ public class OnChainSettlementService : BackgroundService
         ISettlementService settlementService,
         IBlockchainService blockchain,
         UsageLedger ledger,
-        DataStore dataStore,
+        LedgerCheckService ledgerCheck,
         PaymentConfig config,
         ILogger<OnChainSettlementService> logger)
     {
         _settlementService = settlementService;
         _blockchain = blockchain;
         _ledger = ledger;
-        _dataStore = dataStore;
+        _ledgerCheck = ledgerCheck;
         _config = config;
         _logger = logger;
     }
@@ -87,6 +88,8 @@ public class OnChainSettlementService : BackgroundService
             }
         }
 
+        await _ledgerCheck.RunAsync();
+
         var batches = await _settlementService.GetPendingSettlementsAsync();
         var total = batches.Sum(b => b.Amount);
         if (batches.Count == 0 || total < _config.MinSettlementAmount)
@@ -104,7 +107,7 @@ public class OnChainSettlementService : BackgroundService
             SignedSettlement signed;
             try
             {
-                signed = await _blockchain.SignSettleCycleAsync(await BuildSettleCycleRequestAsync(chunk));
+                signed = await _blockchain.SignSettlementAsync(chunk);
             }
             catch (Exception ex)
             {
@@ -219,37 +222,5 @@ public class OnChainSettlementService : BackgroundService
                     b.VmId == e.VmId && Same(b.UserWallet, e.User) && Same(b.PayeeWallet, e.Node)),
                 Web3.Convert.FromWei(e.PlatformFee, 6)))
             .ToList();
-    }
-
-    private async Task<SettleCycleRequest> BuildSettleCycleRequestAsync(SettlementBatch[] chunk)
-    {
-        var request = new SettleCycleRequest();
-
-        foreach (var batch in chunk)
-        {
-            // The contract charges replicated storage along with compute; a
-            // template fee on its own carries none.
-            var manifest = batch.IncludesCompute ? await _dataStore.GetManifestAsync(batch.VmId) : null;
-
-            request.UserWallets.Add(batch.UserWallet);
-            request.ComputeNodeWallets.Add(batch.PayeeWallet);
-            request.ComputeAmounts.Add(batch.Amount);
-            request.VmIds.Add(batch.VmId);
-            request.BlockCounts.Add(manifest?.BlockCount ?? 0);
-            request.BlockSizeKbs.Add(manifest?.BlockSizeKb ?? 1024);
-            request.ReplicationFactors.Add(manifest?.ReplicationFactor ?? 0);
-        }
-
-        // Active block store nodes share the storage pool by the bytes they hold.
-        foreach (var node in (await _dataStore.GetAllNodesAsync()).Where(n =>
-            n.BlockStoreInfo?.Status == BlockStoreStatus.Active &&
-            n.BlockStoreInfo.UsedBytes > 0 &&
-            !string.IsNullOrEmpty(n.WalletAddress)))
-        {
-            request.StorageNodeWallets.Add(node.WalletAddress!);
-            request.StorageNodeUsedBytes.Add(node.BlockStoreInfo!.UsedBytes);
-        }
-
-        return request;
     }
 }

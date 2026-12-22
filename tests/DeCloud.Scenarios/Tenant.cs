@@ -149,6 +149,19 @@ public sealed class Tenant
         await withdraw.SendTransactionAsync(Address, Gas, gasPrice, null, BigInteger.Zero);
     }
 
+    /// <summary>
+    /// With the orchestrator's key (<see cref="Admin"/>): have the escrow move money
+    /// from a user to this wallet, without the orchestrator knowing.
+    /// </summary>
+    public async Task SettleDirectlyAsync(string user, decimal usdc)
+    {
+        const string abi = """[{"type":"function","name":"batchReportUsage","stateMutability":"nonpayable","inputs":[{"name":"users","type":"address[]"},{"name":"nodes","type":"address[]"},{"name":"amounts","type":"uint256[]"},{"name":"vmIds","type":"string[]"}],"outputs":[]}]""";
+        var receipt = await _web3.Eth.GetContract(abi, _stack.EscrowAddress).GetFunction("batchReportUsage")
+            .SendTransactionAndWaitForReceiptAsync(Address, new HexBigInteger(500_000), null, CancellationToken.None,
+                new[] { user }, new[] { Address }, new[] { Web3.Convert.ToWei(usdc, 6) }, new[] { "not-in-the-ledger" });
+        if (receipt.Status.Value != 1) throw new InvalidOperationException("direct settlement failed");
+    }
+
     /// <summary>Signed in, ToS accepted, and <paramref name="usdc"/> deposited and visible.</summary>
     public static async Task<Tenant> ReadyWithDepositAsync(Stack stack, decimal usdc)
     {

@@ -2381,6 +2381,9 @@ private List<string> GetInvalidVmsForNode(string nodeId, List<string> reportedRu
      empty batches. `DeCloudEscrow.sol` `_distributionPhase` distributes the storage pool
      proportionally to node `storageBytes`. ABI loaded from embedded `DeCloudEscrow.abi.json`.
      `replicationFactor=0` VMs pass 0 — contract computes zero storage billing correctly.
+     **Superseded (billing step 4):** the orchestrator prices replication itself, on the
+     confirmed blocks, and settles with `batchReportUsage()`. `settleCycle()` is not called,
+     because the contract would charge storage a second time.
 31b. **GossipSub fetch retry queue** — block store binary maintains an in-memory
      retry queue (`chan cid.Cid`, capacity 500) fed by two failure paths:
      (a) semaphore skip (`bitswap_fetch_skip`) — CID received via GossipSub but all

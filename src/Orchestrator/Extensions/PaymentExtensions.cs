@@ -146,6 +146,7 @@ public static class PaymentExtensions
 
         // Settlement Service - handles usage tracking and settlements
         services.AddSingleton<ISettlementService, SettlementService>();
+        services.AddSingleton<LedgerCheckService>();
 
         // =====================================================
         // BACKGROUND SERVICES (Order matters for dependency resolution)
