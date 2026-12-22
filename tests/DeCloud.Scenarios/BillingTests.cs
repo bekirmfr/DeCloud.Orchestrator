@@ -87,7 +87,9 @@ public sealed class BillingTests
         Assert.All(rewards, u =>
         {
             var hours = (decimal)TimeSpan.Parse(u.GetProperty("duration").GetString()!).TotalHours;
-            Assert.Equal(perHour * hours, Cost(u), precision: 8);
+            // The start and end times are stored in whole milliseconds, so the duration can be off by one.
+            const decimal perMillisecond = perHour / 3_600_000m;
+            Assert.InRange(Cost(u), perHour * hours - perMillisecond, perHour * hours + perMillisecond);
             Assert.Equal(Cost(u), Replication(u));
         });
 
