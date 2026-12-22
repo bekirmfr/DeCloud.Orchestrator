@@ -248,6 +248,18 @@ public class VirtualMachine
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public LazysyncStatus LazysyncStatus { get; set; } = LazysyncStatus.Pending;
 
+    /// <summary>
+    /// The VM is down but has a confirmed copy, so it is going to be rebuilt from it.
+    /// Tells owners apart from an Error that needs their attention. A held VM is
+    /// never rebuilt automatically, so it is not recovering.
+    /// </summary>
+    [BsonIgnore]
+    public bool IsRecovering =>
+        Status == VmStatus.Error &&
+        !ComplianceHold &&
+        Spec.ReplicationFactor > 0 &&
+        LazysyncStatus is LazysyncStatus.Migrating or LazysyncStatus.Recovering;
+
     // =========================================================================
     // Command Tracking (for reliable acknowledgement processing)
     // =========================================================================
@@ -671,7 +683,8 @@ public record VmSummaryDto(
     List<VmServiceModel>? Services = null,
     bool ComplianceHold = false,
     decimal HourlyRateCrypto = 0m,
-    DateTime? UnpaidStopAt = null   // when it will be stopped because the balance ran out
+    DateTime? UnpaidStopAt = null,  // when it will be stopped because the balance ran out
+    bool IsRecovering = false       // down, and going to be rebuilt from its confirmed copy
 );
 
 public record VmDetailResponse(

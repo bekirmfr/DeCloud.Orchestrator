@@ -583,7 +583,8 @@ public class VmService : IVmService
                 Services: v.Services,
                 ComplianceHold: v.ComplianceHold,
                 HourlyRateCrypto: v.BillingInfo?.HourlyRateCrypto ?? 0m,
-                UnpaidStopAt: v.BillingInfo?.UnpaidStopAt
+                UnpaidStopAt: v.BillingInfo?.UnpaidStopAt,
+                IsRecovering: v.IsRecovering
             );
         });
 

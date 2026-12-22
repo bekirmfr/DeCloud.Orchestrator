@@ -19,8 +19,8 @@ const TONE_STYLE: Record<BadgeTone, { bg: string; fg: string }> = {
   error:        { bg: "var(--danger-soft)",  fg: "var(--danger)" },
 };
 
-function StatusBadge({ status }: { status: VmDetail["status"] }) {
-  const { label, tone } = vmStatusBadge(status);
+function StatusBadge({ vm }: { vm: Pick<VmDetail, "status" | "isRecovering"> }) {
+  const { label, tone } = vmStatusBadge(vm.status, vm.isRecovering);
   const s = TONE_STYLE[tone];
   return (
     <span style={{ display: "inline-block", padding: "2px 10px", borderRadius: "var(--radius-pill)", fontSize: "var(--text-sm)", fontWeight: "var(--fw-medium)", background: s.bg, color: s.fg }}>
@@ -165,7 +165,7 @@ export function VmDetailPage() {
       <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
           <h1 style={{ fontFamily: "var(--font-display)", fontWeight: 600 }}>{vm.name}</h1>
-          <StatusBadge status={vm.status} />
+          <StatusBadge vm={vm} />
           {vm.complianceHold && <span style={{ fontSize: "var(--text-sm)", color: "var(--warning)" }}>administratively held</span>}
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
