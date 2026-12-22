@@ -876,11 +876,11 @@ per-flow ad-hoc constraint logic.
 To keep the builder approachable for the common cases without locking out
 the long tail:
 
-- **Preset library** *(not in the current app)* — one-click toggles for
-  frequently-needed requirements ("EU jurisdiction only", "GPU required",
-  "NVMe storage"). Only the old deploy pop-up had it; it was removed with that
-  pop-up on 2026-12-22 and has not been rebuilt in `/app`. The seven presets are
-  in git history as `wwwroot/public/config/constraint-presets.json`.
+- **Common choices** — one-click buttons for frequently-needed requirements
+  ("EU only", "Has a GPU", "NVMe storage"). Each adds one ordinary constraint
+  to the same list the rows edit. The seven choices are in
+  `src/Orchestrator/wwwroot-next/src/features/deploy/constraintPresets.ts`; a
+  choice whose target is not in the server's vocabulary is not shown.
 
 - **Custom builder** — three-column rows (target dropdown, operator
   dropdown filtered by target type, value input rendered based on
@@ -893,7 +893,9 @@ tooltip.
 
 ### Live eligibility preview
 
-*(Not in the current app: only the old deploy pop-up, removed 2026-12-22, called it. The endpoint still exists.)*
+The count covers constraints and performance tier only. It does not cover free
+capacity, GPU mode or the block store a replicated VM needs. It is hidden when
+the user has already picked a node.
 
 While the user edits constraints, the builder debounces (500 ms) and
 calls `POST /api/vms/scheduling/preview` with the working constraint

@@ -97,6 +97,18 @@ button {
         cursor: default;
     }
 
+/* On/off button: state comes from aria-pressed. */
+.btn-ghost.toggle {
+    padding: var(--space-1) var(--space-3);
+    font-size: var(--text-sm);
+}
+
+    .btn-ghost.toggle[aria-pressed="true"] {
+        background: var(--accent-soft);
+        border-color: var(--accent);
+        color: var(--text-accent);
+    }
+
 /* ---- Sidebar nav ---- */
 .nav-link {
     padding: var(--space-2) var(--space-3);

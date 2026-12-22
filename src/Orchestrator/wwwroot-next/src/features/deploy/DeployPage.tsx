@@ -8,7 +8,7 @@ import {
     CUSTOMIZE_HINTS, resolveImageId, useConstraintVocabulary, usePlatformVariables,
     usePriceEstimate, useDebounced,
 } from "./useDeploy";
-import { ConstraintBuilder } from "./ConstraintBuilder";
+import { ConstraintBuilder, MatchingNodes } from "./ConstraintBuilder";
 import { shouldRevealPassword, type DeployResult, type TemplateSpec, type Constraint } from "./deploySubmit";
 import { useNode } from "../nodes/useNodes";
 import { DepositModal } from "../billing/DepositModal";
@@ -535,7 +535,11 @@ export function DeployPage() {
                                         locked={lockedConstraints}
                                         value={userConstraints}
                                         onChange={setUserConstraints}
-                                    />
+                                    >
+                                        {/* A chosen node is checked on its own at deploy, so a count of
+                                          * all nodes would say nothing about it. */}
+                                        {!pinnedNodeId && <MatchingNodes api={api} constraints={allConstraints} qualityTier={effTier} />}
+                                    </ConstraintBuilder>
                                 </div>
 
                                 {template.minimumSpec && (

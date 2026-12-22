@@ -1,0 +1,43 @@
+import type { Constraint } from "./deploySubmit";
+
+// One-click placement choices. Each is an ordinary constraint added to the same
+// list as the hand-written ones, so there is no second path to the server.
+
+export interface ConstraintPreset {
+  label: string;
+  hint: string;
+  constraint: Constraint;
+}
+
+export const CONSTRAINT_PRESETS: ConstraintPreset[] = [
+  { label: "EU only", hint: "Node owners declare their own country; it is not independently verified.",
+    constraint: { target: "node.locality.jurisdictionTags", operator: "contains", value: "EU" } },
+  { label: "Has a GPU", hint: "The node has at least one GPU.",
+    constraint: { target: "node.gpu.present", operator: "eq", value: true } },
+  { label: "NVMe storage", hint: "The node has at least one NVMe drive, which is faster for databases.",
+    constraint: { target: "node.storage.nvme", operator: "eq", value: true } },
+  { label: "Over 1 Gbps network", hint: "The node's network is faster than 1 Gbps.",
+    constraint: { target: "node.network.highBandwidth", operator: "eq", value: true } },
+  { label: "Uptime 99% or more", hint: "The node was online at least 99% of the last 30 days.",
+    constraint: { target: "node.reputation.uptimePercent", operator: "gte", value: 99 } },
+  { label: "Top reputation", hint: "Reputation score of 0.90 or more, from uptime and successful VMs. A node that has not hosted a VM yet cannot reach it.",
+    constraint: { target: "node.reputation.score", operator: "gte", value: 0.9 } },
+  { label: "Public IP", hint: "The node is reachable directly, without a relay.",
+    constraint: { target: "node.network.hasPublicIp", operator: "eq", value: true } },
+];
+
+export const sameConstraint = (a: Constraint, b: Constraint) =>
+  a.target === b.target && a.operator === b.operator && a.value === b.value;
+
+/** Add the preset's constraint, or take it out if it is already there. */
+export function togglePreset(value: Constraint[], preset: Constraint): Constraint[] {
+  return value.some((c) => sameConstraint(c, preset))
+    ? value.filter((c) => !sameConstraint(c, preset))
+    : [...value, preset];
+}
+
+/** A row still being filled in would be refused by the server, so it is left out
+ *  of the node count until it is complete. */
+export function isComplete(c: Constraint): boolean {
+  return !!c.target && !!c.operator && c.value !== "" && !(Array.isArray(c.value) && c.value.length === 0);
+}
