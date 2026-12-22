@@ -1,5 +1,7 @@
 ﻿using Microsoft.Extensions.Options;
 using DeCloud.Shared.Enums;
+using DeCloud.Shared.Json;
+using DeCloud.Shared.Models;
 using Orchestrator.Models;
 using Orchestrator.Persistence;
 using System.Collections.Concurrent;
@@ -95,14 +97,43 @@ public class LazysyncManager : BackgroundService
 
         _logger.LogInformation("LazysyncManager: auditing {Count} pending manifest(s)", pending.Count);
 
+        var peerOwners = await GetPeerOwnersAsync(dataStore);
+
         foreach (var manifest in pending)
         {
             if (ct.IsCancellationRequested) break;
-            await AuditManifestAsync(manifest, dataStore, ct);
+            await AuditManifestAsync(manifest, peerOwners, dataStore, ct);
         }
     }
 
-    private async Task AuditManifestAsync(ManifestRecord manifest, DataStore dataStore, CancellationToken ct)
+    /// <summary>
+    /// Which registered node each block store peer belongs to. The identity we issued
+    /// to a node comes first, so a node that reports another node's peer id does not
+    /// get that node's copies.
+    /// </summary>
+    private static async Task<Dictionary<string, string>> GetPeerOwnersAsync(DataStore dataStore)
+    {
+        var nodes = await dataStore.GetAllNodesAsync();
+        var owners = new Dictionary<string, string>();
+
+        foreach (var node in nodes)
+        {
+            var issued = node.SystemVmObligations
+                .FirstOrDefault(o => o.Role == SystemVmRole.BlockStore)?.StateJson;
+            if (string.IsNullOrEmpty(issued)) continue;
+            var peerId = JsonSerializer.Deserialize<BlockStoreObligationState>(issued, JsonOptions.Wire)?.PeerId;
+            if (!string.IsNullOrEmpty(peerId)) owners.TryAdd(peerId, node.Id);
+        }
+
+        foreach (var node in nodes)
+            if (!string.IsNullOrEmpty(node.BlockStoreInfo?.PeerId))
+                owners.TryAdd(node.BlockStoreInfo.PeerId, node.Id);
+
+        return owners;
+    }
+
+    private async Task AuditManifestAsync(
+        ManifestRecord manifest, IReadOnlyDictionary<string, string> peerOwners, DataStore dataStore, CancellationToken ct)
     {
         // Migration fetches the FULL ConfirmedChunkMap, so confirmation must verify the FULL
         // current block set — not a sample of the recently-changed CumulativeBlockCids window.
@@ -124,7 +155,7 @@ public class LazysyncManager : BackgroundService
             return;
         }
 
-        var (dhtApiUrl, localPeerId) = await ResolveDhtApiUrlAndLocalPeerAsync(manifest.VmId, dataStore);
+        var (dhtApiUrl, hostNodeId) = await ResolveDhtApiUrlAndHostAsync(manifest.VmId, dataStore);
         if (dhtApiUrl == null)
         {
             _logger.LogWarning(
@@ -152,7 +183,7 @@ public class LazysyncManager : BackgroundService
 
         // Workers write results to a thread-safe sink; ConfirmedCids (a HashSet) is mutated
         // serially afterwards, never from inside the pool.
-        var results = new ConcurrentBag<(string Cid, bool Confirmed, bool Failed)>();
+        var results = new ConcurrentBag<(string Cid, List<string> Holders, bool Failed)>();
         try
         {
             await Parallel.ForEachAsync(
@@ -166,13 +197,17 @@ public class LazysyncManager : BackgroundService
                 {
                     try
                     {
-                        // Count only REMOTE providers — the local blockstore on the hosting
-                        // node provides zero node-failure resilience and is never counted.
+                        // Count only registered nodes other than the host: the blockstore on
+                        // the hosting node provides zero node-failure resilience, and a peer
+                        // nobody registered can be neither relied on nor paid.
                         var providers = await GetProvidersAsync(dhtApiUrl, cid, token);
-                        var remoteCount = string.IsNullOrEmpty(localPeerId)
-                            ? providers.Count
-                            : providers.Count(p => p != localPeerId);
-                        results.Add((cid, remoteCount >= manifest.ReplicationFactor, false));
+                        var holders = providers
+                            .Select(p => peerOwners.GetValueOrDefault(p))
+                            .OfType<string>()
+                            .Where(nodeId => nodeId != hostNodeId)
+                            .Distinct()
+                            .ToList();
+                        results.Add((cid, holders, false));
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested)
                     {
@@ -187,7 +222,7 @@ public class LazysyncManager : BackgroundService
                         _logger.LogDebug(ex,
                             "Provider check indeterminate for CID {Cid} (VM {VmId}) — will nudge repair",
                             cid[..Math.Min(12, cid.Length)], manifest.VmId);
-                        results.Add((cid, false, true));
+                        results.Add((cid, [], true));
                     }
                 });
         }
@@ -201,12 +236,22 @@ public class LazysyncManager : BackgroundService
         var underReplicated = new List<string>();
         var checkFailures = 0;
 
-        foreach (var (cid, confirmed, failed) in results)
+        // Per node: how many of the blocks checked now it holds. A block held by
+        // several nodes counts for an equal part at each of them.
+        var held = new Dictionary<string, decimal>();
+        var heldBlocks = 0;
+
+        foreach (var (cid, holders, failed) in results)
         {
             if (failed)
                 checkFailures++;
-            else if (confirmed)
+            else if (holders.Count >= manifest.ReplicationFactor)
+            {
                 manifest.ConfirmedCids.Add(cid);
+                heldBlocks++;
+                foreach (var nodeId in holders)
+                    held[nodeId] = held.GetValueOrDefault(nodeId) + 1m / holders.Count;
+            }
             else
             {
                 manifest.ConfirmedCids.Remove(cid); // regression: was confirmed, now isn't
@@ -284,6 +329,9 @@ public class LazysyncManager : BackgroundService
         if (vm != null)
         {
             vm.CurrentManifestBlockCount = currentCids.Count;
+            // Who is paid for them. If every lookup failed this time, the last answer stands.
+            if (heldBlocks > 0)
+                vm.ReplicaShares = held.ToDictionary(h => h.Key, h => Math.Round(h.Value / heldBlocks, 6));
             vm.CurrentManifestBlockSizeKb = manifest.BlockSizeKb;
             vm.LastLazysyncAt = DateTime.UtcNow;
             vm.LazysyncStatus = LazysyncStatus.Protected;
@@ -382,6 +430,7 @@ public class LazysyncManager : BackgroundService
             vm.LazysyncStatus = LazysyncStatus.Replicating;
             // No copies left, so nothing to bill until they are confirmed again.
             vm.CurrentManifestBlockCount = null;
+            vm.ReplicaShares = null;
             await dataStore.SaveVmAsync(vm);
         }
 
@@ -421,7 +470,7 @@ public class LazysyncManager : BackgroundService
         }
     }
 
-    private async Task<(string? dhtApiUrl, string? localPeerId)> ResolveDhtApiUrlAndLocalPeerAsync(
+    private async Task<(string? dhtApiUrl, string? hostNodeId)> ResolveDhtApiUrlAndHostAsync(
         string vmId, DataStore dataStore)
     {
         var vm = await dataStore.GetVmAsync(vmId);
@@ -435,10 +484,7 @@ public class LazysyncManager : BackgroundService
         var port = 8080; // dht-dashboard.py proxy, binds 0.0.0.0, proxies /providers/*
         var dhtApiUrl = $"http://{ip}:{port}";
 
-        // Local blockstore peer ID — excluded from remote provider count
-        var localPeerId = node.BlockStoreInfo?.PeerId;
-
-        return (dhtApiUrl, localPeerId);
+        return (dhtApiUrl, node.Id);
     }
 
     private async Task<List<string>> GetProvidersAsync(

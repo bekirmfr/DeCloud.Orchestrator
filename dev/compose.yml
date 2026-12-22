@@ -187,6 +187,9 @@ services:
       Sim__BenchmarkScore: "2500"
       # Over 100 GB, so the node also stores blocks and can host replicated VMs.
       Sim__StorageGb: "120"
+      # Enough disk blocks that a few seconds of storing them cost more than
+      # 0.000001 USDC, the smallest amount that can be paid.
+      Sim__VmDiskBlocks: "2000"
 
   node-2:
     <<: *sim-node
@@ -204,3 +207,4 @@ services:
       Node__Name: sim-node-2
       Sim__BenchmarkScore: "2500"
       Sim__StorageGb: "120"
+      Sim__VmDiskBlocks: "2000"

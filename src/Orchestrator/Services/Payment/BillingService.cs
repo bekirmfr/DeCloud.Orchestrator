@@ -338,11 +338,14 @@ public class BillingService : BackgroundService
         }
 
         // Replication costs what is stored now; everything else keeps the price
-        // the VM was scheduled at.
+        // the VM was scheduled at. A part whose holder is not there to be paid
+        // is not charged.
+        var holders = await GetPayableHoldersAsync(vm);
         if (vm.BillingInfo.HourlyRateSplit is { } rate)
         {
             rate.Replication = HourlyRateCalculator.ReplicationPerHour(
-                _pricing, vm.Spec.ReplicationFactor, vm.CurrentManifestBlockCount ?? 0);
+                _pricing, vm.Spec.ReplicationFactor, vm.CurrentManifestBlockCount ?? 0)
+                * holders.Sum(h => h.Share);
             vm.BillingInfo.HourlyRateCrypto = rate.Total;
         }
 
@@ -428,14 +431,22 @@ public class BillingService : BackgroundService
 
         await _dataStore.SaveVmAsync(vm);
 
+        // The host is paid for running the VM, the holders of its copies for those.
+        var replication = split?.Replication ?? 0m;
+        if (split != null) split.Replication = 0m;
+
         var success = await _settlementService.RecordComputeUsageAsync(
             userId: vm.OwnerId!,
             vmId: vm.Id,
             nodeId: vm.NodeId!,
-            amount: cost,
+            amount: cost - replication,
             split: split,
             periodStart: currentPeriodStart,
             periodEnd: now);
+
+        foreach (var (nodeId, amount) in Divide(replication, holders))
+            success &= await _settlementService.RecordStorageRewardAsync(
+                vm.OwnerId!, vm.Id, nodeId, amount, currentPeriodStart, now);
 
         if (!success)
         {
@@ -454,5 +465,31 @@ public class BillingService : BackgroundService
             evt.Trigger,
             vm.BillingInfo.VerifiedRuntime.TotalMinutes,
             vm.BillingInfo.TotalBilled);
+    }
+
+    /// <summary>The nodes to pay for this VM's copies: online, and not the host itself (it may have become one by migration).</summary>
+    private async Task<List<(string NodeId, decimal Share)>> GetPayableHoldersAsync(VirtualMachine vm)
+    {
+        var payable = new List<(string, decimal)>();
+        foreach (var (nodeId, share) in vm.ReplicaShares ?? [])
+        {
+            if (nodeId != vm.NodeId && await _dataStore.GetNodeAsync(nodeId) is { Status: NodeStatus.Online })
+                payable.Add((nodeId, share));
+        }
+        return payable;
+    }
+
+    /// <summary>Divide an amount by share. The last holder takes what rounding leaves, so the parts add up exactly.</summary>
+    private static IEnumerable<(string NodeId, decimal Amount)> Divide(
+        decimal amount, List<(string NodeId, decimal Share)> holders)
+    {
+        var shares = holders.Sum(h => h.Share);
+        var left = amount;
+        for (var i = 0; i < holders.Count && left > 0m; i++)
+        {
+            var part = i == holders.Count - 1 ? left : Math.Round(amount * holders[i].Share / shares, 12);
+            left -= part;
+            if (part > 0m) yield return (holders[i].NodeId, part);
+        }
     }
 }
