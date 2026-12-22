@@ -14,10 +14,11 @@ public sealed class LostVmTests
     private const string LazysyncLost = "Lost"; // LazysyncStatus, served by name
     private static readonly TimeSpan VmTimeout = TimeSpan.FromMinutes(3);
 
-    // The sim nodes' own agent APIs, published on loopback by dev/compose.yml. This is
-    // the operator-side API the node CLI uses; here it plays "the VM vanished".
-    private static readonly string[] NodeApis =
-        (Environment.GetEnvironmentVariable("DECLOUD_NODE_URLS") ?? "http://127.0.0.1:5101,http://127.0.0.1:5102")
+    // The sim nodes' containers. The VM API is the operator-side API the node CLI
+    // uses on the node itself; here it plays "the VM vanished". The agent serves it
+    // to its own machine only, so the call is made inside the container.
+    private static readonly string[] NodeContainers =
+        (Environment.GetEnvironmentVariable("DECLOUD_NODE_CONTAINERS") ?? "decloud-dev-node-1-1,decloud-dev-node-2-1")
         .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     private readonly Stack _stack;
@@ -32,13 +33,10 @@ public sealed class LostVmTests
 
         // The VM disappears from its node behind the orchestrator's back.
         var deletedOn = 0;
-        foreach (var nodeApi in NodeApis)
+        foreach (var container in NodeContainers)
         {
-            if (!new Uri(nodeApi).IsLoopback)
-                throw new InvalidOperationException($"{nodeApi} is not on this machine; only the local stack's nodes may be used.");
-            using var node = new HttpClient { BaseAddress = new Uri(nodeApi), Timeout = TimeSpan.FromSeconds(30) };
-            if (!(await node.GetAsync($"/api/vms/{vmId}")).IsSuccessStatusCode) continue; // not on this node
-            Assert.True((await node.DeleteAsync($"/api/vms/{vmId}")).IsSuccessStatusCode, $"delete on {nodeApi}");
+            if (await LocalCallAsync(container, "GET", $"/api/vms/{vmId}") != 0) continue; // not on this node
+            Assert.True(await LocalCallAsync(container, "DELETE", $"/api/vms/{vmId}") == 0, $"delete on {container}");
             deletedOn++;
         }
         Assert.Equal(1, deletedOn);
@@ -78,4 +76,24 @@ public sealed class LostVmTests
           .Select(m => m.GetProperty("timestamp").GetDateTime())
           .DefaultIfEmpty(DateTime.MinValue)
           .Max();
+
+    /// <summary>
+    /// One call to a sim node's agent from inside its container (SimHost local-call,
+    /// the stand-in for the decloud CLI). Returns its exit code: 0 for a 2xx answer.
+    /// </summary>
+    private static async Task<int> LocalCallAsync(string container, string method, string path)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo("docker")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var arg in new[] { "exec", container, "dotnet", "DeCloud.NodeAgent.SimHost.dll", "local-call", method, path })
+            psi.ArgumentList.Add(arg);
+        using var process = System.Diagnostics.Process.Start(psi)!;
+        await process.StandardOutput.ReadToEndAsync();
+        await process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        return process.ExitCode;
+    }
 }

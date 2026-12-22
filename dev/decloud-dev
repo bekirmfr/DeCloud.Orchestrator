@@ -24,7 +24,6 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUN_DIR="$HERE/.run"
 ENV_FILE="$RUN_DIR/stack.env"
 ORCH_URL="http://127.0.0.1:5050"
-NODE_PORTS=(5101 5102)
 
 compose() { docker compose -f "$HERE/compose.yml" --env-file "$ENV_FILE" "$@"; }
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
@@ -84,10 +83,12 @@ cmd_up() {
     wait_for 180 "node registration" nodes_registered
 
     say "Evaluating the nodes (what 'decloud evaluate' does)"
-    for port in "${NODE_PORTS[@]}"; do
-        curl -fsS -o /dev/null -X POST -H 'Content-Type: application/json' -d '{}' \
-            "http://127.0.0.1:$port/api/orchestrator/evaluate" \
-            || die "evaluate failed on node port $port"
+    # Inside each node container, from 127.0.0.1, as the CLI does on a real node:
+    # the agent serves evaluate to its own machine only.
+    for node in node-1 node-2; do
+        compose exec -T "$node" dotnet DeCloud.NodeAgent.SimHost.dll \
+            local-call POST /api/orchestrator/evaluate '{}' >/dev/null \
+            || die "evaluate failed on $node"
     done
 
     say "Waiting for system VMs and login"
