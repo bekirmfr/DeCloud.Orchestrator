@@ -127,8 +127,8 @@ export function ConstraintBuilder({ vocab, locked, value, onChange, children }: 
       {locked.length > 0 && (
         <div style={{ display: "grid", gap: "var(--space-1)", marginBottom: "var(--space-1)" }}>
           {locked.map((c, i) => (
-            <div key={`locked-${i}`} style={{ display: "flex", gap: 8, alignItems: "baseline", opacity: 0.8 }}>
-              <span style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-sm)" }}>
+            <div key={`locked-${i}`} style={{ display: "flex", flexWrap: "wrap", gap: "0 8px", alignItems: "baseline", opacity: 0.8 }}>
+              <span style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-sm)", overflowWrap: "anywhere" }}>
                 {c.target} {c.operator} {valueToText(c.value)}
               </span>
               <span style={{ color: "var(--text-secondary)", fontSize: "var(--text-xs)" }}>· set by template</span>
