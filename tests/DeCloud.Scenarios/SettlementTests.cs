@@ -1,6 +1,9 @@
 using System.Net.Http.Json;
+using System.Numerics;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using DeCloud.Shared.Enums;
+using Nethereum.Hex.HexTypes;
 using Nethereum.Web3;
 using Xunit;
 
@@ -104,9 +107,10 @@ public sealed class SettlementTests
         await _stack.AnvilAsync("evm_setIntervalMining", 0);
         try
         {
+            var waiting = "";
             await Stack.Eventually("a settlement waiting to be mined", SettleTimeout, async () =>
             {
-                var waiting = await _stack.AnvilAsync("txpool_content");
+                waiting = await _stack.AnvilAsync("txpool_content");
                 if (Mentions(waiting, tenant)) return true;
                 // Let anybody else's settlement through: only one is sent at a time. Mining
                 // an empty queue could take in this tenant's, sent just after the look above.
@@ -114,7 +118,7 @@ public sealed class SettlementTests
                     await _stack.AnvilAsync("evm_mine");
                 return false;
             });
-            await tenant.SendWithdrawAllAsync();
+            await tenant.SendWithdrawAllAsync(2 * HighestGasPrice(waiting));
             await _stack.AnvilAsync("evm_mine");
         }
         finally
@@ -208,6 +212,10 @@ public sealed class SettlementTests
     /// </summary>
     private static void AssertPaid(decimal charged, decimal paid, int transactions) =>
         Assert.InRange(charged - paid, 0m, 0.000002m * transactions);
+
+    private static BigInteger HighestGasPrice(string transactions) =>
+        Regex.Matches(transactions, "\"(?:gasPrice|maxFeePerGas)\":\\s*\"(0x[0-9a-fA-F]+)\"")
+            .Max(m => new HexBigInteger(m.Groups[1].Value).Value);
 
     // Addresses appear in a transaction's input data as bare lowercase hex.
     private static bool Mentions(string transactions, Tenant tenant) =>

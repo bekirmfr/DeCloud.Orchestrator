@@ -140,13 +140,15 @@ public sealed class Tenant
 
     /// <summary>
     /// Send, without waiting for it to be mined, a transaction that withdraws the whole
-    /// escrow balance. It outbids everything else waiting for the next block.
+    /// escrow balance. Give a gas price to outbid something waiting for the next block.
+    /// Keep it close: later transactions base their own price on the recent ones.
     /// </summary>
-    public async Task SendWithdrawAllAsync()
+    public async Task SendWithdrawAllAsync(BigInteger? gasPrice = null)
     {
         var withdraw = _web3.Eth.GetContract(EscrowAbi, _stack.EscrowAddress).GetFunction("withdrawBalance");
-        var gasPrice = new HexBigInteger(BigInteger.Pow(10, 12)); // 1000 gwei
-        await withdraw.SendTransactionAsync(Address, Gas, gasPrice, null, BigInteger.Zero);
+        await (gasPrice == null
+            ? withdraw.SendTransactionAsync(Address, Gas, null, BigInteger.Zero)
+            : withdraw.SendTransactionAsync(Address, Gas, new HexBigInteger(gasPrice.Value), null, BigInteger.Zero));
     }
 
     /// <summary>
