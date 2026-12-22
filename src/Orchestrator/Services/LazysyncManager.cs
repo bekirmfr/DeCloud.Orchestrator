@@ -1,4 +1,5 @@
-﻿using DeCloud.Shared.Enums;
+﻿using Microsoft.Extensions.Options;
+using DeCloud.Shared.Enums;
 using Orchestrator.Models;
 using Orchestrator.Persistence;
 using System.Collections.Concurrent;
@@ -28,8 +29,9 @@ public class LazysyncManager : BackgroundService
     private readonly IServiceProvider _serviceProvider;
     private readonly ILogger<LazysyncManager> _logger;
     private readonly HttpClient _httpClient;
+    private readonly LazysyncOptions _options;
 
-    // Audit every 5 minutes. All unconfirmed CIDs are checked each cycle by a fixed
+    // Audit every 5 minutes (LazysyncOptions). All unconfirmed CIDs are checked each cycle by a fixed
     // worker pool (Parallel.ForEachAsync, MaxConcurrentProviderChecks wide). A provider
     // check is a lightweight Kademlia FindProviders walk — the same class as the
     // blockstore's reannounce, so the degree mirrors ReannounceWorkers (16) rather than
@@ -37,16 +39,16 @@ public class LazysyncManager : BackgroundService
     // HTTP call blocks. The audit loop processes manifests serially, so this degree is
     // also the system-wide bound on concurrent DHT walks. MaxReVerifyPerCycle confirmed
     // CIDs are spot-checked each cycle to catch a silently wiped/redeployed remote.
-    private static readonly TimeSpan AuditInterval = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan StartupDelay = TimeSpan.FromMinutes(2);
     private const int MaxConcurrentProviderChecks = 16;
     private const int MaxReVerifyPerCycle = 20;
 
     public LazysyncManager(
         IServiceProvider serviceProvider,
         ILogger<LazysyncManager> logger,
-        IHttpClientFactory httpClientFactory)
+        IHttpClientFactory httpClientFactory,
+        IOptions<LazysyncOptions> options)
     {
+        _options = options.Value;
         _serviceProvider = serviceProvider;
         _logger = logger;
         _httpClient = httpClientFactory.CreateClient("lazysync-audit");
@@ -55,8 +57,8 @@ public class LazysyncManager : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        _logger.LogInformation("LazysyncManager started — first audit in {Delay}", StartupDelay);
-        await Task.Delay(StartupDelay, stoppingToken);
+        _logger.LogInformation("LazysyncManager started — first audit in {Delay}", _options.StartupDelay);
+        await Task.Delay(_options.StartupDelay, stoppingToken);
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -73,7 +75,7 @@ public class LazysyncManager : BackgroundService
                 _logger.LogError(ex, "LazysyncManager audit cycle failed");
             }
 
-            await Task.Delay(AuditInterval, stoppingToken);
+            await Task.Delay(_options.AuditInterval, stoppingToken);
         }
 
         _logger.LogInformation("LazysyncManager stopped");
