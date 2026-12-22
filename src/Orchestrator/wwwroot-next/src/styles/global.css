@@ -18,6 +18,8 @@ body {
     font-family: var(--font-body);
     font-size: var(--text-base);
     line-height: var(--lh-body);
+    /* Long unbroken text (URLs, ids, names) wraps instead of widening the page. */
+    overflow-wrap: break-word;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
@@ -144,6 +146,7 @@ button {
 .field {
     display: flex;
     flex-direction: column;
+    min-width: 0;
     gap: var(--space-2);
 }
 

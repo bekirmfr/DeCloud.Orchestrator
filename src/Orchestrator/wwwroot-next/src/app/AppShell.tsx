@@ -21,11 +21,11 @@ const NAV: { to: string; label: string; end?: boolean }[] = [
     { to: "/nodes", label: "Nodes" },
     { to: "/vms", label: "Virtual Machines" },
 ];
-const ADMIN_NAV: { to: string; label: string; legacy?: boolean }[] = [
-    { to: "/?page=admin-compliance", label: "Compliance", legacy: true },
+const ADMIN_NAV: { to: string; label: string }[] = [
+    { to: "/admin/compliance", label: "Compliance" },
     { to: "/admin/templates", label: "Templates" },
     { to: "/admin/nodes", label: "Nodes" },
-    { to: "/?page=admin-abuse", label: "Abuse Reports", legacy: true },
+    { to: "/admin/abuse", label: "Abuse Reports" },
 ];
 
 export function AppShell() {
@@ -128,9 +128,7 @@ function Drawer({ isAdmin, onClose }: { isAdmin: boolean; onClose: () => void })
                     {isAdmin && (
                         <>
                             <span className="eyebrow muted" style={{ padding: "12px var(--space-3) 4px" }}>Admin</span>
-                            {ADMIN_NAV.map((n) => n.legacy
-                                ? <a key={n.to} className="nav-link" href={n.to} style={item}>{n.label}</a>
-                                : <NavLink key={n.to} to={n.to} className="nav-link" onClick={onClose} style={item}>{n.label}</NavLink>)}
+                            {ADMIN_NAV.map((n) => <NavLink key={n.to} to={n.to} className="nav-link" onClick={onClose} style={item}>{n.label}</NavLink>)}
                         </>
                     )}
                 </nav>
@@ -153,9 +151,7 @@ function AdminMenu() {
                 <>
                     <div onClick={close} style={{ position: "fixed", inset: 0, zIndex: 40 }} />
                     <div style={{ position: "absolute", top: "100%", left: 0, marginTop: 10, minWidth: 190, background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: "var(--radius)", padding: 6, boxShadow: "0 8px 24px rgba(0,0,0,0.12)", zIndex: 41, display: "flex", flexDirection: "column", gap: 2 }}>
-                        {ADMIN_NAV.map((n) => n.legacy
-                            ? <a key={n.to} className="nav-link" href={n.to}>{n.label}</a>
-                            : <NavLink key={n.to} className="nav-link" to={n.to} onClick={close}>{n.label}</NavLink>)}
+                        {ADMIN_NAV.map((n) => <NavLink key={n.to} className="nav-link" to={n.to} onClick={close}>{n.label}</NavLink>)}
                     </div>
                 </>
             )}

@@ -28,8 +28,8 @@ export function Section({ title, children }: { title: string; children: ReactNod
 function KV({ k, v }: { k: string; v: ReactNode }) {
     return (
         <div style={{ display: "flex", gap: 8, fontSize: "var(--text-sm)" }}>
-            <span style={{ color: "var(--text-tertiary)", minWidth: 150 }}>{k}</span>
-            <span style={{ color: "var(--text-secondary)" }}>{v}</span>
+            <span style={{ color: "var(--text-tertiary)", flex: "0 0 150px" }}>{k}</span>
+            <span style={{ color: "var(--text-secondary)", minWidth: 0 }}>{v}</span>
         </div>
     );
 }

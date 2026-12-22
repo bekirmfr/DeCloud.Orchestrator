@@ -40,8 +40,8 @@ export function MyTemplatesPage({ embedded = false }: { embedded?: boolean }) {
 
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-5)", maxWidth: 900 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: "var(--space-3)" }}>
-                <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: "var(--space-3)", flexWrap: "wrap" }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)", flex: "1 1 260px" }}>
                     {!embedded && <span className="eyebrow">Marketplace · authoring</span>}
                     {!embedded && <h1 style={{ margin: 0 }}>My Templates</h1>}
                     <p style={{ margin: 0, color: "var(--text-secondary)", maxWidth: 540 }}>
@@ -69,9 +69,9 @@ export function MyTemplatesPage({ embedded = false }: { embedded?: boolean }) {
                         const canEdit = s === 0 || s === 4;        // Draft or Rejected
                         const canSubmit = s === 0 || s === 4;
                         return (
-                            <div key={t.id} className="card" style={{ display: "flex", gap: "var(--space-4)", alignItems: "flex-start", padding: "var(--space-4) var(--space-5)" }}>
+                            <div key={t.id} className="card" style={{ display: "flex", flexWrap: "wrap", gap: "var(--space-3) var(--space-4)", alignItems: "flex-start", padding: "var(--space-4) var(--space-5)" }}>
                                 <span className={`status-dot ${dotClass(s)}`} style={{ marginTop: 7 }} aria-hidden="true" />
-                                <div style={{ flex: 1, minWidth: 0 }}>
+                                <div style={{ flex: "1 1 200px", minWidth: 0 }}>
                                     <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
                                         <Link to={`/my-templates/${t.id}`} style={{ fontFamily: "var(--font-display)", fontWeight: "var(--fw-medium)", fontSize: "var(--text-md)", color: "var(--text-primary)" }}>{t.name}</Link>
                                         <span className={`badge ${badgeClass(s)}`}>{st.label}</span>
@@ -85,7 +85,7 @@ export function MyTemplatesPage({ embedded = false }: { embedded?: boolean }) {
                                         </div>
                                     )}
                                 </div>
-                                <div style={{ display: "flex", gap: 8, whiteSpace: "nowrap", flexShrink: 0, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                                <div style={{ display: "flex", gap: 8, whiteSpace: "nowrap", flexWrap: "wrap" }}>
                                     <Link className="btn-ghost" to={`/my-templates/${t.id}`} style={sm}>View</Link>
                                     {canEdit && <Link className="btn-ghost" to={`/my-templates/${t.id}/edit`} style={sm}>Edit</Link>}
                                     {canSubmit && (

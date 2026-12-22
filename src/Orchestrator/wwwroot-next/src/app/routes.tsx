@@ -28,6 +28,8 @@ import { NodesPage } from "../features/nodes/NodesPage";
 import { NodeDetailPage } from "../features/nodes/NodeDetailPage";
 import { AdminNodesPage } from "../features/nodes/AdminNodesPage";
 import { AdminNodeInspectPage } from "../features/nodes/AdminNodeInspectPage";
+import { AdminCompliancePage } from "../features/admin/AdminCompliancePage";
+import { AdminAbusePage } from "../features/admin/AdminAbusePage";
 import { ProfilePage } from "../features/profile/ProfilePage";
 import { SettingsPage } from "../features/settings/SettingsPage";
 
@@ -49,7 +51,7 @@ function ShellRoot() {
 function AdminGuard() {
   const { session } = useAuth();
   const user = session.kind === "authenticated" || session.kind === "uncertain" ? session.user : null;
-  return canAccessAdmin(user) ? <Outlet /> : <Navigate to="/app" replace />;
+  return canAccessAdmin(user) ? <Outlet /> : <Navigate to="/" replace />;
 }
 
 export const router = createBrowserRouter(
@@ -104,7 +106,8 @@ export const router = createBrowserRouter(
             { path: "templates/:id", element: <AdminTemplateInspectPage /> },   // Phase 5 · read-only inspect
             { path: "nodes", element: <AdminNodesPage /> },   // Phase 5 · admin node manager
             { path: "nodes/:id", element: <AdminNodeInspectPage /> },   // Phase 5 · admin node inspect
-            // { path: "compliance", element: <Compliance /> },   // Phase 5
+            { path: "compliance", element: <AdminCompliancePage /> },
+            { path: "abuse", element: <AdminAbusePage /> },
           ],
         },
       ],

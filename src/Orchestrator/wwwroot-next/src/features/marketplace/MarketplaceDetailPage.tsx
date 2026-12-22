@@ -3,6 +3,7 @@ import { type CSSProperties } from "react";
 import { useAuth } from "../../auth/AuthProvider";
 import { useTemplate } from "../deploy/useDeploy";
 import { useReviews, shortWallet, type MarketplaceReview } from "./useMarketplace";
+import { ReviewForm } from "./ReviewForm";
 import { Markdown } from "./Markdown";
 
 // Phase 5 · Marketplace template detail. Full template info, the SERVER's price
@@ -73,11 +74,11 @@ export function MarketplaceDetailPage() {
 
       {/* Header + Deploy */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "var(--space-3)", flexWrap: "wrap" }}>
-        <div style={{ display: "flex", gap: "var(--space-2)", alignItems: "center" }}>
+        <div style={{ display: "flex", gap: "var(--space-2)", alignItems: "center", minWidth: 0 }}>
           {template.iconUrl
             ? <img src={template.iconUrl} alt="" width={40} height={40} style={{ borderRadius: "var(--radius-sm)" }} />
             : <span style={{ fontSize: 32 }}>📦</span>}
-          <div>
+          <div style={{ minWidth: 0 }}>
             <h1 style={{ margin: 0 }}>{template.name}</h1>
             <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
               {template.category && <span style={chip}>{template.category}</span>}
@@ -132,6 +133,7 @@ export function MarketplaceDetailPage() {
         {!reviews.isLoading && revs.length === 0 && (
           <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>No reviews yet.</p>
         )}
+        <ReviewForm key={template.id} templateId={template.id} />
         {revs.map((r) => <ReviewRow key={r.id} r={r} />)}
       </section>
     </div>
