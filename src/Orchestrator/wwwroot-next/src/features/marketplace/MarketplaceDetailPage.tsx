@@ -3,6 +3,7 @@ import { type CSSProperties } from "react";
 import { useAuth } from "../../auth/AuthProvider";
 import { useTemplate } from "../deploy/useDeploy";
 import { useReviews, shortWallet, type MarketplaceReview } from "./useMarketplace";
+import { ReviewForm } from "./ReviewForm";
 import { Markdown } from "./Markdown";
 
 // Phase 5 · Marketplace template detail. Full template info, the SERVER's price
@@ -132,6 +133,7 @@ export function MarketplaceDetailPage() {
         {!reviews.isLoading && revs.length === 0 && (
           <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>No reviews yet.</p>
         )}
+        <ReviewForm key={template.id} templateId={template.id} />
         {revs.map((r) => <ReviewRow key={r.id} r={r} />)}
       </section>
     </div>

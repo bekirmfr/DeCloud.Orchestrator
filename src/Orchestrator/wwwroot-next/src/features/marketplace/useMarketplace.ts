@@ -1,5 +1,6 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Api } from "../../api/client";
+import type { PagedResult, VmSummary } from "../vms/useVms";
 
 // Marketplace browse. GROUNDED against the ORCHESTRATOR MarketplaceController:
 //   GET /api/marketplace/templates?category=&requiresGpu=&tags=&search=&featured=&sortBy=&limit=
@@ -98,6 +99,54 @@ export function useReviews(api: Api, resourceId: string | undefined) {
     queryFn: () => api<MarketplaceReview[]>(`/api/marketplace/reviews/template/${resourceId}`),
     enabled: !!resourceId,
     staleTime: 5 * 60_000,
+  });
+}
+
+/** My own review of this template, or null. The server omits null data, so the
+ *  missing value is turned back into null (a query may not return undefined). */
+export function useMyReview(api: Api, templateId: string) {
+  return useQuery({
+    queryKey: ["my-review", templateId],
+    queryFn: async () => (await api<MarketplaceReview | undefined>(`/api/marketplace/reviews/template/${templateId}/my`)) ?? null,
+  });
+}
+
+/** A VM of mine made from this template (the proof the server asks for), or null.
+ *  Walks every page: the proof may be an old VM. */
+export async function findProofVm(api: Api, templateId: string): Promise<string | null> {
+  const pageSize = 100;
+  for (let page = 1; ; page++) {
+    const res = await api<PagedResult<VmSummary>>(`/api/vms?page=${page}&pageSize=${pageSize}`);
+    const hit = res.items.find((v) => v.templateId === templateId);
+    if (hit) return hit.id;
+    if (res.items.length === 0 || page * pageSize >= res.totalCount) return null;
+  }
+}
+
+export function useReviewProof(api: Api, templateId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["review-proof", templateId],
+    queryFn: () => findProofVm(api, templateId),
+    enabled,
+  });
+}
+
+export function useSubmitReview(api: Api, templateId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { vmId: string; rating: number; comment: string }) =>
+      api<MarketplaceReview>("/api/marketplace/reviews", {
+        method: "POST",
+        body: JSON.stringify({
+          resourceType: "template", resourceId: templateId, rating: v.rating,
+          comment: v.comment || null, proofType: "deployment", proofReferenceId: v.vmId,
+        }),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["my-review", templateId] });
+      qc.invalidateQueries({ queryKey: ["marketplace-reviews", "template", templateId] });
+      qc.invalidateQueries({ queryKey: ["marketplace-templates"] });   // card rating
+    },
   });
 }
 
