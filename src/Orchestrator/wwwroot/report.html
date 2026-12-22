@@ -2,21 +2,17 @@
 <!--
   report.html — public abuse reporting (Phase 4 intake).
 
-  Target: src/Orchestrator/wwwroot/public/report.html  →  https://<host>/report.html
+  Target: src/Orchestrator/wwwroot/report.html  →  https://<host>/report.html
 
-  MUST live in public/. Program.cs serves wwwroot/dist/ via PhysicalFileProvider,
-  and Vite copies public/** into dist/ verbatim (no publicDir override in
-  vite.config.js). A file at wwwroot/ root is neither served nor copied — it 404s.
-  public/ is also already tracked by FrontendSource in the csproj, so edits here
-  trigger a rebuild; wwwroot/ root is not, and would go stale silently.
+  MUST be an entry in vite.config.js: Program.cs serves wwwroot/dist/, and an HTML
+  file here that is not listed there is not built, so it 404s.
 
   Standalone and anonymous BY DESIGN, like sign.html:
     - No wallet, no login, no account. POST /api/abuse is [AllowAnonymous].
       Requiring identity to report abuse would gate the reports most worth having.
-    - Self-contained CSS. This page is reached from an email, a footer link, or a
-      search result by someone who has never used DeCloud. It must not break
-      because the SPA's stylesheet moved. Palette is copied from the app, not
-      imported, so it looks like it belongs without depending on it.
+    - No app code. This page is reached from an email, a footer link, or a search
+      result by someone who has never used DeCloud. The shared look (src/public.css)
+      is bundled at build time, so a moved stylesheet fails the build, not the page.
     - No file uploads, ever. Intake takes a POINTER and a DESCRIPTION. The
       platform never fetches or stores reported content — for a CSAM report,
       "collecting the evidence" would mean US downloading CSAM.
@@ -32,78 +28,20 @@
     <title>Report abuse — DeCloud</title>
     <meta name="robots" content="index, follow">
     <meta name="description" content="Report abusive content or conduct on DeCloud. No account needed.">
+    <meta name="color-scheme" content="light dark">
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/src/public.css">
     <style>
-        :root {
-            --accent: #10b981;
-            --accent-dim: rgba(16,185,129,.12);
-            --accent-bd: rgba(16,185,129,.3);
-            --danger: #ef4444;
-            --danger-dim: rgba(239,68,68,.12);
-            --danger-bd: rgba(239,68,68,.3);
-            --warn: #f59e0b;
-            --warn-dim: rgba(245,158,11,.12);
-            --bg: #0d1017;
-            --surface-1: #13161f;
-            --surface-2: #1a1d26;
-            --surface-3: #22252e;
-            --text: #f0f2f5;
-            --text-2: #9ca3af;
-            --text-muted: #6b7280;
-            --border: #2a2d36;
-            --radius: 10px;
-            --radius-sm: 6px;
-            --sans: 'Outfit',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
-            --mono: 'JetBrains Mono','SF Mono',Consolas,monospace;
-        }
-
-        *, *::before, *::after {
-            box-sizing: border-box;
-            margin: 0;
-            padding: 0
-        }
-
-        body {
-            font-family: var(--sans);
-            background: var(--bg);
-            color: var(--text);
-            line-height: 1.6;
-            -webkit-font-smoothing: antialiased;
-            padding: 0 1.25rem 5rem
-        }
-
-        a {
-            color: var(--accent);
-            text-decoration: none
-        }
-
-            a:hover {
-                text-decoration: underline
-            }
-
-        :focus-visible {
-            outline: 2px solid var(--accent);
-            outline-offset: 2px;
-            border-radius: 3px
-        }
-
-        .wrap {
+        main {
             max-width: 640px;
-            margin: 0 auto
+            margin: 0 auto;
+            padding: 0 16px 56px
         }
 
-        header {
+        .page-head {
             padding: 2.5rem 0 1.75rem;
             border-bottom: 1px solid var(--border);
             margin-bottom: 2rem
-        }
-
-        .brand {
-            font-size: .7rem;
-            letter-spacing: 1.4px;
-            text-transform: uppercase;
-            color: var(--text-muted);
-            font-weight: 600;
-            margin-bottom: .6rem
         }
 
         h1 {
@@ -114,7 +52,7 @@
         }
 
         .lede {
-            color: var(--text-2);
+            color: var(--text-secondary);
             font-size: .95rem
         }
 
@@ -130,23 +68,23 @@
         }
 
         .opt {
-            color: var(--text-muted);
+            color: var(--text-secondary);
             font-weight: 400
         }
 
         .help {
             font-size: .78rem;
-            color: var(--text-muted);
+            color: var(--text-secondary);
             margin-top: .4rem
         }
 
         input, select, textarea {
             width: 100%;
-            background: var(--surface-1);
+            background: var(--surface-2);
             border: 1px solid var(--border);
             border-radius: var(--radius-sm);
-            color: var(--text);
-            font-family: var(--sans);
+            color: var(--text-primary);
+            font-family: var(--font-body);
             font-size: .9rem;
             padding: .6rem .75rem;
             outline: none;
@@ -154,11 +92,11 @@
         }
 
             input:focus, select:focus, textarea:focus {
-                border-color: var(--accent-bd)
+                border-color: var(--accent)
             }
 
             input::placeholder, textarea::placeholder {
-                color: var(--text-muted)
+                color: var(--text-secondary)
             }
 
         textarea {
@@ -168,15 +106,15 @@
         }
 
         .mono {
-            font-family: var(--mono);
+            font-family: var(--font-mono);
             font-size: .85rem
         }
 
         .count {
             float: right;
             font-size: .72rem;
-            color: var(--text-muted);
-            font-family: var(--mono)
+            color: var(--text-secondary);
+            font-family: var(--font-mono)
         }
 
             .count.over {
@@ -192,7 +130,7 @@
             padding: .7rem .85rem;
             border-radius: var(--radius-sm);
             border: 1px solid var(--border);
-            background: var(--surface-2)
+            background: var(--surface-1)
         }
 
             .sla.show {
@@ -201,28 +139,28 @@
             }
 
         .sla-pri {
-            font-family: var(--mono);
-            font-size: .7rem;
+            font-family: var(--font-mono);
+            font-size: .75rem;
             font-weight: 700;
             padding: .1rem .4rem;
             border-radius: 4px;
-            background: var(--surface-3);
-            color: var(--text-2)
+            background: var(--border-subtle);
+            color: var(--text-secondary)
         }
 
             .sla-pri[data-p="P0"] {
-                background: var(--danger-dim);
+                background: var(--danger-soft);
                 color: var(--danger)
             }
 
             .sla-pri[data-p="P1"] {
-                background: var(--warn-dim);
-                color: var(--warn)
+                background: var(--warning-soft);
+                color: var(--warning)
             }
 
         .sla-text {
             font-size: .82rem;
-            color: var(--text-2)
+            color: var(--text-secondary)
         }
 
         .note {
@@ -231,9 +169,9 @@
             padding: .85rem 1rem;
             border-radius: var(--radius-sm);
             border: 1px solid var(--border);
-            background: var(--surface-1);
+            background: var(--surface-2);
             font-size: .85rem;
-            color: var(--text-2)
+            color: var(--text-secondary)
         }
 
             .note.show {
@@ -241,34 +179,12 @@
             }
 
             .note strong {
-                color: var(--text)
+                color: var(--text-primary)
             }
 
             .note.urgent {
-                border-color: var(--danger-bd);
-                background: var(--danger-dim)
-            }
-
-        .btn {
-            background: var(--accent);
-            color: #04120c;
-            border: none;
-            border-radius: var(--radius-sm);
-            font-family: var(--sans);
-            font-size: .9rem;
-            font-weight: 700;
-            padding: .7rem 1.4rem;
-            cursor: pointer;
-            transition: opacity .15s
-        }
-
-            .btn:hover {
-                opacity: .88
-            }
-
-            .btn:disabled {
-                opacity: .45;
-                cursor: not-allowed
+                border-color: var(--danger);
+                background: var(--danger-soft)
             }
 
         .err {
@@ -276,8 +192,8 @@
             margin-bottom: 1.25rem;
             padding: .85rem 1rem;
             border-radius: var(--radius-sm);
-            border: 1px solid var(--danger-bd);
-            background: var(--danger-dim);
+            border: 1px solid var(--danger);
+            background: var(--danger-soft);
             font-size: .87rem
         }
 
@@ -295,32 +211,32 @@
             }
 
         .ref {
-            font-family: var(--mono);
+            font-family: var(--font-mono);
             font-size: 1.5rem;
             font-weight: 700;
-            color: var(--accent);
+            color: var(--text-accent);
             letter-spacing: .5px;
             margin: .35rem 0 1rem;
             user-select: all
         }
 
         .done-box {
-            border: 1px solid var(--accent-bd);
-            background: var(--accent-dim);
+            border: 1px solid var(--success);
+            background: var(--success-soft);
             border-radius: var(--radius);
             padding: 1.5rem;
             margin-bottom: 1.5rem
         }
 
-        footer {
+        .page-foot {
             margin-top: 2.5rem;
             padding-top: 1.5rem;
             border-top: 1px solid var(--border);
             font-size: .78rem;
-            color: var(--text-muted)
+            color: var(--text-secondary)
         }
 
-            footer p {
+            .page-foot p {
                 margin-bottom: .5rem
             }
 
@@ -333,10 +249,16 @@
     </style>
 </head>
 <body>
-    <div class="wrap">
+    <header class="top">
+        <div class="wrap">
+            <a class="brand" href="/"><span class="dot" aria-hidden="true"></span>DeCloud</a>
+            <a class="btn" href="/app">Open the app</a>
+        </div>
+    </header>
 
-        <header>
-            <div class="brand">DeCloud</div>
+    <main>
+
+        <header class="page-head">
             <h1>Report abuse</h1>
             <p class="lede">
                 Tell us about content or conduct that breaks the
@@ -434,34 +356,34 @@
                 </p>
             </div>
 
-            <button type="submit" class="btn" id="submit">Send report</button>
+            <button type="submit" class="btn btn-primary" id="submit">Send report</button>
         </form>
 
         <!-- ── Receipt ──────────────────────────────────────────────────────────── -->
         <div class="done" id="done">
             <div class="done-box">
-                <div style="font-size:.8rem;color:var(--text-2);font-weight:600;">Report received</div>
+                <div style="font-size:.8rem;color:var(--text-secondary);font-weight:600;">Report received</div>
                 <div class="ref" id="done-ref"></div>
-                <p style="font-size:.88rem;color:var(--text-2);">
+                <p style="font-size:.88rem;color:var(--text-secondary);">
                     Keep this reference. <span id="done-sla"></span>
                 </p>
             </div>
-            <p style="font-size:.87rem;color:var(--text-2);margin-bottom:1rem;">
+            <p style="font-size:.87rem;color:var(--text-secondary);margin-bottom:1rem;">
                 A person reviews every report — no automated action is taken on what you've told us.
                 We can't share the outcome, but if you left contact details we may get in touch for
                 more detail.
             </p>
-            <button class="btn" id="again" type="button">Report something else</button>
+            <button class="btn btn-primary" id="again" type="button">Report something else</button>
         </div>
 
-        <footer>
+        <footer class="page-foot">
             <p>
                 We don't fetch or store the content you report — only your description and where you
                 say it is.
             </p>
             <p><a href="/">DeCloud</a> · <a href="/tos.html">Terms of Service</a></p>
         </footer>
-    </div>
+    </main>
 
     <script>
         (function () {

@@ -4,356 +4,72 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>DeCloud Node Authorization</title>
-    <!-- Google Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <!-- Design System -->
-    <link rel="stylesheet" href="/design-tokens.css">
+    <meta name="color-scheme" content="light dark">
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/src/public.css">
     <style>
-        /* Background Effects */
-        .bg-grid {
-            position: fixed;
-            inset: 0;
-            background-image: linear-gradient(rgba(255,255,255,0.02) 1px, transparent 1px), 
-                              linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px);
-            background-size: 60px 60px;
-            pointer-events: none;
-            z-index: 0;
+        main { max-width: 600px; margin: 0 auto; padding: 32px 16px 56px; }
+        .logo { margin-bottom: 24px; }
+        .logo h1 { font-size: 1.75rem; }
+        .logo p { color: var(--text-secondary); margin-top: 8px; }
+        h3, h4 { font-family: var(--font-display); font-size: 1rem; font-weight: 600; margin-bottom: 8px; }
+
+        .status, .message-box, .signature-result, .instructions, .info-box, .warning, .error {
+            border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2);
+            padding: 16px; margin: 16px 0;
         }
+        .status { padding: 4px 16px; }
+        .status-item { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; padding: 12px 0; }
+        .status-item + .status-item { border-top: 1px solid var(--border-subtle); }
+        .status-label { color: var(--text-secondary); }
+        .status-value, .message-box, .signature-text { font-family: var(--font-mono); font-size: 0.85rem; overflow-wrap: anywhere; min-width: 0; }
+        .message-box { max-height: 220px; overflow-y: auto; white-space: pre-wrap; margin-top: 0; }
 
-        .bg-glow {
-            position: fixed;
-            width: 600px;
-            height: 600px;
-            border-radius: 50%;
-            filter: blur(120px);
-            opacity: 0.4;
-            pointer-events: none;
-            z-index: 0;
-        }
+        .warning { background: var(--warning-soft); border-color: var(--warning); }
+        .warning h4 { color: var(--warning); }
+        .error { background: var(--danger-soft); border-color: var(--danger); color: var(--danger); overflow-wrap: anywhere; }
+        .signature-result { border-color: var(--success); }
+        .signature-result h3 { color: var(--success); }
+        .signature-text { background: var(--surface-1); border-radius: var(--radius-sm); padding: 12px; margin: 12px 0; user-select: all; }
+        .info-box p, .instructions li { color: var(--text-secondary); }
+        .info-box strong { color: var(--text-primary); }
+        .instructions ol { padding-left: 20px; }
 
-        .bg-glow-1 {
-            top: -200px;
-            right: -100px;
-            background: var(--accent-primary);
-            opacity: 0.15;
-        }
-
-        .bg-glow-2 {
-            bottom: -300px;
-            left: -200px;
-            background: var(--accent-secondary);
-            opacity: 0.1;
-        }
-
-        body {
-            min-height: 100vh;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            padding: var(--space-xl);
-            position: relative;
-        }
-
-        .container {
-            background: var(--bg-primary);
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-xl);
-            box-shadow: var(--shadow-xl);
-            max-width: 600px;
-            width: 100%;
-            padding: var(--space-4xl);
-            position: relative;
-            z-index: 1;
-        }
-
-        .logo {
-            text-align: center;
-            margin-bottom: var(--space-3xl);
-        }
-
-            .logo h1 {
-                color: var(--text-primary);
-                font-size: var(--font-5xl);
-                margin-bottom: var(--space-md);
-                font-weight: var(--font-bold);
-            }
-
-            .logo p {
-                color: var(--text-secondary);
-                font-size: var(--font-md);
-            }
-
-        .status {
-            background: var(--bg-secondary);
-            border: 1px solid var(--border-subtle);
-            border-radius: var(--radius-md);
-            padding: var(--space-xl);
-            margin-bottom: var(--space-xl);
-        }
-
-        .status-item {
-            display: flex;
-            justify-content: space-between;
-            padding: var(--space-md) 0;
-            border-bottom: 1px solid var(--border-subtle);
-        }
-
-            .status-item:last-child {
-                border-bottom: none;
-            }
-
-        .status-label {
-            color: var(--text-secondary);
-            font-weight: var(--font-medium);
-        }
-
-        .status-value {
-            color: var(--text-primary);
-            font-weight: var(--font-semibold);
-            font-family: var(--font-mono);
-            word-break: break-all;
-            text-align: right;
-            max-width: 60%;
-        }
-
-        .message-box {
-            background: var(--bg-secondary);
-            border: 1px solid var(--border-subtle);
-            border-radius: var(--radius-md);
-            padding: var(--space-xl);
-            margin: var(--space-xl) 0;
-            font-family: var(--font-mono);
-            font-size: var(--font-sm);
-            color: var(--text-primary);
-            max-height: 200px;
-            overflow-y: auto;
-            white-space: pre-wrap;
-            word-break: break-word;
-        }
-
-        .button {
-            width: 100%;
-            padding: var(--space-lg);
-            border: none;
-            border-radius: var(--radius-md);
-            font-size: var(--font-lg);
-            font-weight: var(--font-semibold);
-            cursor: pointer;
-            transition: all var(--transition-fast);
-            margin: var(--space-md) 0;
-            font-family: var(--font-display);
-        }
-
-        .button-primary {
-            background: linear-gradient(135deg, var(--accent-primary), #00b894);
-            color: var(--bg-deep);
-            box-shadow: 0 4px 20px var(--glow-primary);
-        }
-
-            .button-primary:hover:not(:disabled) {
-                transform: translateY(-2px);
-                box-shadow: 0 6px 30px var(--glow-primary);
-            }
-
-            .button-primary:disabled {
-                opacity: 0.5;
-                cursor: not-allowed;
-                transform: none;
-            }
-
-        .button-secondary {
-            background: var(--bg-secondary);
-            color: var(--text-primary);
-            border: 1px solid var(--border-default);
-        }
-
-            .button-secondary:hover:not(:disabled) {
-                background: var(--bg-hover);
-                border-color: var(--accent-primary);
-            }
-
-        .signature-result {
-            background: rgba(16, 185, 129, 0.1);
-            border: 2px solid var(--accent-success);
-            border-radius: var(--radius-md);
-            padding: var(--space-xl);
-            margin: var(--space-xl) 0;
-        }
-
-            .signature-result h3 {
-                color: var(--accent-success);
-                margin-bottom: var(--space-md);
-                font-weight: var(--font-semibold);
-            }
-
-        .signature-text {
-            background: var(--bg-deep);
-            padding: var(--space-lg);
-            border-radius: var(--radius-sm);
-            font-family: var(--font-mono);
-            font-size: var(--font-sm);
-            word-break: break-all;
-            margin: var(--space-md) 0;
-            color: var(--accent-primary);
-        }
-
-        .warning {
-            background: rgba(245, 158, 11, 0.1);
-            border-left: 4px solid var(--accent-warning);
-            padding: var(--space-lg);
-            margin: var(--space-xl) 0;
-            border-radius: var(--radius-sm);
-        }
-
-            .warning h4 {
-                color: var(--accent-warning);
-                margin-bottom: var(--space-sm);
-                font-weight: var(--font-semibold);
-            }
-
-            .warning p {
-                color: var(--text-secondary);
-                font-size: var(--font-md);
-            }
-
+        main .btn { width: 100%; }
         .spinner {
-            border: 3px solid var(--border-default);
-            border-top: 3px solid var(--accent-primary);
-            border-radius: 50%;
-            width: 40px;
-            height: 40px;
+            width: 32px; height: 32px; margin: 16px auto; border-radius: 50%;
+            border: 3px solid var(--border); border-top-color: var(--accent);
             animation: spin 1s linear infinite;
-            margin: var(--space-xl) auto;
         }
+        .btn .spinner { display: inline-block; width: 16px; height: 16px; margin: 0 6px 0 0; border-width: 2px; vertical-align: -2px; }
+        @keyframes spin { to { transform: rotate(360deg); } }
 
-        @keyframes spin {
-            to { transform: rotate(360deg); }
-        }
-
-        .error {
-            background: rgba(239, 68, 68, 0.1);
-            border-left: 4px solid var(--accent-danger);
-            padding: var(--space-lg);
-            margin: var(--space-xl) 0;
-            border-radius: var(--radius-sm);
-            color: var(--accent-danger);
-        }
-
-        .success {
-            text-align: center;
-            color: var(--accent-success);
-            font-size: var(--font-5xl);
-            margin: var(--space-xl) 0;
-        }
-
-        .instructions {
-            background: rgba(0, 168, 255, 0.1);
-            border-left: 4px solid var(--accent-secondary);
-            padding: var(--space-lg);
-            margin: var(--space-xl) 0;
-            border-radius: var(--radius-sm);
-        }
-
-            .instructions h4 {
-                color: var(--accent-secondary);
-                margin-bottom: var(--space-md);
-                font-weight: var(--font-semibold);
-            }
-
-            .instructions ol {
-                margin-left: var(--space-xl);
-                color: var(--text-secondary);
-            }
-
-            .instructions li {
-                margin: var(--space-sm) 0;
-            }
-
-        .info-box {
-            background: rgba(0, 168, 255, 0.1);
-            border: 1px solid rgba(0, 168, 255, 0.2);
-            padding: var(--space-lg);
-            border-radius: var(--radius-md);
-            margin: var(--space-xl) 0;
-        }
-
-            .info-box p {
-                color: var(--text-secondary);
-                font-size: var(--font-md);
-                line-height: 1.6;
-            }
-
-            .info-box strong {
-                color: var(--text-primary);
-            }
-
-        /* Mobile responsive */
-        @media (max-width: 640px) {
-            .container {
-                padding: 24px;
-            }
-
-            .logo h1 {
-                font-size: 24px;
-            }
-
-            .status-item {
-                flex-direction: column;
-                gap: 5px;
-            }
-
-            .status-value {
-                text-align: left;
-                max-width: 100%;
-            }
-        }
-
-        /* SDK Loading Progress Bar */
-        .sdk-loading-bar {
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 3px;
-            background: var(--bg-secondary);
-            z-index: var(--z-toast);
-            display: none;
-        }
-
-            .sdk-loading-bar.active {
-                display: block;
-            }
-
-        .sdk-loading-bar-progress {
-            height: 100%;
-            background: linear-gradient(90deg, var(--accent-primary), var(--accent-secondary));
-            transition: width 0.3s ease;
-            width: 0%;
-        }
+        .sdk-loading-bar { position: fixed; top: 0; left: 0; width: 100%; height: 3px; z-index: var(--z-toast); display: none; }
+        .sdk-loading-bar.active { display: block; }
+        .sdk-loading-bar-progress { height: 100%; width: 0%; background: var(--accent); transition: width 0.3s ease; }
     </style>
 </head>
 <body>
-    <!-- Background Effects -->
-    <div class="bg-grid"></div>
-    <div class="bg-glow bg-glow-1"></div>
-    <div class="bg-glow bg-glow-2"></div>
-
     <!-- SDK Loading Progress Bar -->
     <div class="sdk-loading-bar" id="sdk-loading-bar">
         <div class="sdk-loading-bar-progress" id="sdk-loading-progress"></div>
     </div>
 
-    <div class="container">
+    <header class="top">
+        <div class="wrap">
+            <a class="brand" href="/"><span class="dot" aria-hidden="true"></span>DeCloud</a>
+        </div>
+    </header>
+
+    <main>
         <div class="logo">
-            <h1>🔐 DeCloud</h1>
-            <p>Node Authorization</p>
+            <h1>Authorize your node</h1>
+            <p>Sign a message with your wallet to show that this node is yours.</p>
         </div>
 
         <div id="loading" style="display: none;">
             <div class="spinner"></div>
-            <p style="text-align: center; color: #666;">Connecting wallet...</p>
+            <p class="muted" style="text-align: center;">Connecting wallet...</p>
         </div>
 
         <div id="error" class="error" style="display: none;"></div>
@@ -375,17 +91,17 @@
             </div>
 
             <div class="warning">
-                <h4>⚠️ Important</h4>
-                <p>This signature proves you own the wallet. NO FUNDS will be transferred.</p>
+                <h4>No funds are moved</h4>
+                <p>This signature only proves that you own the wallet.</p>
             </div>
 
             <div id="messagePreview">
-                <h3 style="color: #333; margin: 20px 0 10px;">Message to Sign:</h3>
+                <h3>Message to sign</h3>
                 <div class="message-box" id="messageText"></div>
             </div>
 
             <div id="walletSelection">
-                <button id="connectButton" class="button button-primary">
+                <button id="connectButton" class="btn btn-primary">
                     Connect Wallet & Sign
                 </button>
 
@@ -406,18 +122,17 @@
                     </div>
                 </div>
 
-                <button id="signButton" class="button button-primary">
+                <button id="signButton" class="btn btn-primary">
                     Sign Message
                 </button>
             </div>
 
             <div id="signatureResult" style="display: none;">
-                <div class="success">✅</div>
                 <div class="signature-result">
-                    <h3>Signature Generated Successfully!</h3>
+                    <h3>Your signature is ready</h3>
                     <p style="margin: 10px 0;">Copy this signature and paste it into your terminal:</p>
                     <div class="signature-text" id="signatureText"></div>
-                    <button class="button button-secondary" id="copyButton">
+                    <button class="btn" id="copyButton">
                         Copy to Clipboard
                     </button>
                 </div>
@@ -433,7 +148,7 @@
                 </div>
             </div>
         </div>
-    </div>
+    </main>
 
     <!-- Vite will bundle this with proper ES6 modules -->
     <script type="module" src="/src/sign.js"></script>

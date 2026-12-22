@@ -72,8 +72,12 @@ export function wasStoppedUnpaid(status: VmStatus | number, stoppedAt?: string |
 
 export type BadgeTone = "active" | "transitional" | "inert" | "error";
 
-/** Map a status (name OR numeric ordinal) to a display label + tone. */
-export function vmStatusBadge(status: VmStatus | number): { label: string; tone: BadgeTone } {
+/**
+ * Map a status (name OR numeric ordinal) to a display label + tone.
+ * `isRecovering` comes from the server: the VM is down, but it has a confirmed
+ * copy and is going to be rebuilt from it, so it needs nothing from its owner.
+ */
+export function vmStatusBadge(status: VmStatus | number, isRecovering = false): { label: string; tone: BadgeTone } {
   switch (normalizeStatus(status)) {
     case "Running":
       return { label: "Running", tone: "active" };
@@ -90,7 +94,9 @@ export function vmStatusBadge(status: VmStatus | number): { label: string; tone:
     case "Deleted":
       return { label: normalizeStatus(status), tone: "inert" };
     case "Error":
-      return { label: "Error", tone: "error" };
+      return isRecovering
+        ? { label: "Recovering", tone: "transitional" }
+        : { label: "Error", tone: "error" };
     default:
       return { label: String(normalizeStatus(status)), tone: "inert" };
   }

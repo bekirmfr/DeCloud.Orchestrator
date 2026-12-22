@@ -11,17 +11,7 @@
     <meta property="og:description" content="Run full virtual machines on hardware from independent operators.">
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <meta name="color-scheme" content="light dark">
-    <!-- Same theme choice as the app, set before the first paint. -->
-    <script>
-        (function () {
-            var t;
-            try { t = localStorage.getItem("dc-theme"); } catch (e) { /* storage blocked */ }
-            if (t !== "light" && t !== "dark") {
-                t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-            }
-            document.documentElement.setAttribute("data-theme", t);
-        })();
-    </script>
+    <script src="/theme.js"></script>
     <link rel="stylesheet" href="/src/landing.css">
 </head>
 <body>

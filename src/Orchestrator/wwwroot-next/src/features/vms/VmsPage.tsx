@@ -19,8 +19,8 @@ const TONE_STYLE: Record<BadgeTone, { bg: string; fg: string }> = {
   error:        { bg: "var(--danger-soft)",  fg: "var(--danger)" },
 };
 
-function StatusBadge({ status }: { status: VmSummary["status"] }) {
-  const { label, tone } = vmStatusBadge(status);
+function StatusBadge({ vm }: { vm: Pick<VmSummary, "status" | "isRecovering"> }) {
+  const { label, tone } = vmStatusBadge(vm.status, vm.isRecovering);
   const s = TONE_STYLE[tone];
   return (
     <span
@@ -104,7 +104,7 @@ export function VmsPage() {
                 <li key={vm.id} style={{ borderTop: "1px solid var(--border-subtle)", padding: "12px 0" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
                     <div style={{ minWidth: 0 }}><VmName vm={vm} /></div>
-                    <span style={{ flexShrink: 0 }}><StatusBadge status={vm.status} /></span>
+                    <span style={{ flexShrink: 0 }}><StatusBadge vm={vm} /></span>
                   </div>
                   <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "2px 12px", marginTop: 4, color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
                     <span style={{ fontFamily: "var(--font-mono)", fontSize: 12.5 }}>{specLine(vm.spec)}</span>
@@ -129,7 +129,7 @@ export function VmsPage() {
                     <td style={{ padding: "10px 12px" }}>
                       <VmName vm={vm} />
                     </td>
-                    <td style={{ padding: "10px 12px" }}><StatusBadge status={vm.status} /></td>
+                    <td style={{ padding: "10px 12px" }}><StatusBadge vm={vm} /></td>
                     <td style={{ padding: "10px 12px", color: "var(--text-secondary)", fontFamily: "var(--font-mono)", fontSize: 12.5 }}>
                       {specLine(vm.spec)}
                     </td>

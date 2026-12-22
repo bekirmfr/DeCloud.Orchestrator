@@ -86,10 +86,8 @@
 	<ItemGroup>
 		<FrontendSource Include="$(FrontendDir)/src/**/*" />
 		<FrontendSource Include="$(FrontendDir)/public/**" />
-		<FrontendSource Include="$(FrontendDir)/index.html" />
-		<FrontendSource Include="$(FrontendDir)/sign.html" />
-		<FrontendSource Include="$(FrontendDir)/design-tokens.css" />
-		<!-- The landing page uses the app's colours and type. -->
+		<FrontendSource Include="$(FrontendDir)/*.html" />
+		<!-- The public pages use the app's colours and type. -->
 		<FrontendSource Include="$(FrontendNextDir)/src/styles/design-tokens.css" />
 		<FrontendSource Include="$(FrontendDir)/package-lock.json" />
 	</ItemGroup>
