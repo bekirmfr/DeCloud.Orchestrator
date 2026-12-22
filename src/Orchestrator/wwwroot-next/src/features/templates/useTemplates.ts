@@ -1,6 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Api } from "../../api/client";
 import type { VmTemplate } from "../deploy/deploySubmit";
+import { useAuth } from "../../auth/AuthProvider";
+import { canAccessAdmin } from "../../app/guards";
+import { useRequireTerms, type RequireTerms } from "../terms/useTerms";
 import { toPayload, type TemplateForm } from "./templateForm";
 
 interface MutationResult { template: VmTemplate; warnings: string[] }
@@ -14,6 +17,15 @@ export function useMyTemplates(api: Api) {
     queryKey: ["my-templates"],
     queryFn: () => api<VmTemplate[]>("/api/marketplace/templates/my"),
   });
+}
+
+/** Community authors must have accepted the terms to create or publish. Admin
+ *  templates are the platform's own content, which the server exempts. */
+function useRequireAuthorTerms(): RequireTerms {
+  const { session } = useAuth();
+  const requireTerms = useRequireTerms();
+  const user = session.kind === "authenticated" || session.kind === "uncertain" ? session.user : null;
+  return canAccessAdmin(user) ? async () => {} : requireTerms;
 }
 
 export function useDeleteTemplate(api: Api) {
@@ -32,9 +44,12 @@ export function useDeleteTemplate(api: Api) {
 // Draft/Rejected → submit for review (community → PendingReview, else Published).
 export function usePublishTemplate(api: Api) {
   const qc = useQueryClient();
+  const requireTerms = useRequireAuthorTerms();
   return useMutation({
-    mutationFn: (templateId: string) =>
-      api<VmTemplate>(`/api/marketplace/templates/${templateId}/publish`, { method: "PATCH" }),
+    mutationFn: async (templateId: string) => {
+      await requireTerms();
+      return api<VmTemplate>(`/api/marketplace/templates/${templateId}/publish`, { method: "PATCH" });
+    },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["my-templates"] }),
   });
 }
@@ -61,9 +76,12 @@ export function useReviseTemplate(api: Api) {
 
 export function useCreateTemplate(api: Api) {
   const qc = useQueryClient();
+  const requireTerms = useRequireAuthorTerms();
   return useMutation({
-    mutationFn: (form: TemplateForm) =>
-      api<MutationResult>("/api/marketplace/templates/create", { method: "POST", body: JSON.stringify(toPayload(form)) }),
+    mutationFn: async (form: TemplateForm) => {
+      await requireTerms();
+      return api<MutationResult>("/api/marketplace/templates/create", { method: "POST", body: JSON.stringify(toPayload(form)) });
+    },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["my-templates"] }),
   });
 }

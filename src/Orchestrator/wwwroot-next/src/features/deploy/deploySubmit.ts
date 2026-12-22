@@ -180,42 +180,21 @@ export async function fetchConstraintVocabulary(api: Api): Promise<ConstraintVoc
   return api<ConstraintVocabulary>("/api/vms/constraint-vocabulary");
 }
 
-/**
- * Submit a template deploy. POST /api/marketplace/templates/{id}/deploy.
- * ToS-retry-once: if the deploy is blocked and the (bridged) ToS gate resolves
- * acceptance, retry exactly once. See DEPLOY_MIGRATION.md for the window bridge.
- */
+/** Submit a template deploy. POST /api/marketplace/templates/{id}/deploy. */
 export async function submitTemplateDeploy(
   api: Api,
   templateId: string,
-  payload: DeployPayload,
-  opts: { retried?: boolean } = {}
+  payload: DeployPayload
 ): Promise<DeployResult> {
-  try {
-    return await api<DeployResult>(`/api/marketplace/templates/${templateId}/deploy`, {
-      method: "POST",
-      body: JSON.stringify({
-        vmName: payload.vmName,
-        environmentVariables: payload.environmentVariables || {},
-        customSpec: payload.customSpec ?? null,
-        nodeId: payload.nodeId ?? null,
-      }),
-    });
-  } catch (e) {
-    // ── LEGACY BRIDGE (v1, tracked debt — see DEPLOY_MIGRATION.md) ──────────
-    // ToS acceptance can lapse on a version bump and block the deploy. The
-    // acceptance flow (wallet signature) is not yet ported to React; we reuse
-    // the legacy global. Retry EXACTLY once, guarded, matching deploy-submit.js.
-    // If the bridge is absent (legacy bundle not loaded), we do NOT silently
-    // swallow — we rethrow the original error so the user sees a real message.
-    type TosBridge = { handleDeployTosGate?: () => Promise<boolean> };
-    const bridge = window as unknown as TosBridge;
-    if (!opts.retried && typeof bridge.handleDeployTosGate === "function") {
-      const accepted = await bridge.handleDeployTosGate();
-      if (accepted) return submitTemplateDeploy(api, templateId, payload, { retried: true });
-    }
-    throw e;
-  }
+  return api<DeployResult>(`/api/marketplace/templates/${templateId}/deploy`, {
+    method: "POST",
+    body: JSON.stringify({
+      vmName: payload.vmName,
+      environmentVariables: payload.environmentVariables || {},
+      customSpec: payload.customSpec ?? null,
+      nodeId: payload.nodeId ?? null,
+    }),
+  });
 }
 
 /**

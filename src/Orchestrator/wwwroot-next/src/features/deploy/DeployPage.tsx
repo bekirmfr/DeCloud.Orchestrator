@@ -11,6 +11,7 @@ import {
 import { ConstraintBuilder } from "./ConstraintBuilder";
 import { shouldRevealPassword, type DeployResult, type TemplateSpec, type Constraint } from "./deploySubmit";
 import { useNode } from "../nodes/useNodes";
+import { DepositModal } from "../billing/DepositModal";
 import { saveEncryptedPassword } from "../vms/walletPassword";
 import type { AppError } from "../../api/errors";
 
@@ -167,6 +168,7 @@ export function DeployPage() {
     const [osImage, setOsImage] = useState<string>("");   // "" = platform default (server fills)
     const [userConstraints, setUserConstraints] = useState<Constraint[]>([]);
     const [revealed, setRevealed] = useState<{ vmId: string; password: string } | null>(null);
+    const [depositOpen, setDepositOpen] = useState(false);
 
     // ── EVERYTHING ABOVE THE EARLY RETURNS MUST BE UNCONDITIONAL ────────────
     // Rules of Hooks: the hook count has to be identical on every render. The
@@ -318,12 +320,9 @@ export function DeployPage() {
                         Your available balance is {balance?.balance?.toFixed(2) ?? "0.00"} {balance?.tokenSymbol ?? "USDC"}.
                         Running this template costs about {costPerHour?.toFixed(4)} USDC/hour, so there’s no runway yet.
                     </p>
-                    {/* LEGACY BRIDGE (v1, tracked debt — see DEPLOY_MIGRATION.md): the
-              on-chain deposit flow is not ported to React. Send the user to the
-              legacy app's top-up rather than fork an ethers escrow deposit. */}
-                    <a className="btn-primary" href="/" style={{ marginTop: "var(--space-3)", display: "inline-block" }}>
-                        Add funds in the classic app
-                    </a>
+                    <button className="btn-primary" onClick={() => setDepositOpen(true)} style={{ marginTop: "var(--space-3)" }}>
+                        Add funds
+                    </button>
                 </Card>
             ) : (
                 <>
@@ -582,6 +581,10 @@ export function DeployPage() {
                     </Card>
                 </>
             )}
+
+            {/* Outside the gate: the gate goes away once the balance arrives, and the
+                deposit confirmation must not vanish with it. */}
+            {depositOpen && <DepositModal onClose={() => setDepositOpen(false)} />}
 
             {revealed && (
                 <PasswordReveal

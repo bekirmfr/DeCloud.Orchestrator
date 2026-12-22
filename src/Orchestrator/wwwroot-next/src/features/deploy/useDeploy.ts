@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { Api } from "../../api/client";
+import { useRequireTerms } from "../terms/useTerms";
 // Balance and runway are shared money concepts — the dashboard is their other
 // consumer, so they live in features/billing rather than being owned by deploy.
 export { useBalance, runwayDays } from "../billing/useBalance";
@@ -46,9 +47,15 @@ export function useConstraintVocabulary(api: Api) {
   });
 }
 
+/** Every deploy path goes through here, so this is the one place that makes sure
+ *  the terms are accepted before the request is sent. */
 export function useDeploy(api: Api) {
+  const requireTerms = useRequireTerms();
   return useMutation<DeployResult, Error, { templateId: string; payload: DeployPayload }>({
-    mutationFn: ({ templateId, payload }) => submitTemplateDeploy(api, templateId, payload),
+    mutationFn: async ({ templateId, payload }) => {
+      await requireTerms();
+      return submitTemplateDeploy(api, templateId, payload);
+    },
   });
 }
 
