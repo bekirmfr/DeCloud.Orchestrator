@@ -216,6 +216,15 @@ public sealed class Tenant
         return body.GetProperty("data").EnumerateArray().ToList();
     }
 
+    /// <summary>"spending" or "earnings" per month: the period that a test is least likely to straddle.</summary>
+    public async Task<List<JsonElement>> GetStatisticsAsync(string what)
+    {
+        using var api = Api();
+        var body = await ReadAsync(
+            await api.GetAsync($"/api/payment/{what}?period=Month&timeZone=Europe/Istanbul"), what);
+        return body.GetProperty("data").EnumerateArray().ToList();
+    }
+
     public async Task DeleteVmAsync(string vmId)
     {
         using var api = Api();

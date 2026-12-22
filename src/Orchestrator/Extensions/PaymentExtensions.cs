@@ -141,6 +141,9 @@ public static class PaymentExtensions
         // The ledger of charges and settlements, kept in MongoDB
         services.AddSingleton(sp => new UsageLedger(sp.GetService<IMongoDatabase>()));
 
+        // Spending and earnings per day, week or month
+        services.AddSingleton<StatisticsService>();
+
         // Settlement Service - handles usage tracking and settlements
         services.AddSingleton<ISettlementService, SettlementService>();
 

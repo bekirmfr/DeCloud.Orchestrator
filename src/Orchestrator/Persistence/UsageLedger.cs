@@ -80,6 +80,83 @@ public sealed class UsageLedger
         return new NodeEarnings(Pending: Total(false), Settled: Total(true));
     }
 
+    // ── Statistics ──────────────────────────────────────────────────────────
+
+    /// <summary>A user's charges since <paramref name="from"/>, added up per period, VM and kind.</summary>
+    public Task<List<ChargeTotal>> GetUserTotalsAsync(
+        string userId, StatsPeriod period, DateTime from, TimeZoneInfo timeZone) =>
+        GetTotalsAsync(Where.Eq(r => r.UserId, userId), period, from, timeZone);
+
+    /// <summary>
+    /// The same for charges owed or paid to a wallet: those that name it as the
+    /// payee, and those of its nodes that name nobody yet (not settled, or
+    /// settled before the payee was recorded).
+    /// </summary>
+    public Task<List<ChargeTotal>> GetPayeeTotalsAsync(
+        IEnumerable<string> walletSpellings, IEnumerable<string> nodeIds,
+        StatsPeriod period, DateTime from, TimeZoneInfo timeZone) =>
+        GetTotalsAsync(
+            Where.In(r => r.PayeeWallet, walletSpellings)
+                | (Where.Eq(r => r.PayeeWallet, null) & Where.In(r => r.NodeId, nodeIds)),
+            period, from, timeZone);
+
+    private async Task<List<ChargeTotal>> GetTotalsAsync(
+        FilterDefinition<UsageRecord> filter, StatsPeriod period, DateTime from, TimeZoneInfo timeZone)
+    {
+        static BsonDocument Sum(BsonValue value) => new("$sum", value);
+        static BsonDocument SumOf(string field) => Sum("$" + field);
+
+        var truncate = new BsonDocument
+        {
+            { "date", "$" + nameof(UsageRecord.CreatedAt) },
+            { "unit", period.ToString().ToLowerInvariant() },
+            { "timezone", timeZone.Id }
+        };
+        if (period == StatsPeriod.Week) truncate.Add("startOfWeek", "monday");
+
+        var rows = await Records.Aggregate()
+            .Match(filter & Where.Gte(r => r.CreatedAt, from))
+            .Group(new BsonDocument
+            {
+                { "_id", new BsonDocument
+                    {
+                        { "start", new BsonDocument("$dateTrunc", truncate) },
+                        { "kind", "$" + nameof(UsageRecord.Kind) },
+                        { "vm", "$" + nameof(UsageRecord.VmId) },
+                        { "node", "$" + nameof(UsageRecord.NodeId) }
+                    } },
+                { "cost", SumOf(nameof(UsageRecord.TotalCost)) },
+                { "share", SumOf(nameof(UsageRecord.NodeShare)) },
+                { "settled", Sum(new BsonDocument("$cond", new BsonArray
+                    { "$" + nameof(UsageRecord.SettledOnChain), "$" + nameof(UsageRecord.NodeShare), 0 })) },
+                { "cpu", SumOf(nameof(UsageRecord.CpuCost)) },
+                { "memory", SumOf(nameof(UsageRecord.MemoryCost)) },
+                { "storage", SumOf(nameof(UsageRecord.StorageCost)) },
+                { "bandwidth", SumOf(nameof(UsageRecord.BandwidthCost)) },
+                { "gpu", SumOf(nameof(UsageRecord.GpuCost)) },
+                { "replication", SumOf(nameof(UsageRecord.ReplicationCost)) }
+            })
+            .ToListAsync();
+
+        return rows.Select(r => new ChargeTotal(
+            Start: r["_id"]["start"].ToUniversalTime(),
+            Kind: (UsageKind)r["_id"]["kind"].ToInt32(),
+            VmId: r["_id"]["vm"].AsString,
+            NodeId: r["_id"]["node"].AsString,
+            Cost: r["cost"].ToDecimal(),
+            NodeShare: r["share"].ToDecimal(),
+            SettledNodeShare: r["settled"].ToDecimal(),
+            Split: new CostSplit
+            {
+                Cpu = r["cpu"].ToDecimal(),
+                Memory = r["memory"].ToDecimal(),
+                Storage = r["storage"].ToDecimal(),
+                Bandwidth = r["bandwidth"].ToDecimal(),
+                Gpu = r["gpu"].ToDecimal(),
+                Replication = r["replication"].ToDecimal()
+            })).ToList();
+    }
+
     // ── Settlement ──────────────────────────────────────────────────────────
 
     /// <summary>Charges that are owed and not part of a settlement in progress, oldest first.</summary>

@@ -8,6 +8,7 @@ import {
 import { withdrawEarnings, readOnChain, addUsdcToWallet } from "./paymentClient";
 import { useMyNodeEarnings } from "../nodes/useNodes";
 import { DepositModal } from "./DepositModal";
+import { StatisticsSection } from "./StatisticsSection";
 
 // Phase 6 · Wallet. Balance/runway/usage (read-only, Slice 1) + native on-chain
 // deposit & earnings-withdraw (Slice 2, via paymentClient — see its header for
@@ -173,6 +174,8 @@ export function WalletPage() {
                             </p>
                         </Section>
                     )}
+
+                    <StatisticsSection api={api} symbol={sym} />
 
                     {bal.pendingDepositsList && bal.pendingDepositsList.length > 0 && (
                         <Section title="Pending deposits">
