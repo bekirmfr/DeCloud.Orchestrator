@@ -1001,15 +1001,15 @@ public class VmService : IVmService
         }
 
         // Stamp the per-hour rate using HourlyRateCalculator — the single
-        // source of truth for the VM cost formula. Pass block count + size
-        // when known (populated by LazysyncManager each cycle); falls back
-        // to a 5%-of-disk estimate before the first lazysync cycle.
+        // source of truth for the VM cost formula. Replication is charged for
+        // what is confirmed to be stored, so nothing yet for a new VM;
+        // BillingService updates that part as the amount changes.
         // `config` (fetched above for compute-point sizing) also carries the tier
         // PriceMultiplier — the same value TierCapability advertises. Billing used
         // to hardcode its own copy, which is how the two drifted apart.
         var hourlyRate = HourlyRateCalculator.Calculate(
             vm.Spec, selectedNode.Pricing, _pricingConfig, config,
-            vm.CurrentManifestBlockCount, vm.CurrentManifestBlockSizeKb);
+            vm.CurrentManifestBlockCount ?? 0);
         vm.BillingInfo.HourlyRateCrypto = hourlyRate.Total;
         vm.BillingInfo.HourlyRateSplit = hourlyRate.ToCostSplit();
 

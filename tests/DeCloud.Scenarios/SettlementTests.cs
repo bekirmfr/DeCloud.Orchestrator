@@ -137,7 +137,36 @@ public sealed class SettlementTests
         AssertPaid(after, 10m - await _stack.GetEscrowBalanceAsync(tenant.Address), SettlementTxs(usage).Count);
     }
 
+    [Fact]
+    public async Task A_payment_the_ledger_does_not_know_is_noticed()
+    {
+        var admin = Tenant.Admin(_stack);
+        await admin.SignInAsync();
+        var before = await LedgerDifferenceAsync(admin);
+
+        // Settle 1 USDC behind the orchestrator's back, with its own key.
+        var tenant = await Tenant.ReadyWithDepositAsync(_stack, 25m);
+        await admin.SettleDirectlyAsync(tenant.Address, 1m);
+
+        await Stack.Eventually("the check to notice the payment", SettleTimeout, async () =>
+            await LedgerDifferenceAsync(admin) == before - 1m);
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────────────
+
+    /// <summary>Settled according to the ledger, minus settled according to the contract.</summary>
+    private static async Task<decimal> LedgerDifferenceAsync(Tenant admin)
+    {
+        using var api = admin.Api();
+        JsonElement check = default;
+        await Stack.Eventually("a ledger check", SettleTimeout, async () =>
+        {
+            // No "data" until the first check has completed.
+            var body = await Tenant.ReadAsync(await api.GetAsync("/api/payment/ledger-check"), "ledger check");
+            return body.TryGetProperty("data", out check);
+        });
+        return check.GetProperty("difference").GetDecimal();
+    }
 
     private static bool IsSettled(JsonElement charge) => charge.GetProperty("settled").GetBoolean();
     private static decimal Cost(JsonElement charge) => charge.GetProperty("cost").GetDecimal();

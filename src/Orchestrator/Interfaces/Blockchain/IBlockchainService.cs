@@ -52,10 +52,12 @@ public interface IBlockchainService
     // ═══════════════════════════════════════════════════════════════════════════
 
     /// <summary>
-    /// Sign a settleCycle() transaction (compute + storage in one step) without
-    /// sending it. Throws if the contract would reject it.
+    /// Sign a transaction that pays these lines, without sending it. Throws if the
+    /// contract would reject it. It only moves the amounts given: replicated
+    /// storage is already priced in them, so the contract's own storage charge
+    /// (settleCycle) must not be used on top.
     /// </summary>
-    Task<SignedSettlement> SignSettleCycleAsync(SettleCycleRequest request);
+    Task<SignedSettlement> SignSettlementAsync(IReadOnlyCollection<SettlementBatch> lines);
 
     /// <summary>
     /// Send a signed transaction. Sending the same one again is harmless. A
@@ -73,4 +75,10 @@ public interface IBlockchainService
     /// can then never be mined.
     /// </summary>
     Task<bool> IsNonceUsedUpAsync(long nonce);
+
+    /// <summary>
+    /// Everything the escrow contract has ever settled, in USDC, as of the
+    /// newest block that is RequiredConfirmations deep.
+    /// </summary>
+    Task<decimal> GetTotalSettledAsync();
 }

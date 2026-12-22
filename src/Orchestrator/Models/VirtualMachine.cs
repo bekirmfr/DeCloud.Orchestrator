@@ -213,23 +213,17 @@ public class VirtualMachine
     // =========================================================================
 
     /// <summary>
-    /// Number of blocks in the current confirmed manifest.
-    /// Updated by LazysyncManager after each successful audit cycle.
-    /// Null until the first lazysync cycle completes.
-    ///
-    /// Used for exact block-count billing:
-    ///   cost = CurrentManifestBlockCount × (CurrentManifestBlockSizeKb / 1024)
-    ///          × ReplicationFactor × StoragePerMbPerHour
-    ///
-    /// Falls back to estimate before first cycle:
-    ///   (DiskBytes × 0.05) / (BlockSizeKb × 1024)
+    /// How many different blocks of this VM's disk LazysyncManager has confirmed
+    /// to be stored on enough other nodes. Replication is billed on this number,
+    /// so it is counted from the checked blocks, not taken from the node's report.
+    /// Null (billed as 0) until the first confirmation and after all copies are lost.
     /// </summary>
     public int? CurrentManifestBlockCount { get; set; }
 
     /// <summary>
     /// Block size in KB for this VM's manifest type.
-    /// Set from ManifestRecord.BlockSizeKb on first lazysync cycle.
-    /// Defaults to 1024 (1 MB, VmOverlay) for the billing estimate fallback.
+    /// Set from ManifestRecord.BlockSizeKb on first lazysync cycle. Informational:
+    /// the node reports it, so billing uses the fixed 1 MB instead.
     /// </summary>
     public int CurrentManifestBlockSizeKb { get; set; } = BlockSizeConstants.VmOverlayKb;
 

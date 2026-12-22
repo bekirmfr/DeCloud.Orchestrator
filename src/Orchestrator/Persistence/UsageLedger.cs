@@ -247,6 +247,52 @@ public sealed class UsageLedger
         }
     }
 
+    /// <summary>What the ledger says each transaction paid, per VM. All transactions, or only those without a stored settlement.</summary>
+    public async Task<List<SettledLine>> GetSettledLinesAsync(bool onlyWithoutSettlement)
+    {
+        var query = Records.Aggregate()
+            .Match(r => r.SettledOnChain)
+            // One line of a transaction: a VM's charges to one payee. The amount
+            // sent is their sum, cut to USDC's 6 decimals.
+            .Group(new BsonDocument
+            {
+                { "_id", new BsonDocument
+                    {
+                        { "tx", "$" + nameof(UsageRecord.SettlementTxHash) },
+                        { "vm", "$" + nameof(UsageRecord.VmId) },
+                        { "payee", new BsonDocument("$ifNull", new BsonArray
+                            { "$" + nameof(UsageRecord.PayeeWallet), "$" + nameof(UsageRecord.NodeId) }) }
+                    } },
+                { "amount", new BsonDocument("$sum", "$" + nameof(UsageRecord.TotalCost)) }
+            })
+            .AppendStage<BsonDocument>(new BsonDocument("$group", new BsonDocument
+            {
+                { "_id", new BsonDocument { { "tx", "$_id.tx" }, { "vm", "$_id.vm" } } },
+                { "amount", new BsonDocument("$sum",
+                    new BsonDocument("$trunc", new BsonArray { "$amount", 6 })) }
+            }));
+
+        if (onlyWithoutSettlement)
+        {
+            query = query
+                .AppendStage<BsonDocument>(new BsonDocument("$lookup", new BsonDocument
+                {
+                    { "from", Settlements.CollectionNamespace.CollectionName },
+                    { "localField", "_id.tx" },
+                    { "foreignField", "_id" },
+                    { "as", "settlement" }
+                }))
+                .AppendStage<BsonDocument>(new BsonDocument("$match",
+                    new BsonDocument("settlement", new BsonArray())));
+        }
+
+        var rows = await query.ToListAsync();
+        return rows.Select(r => new SettledLine(
+            r["_id"].AsBsonDocument.GetValue("tx", BsonNull.Value) is BsonString tx ? tx.Value : "",
+            r["_id"]["vm"].AsString,
+            r["amount"].ToDecimal())).ToList();
+    }
+
     /// <summary>Settlements still waiting for the chain, in the order they were sent.</summary>
     public Task<List<OnChainSettlement>> GetOpenSettlementsAsync() =>
         Settlements.Find(s => s.Status == OnChainSettlementStatus.Sent || s.Status == OnChainSettlementStatus.Mined)

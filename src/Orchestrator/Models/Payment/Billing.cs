@@ -15,9 +15,10 @@ public class VmBillingInfo
     public decimal HourlyRateCrypto { get; set; }
 
     /// <summary>
-    /// What <see cref="HourlyRateCrypto"/> is made of, stamped together with it
-    /// when the VM is scheduled. Null for VMs scheduled before this existed;
-    /// their charges carry no split.
+    /// What <see cref="HourlyRateCrypto"/> is made of. Set together with it when the
+    /// VM is scheduled; after that only the replication part changes, with the
+    /// amount of data stored. Null for VMs scheduled before this existed: their
+    /// charges carry no split and their rate stays as it was.
     /// </summary>
     public CostSplit? HourlyRateSplit { get; set; }
 

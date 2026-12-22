@@ -183,8 +183,7 @@ public class SettlementService : ISettlementService
                     PayeeWallet = g.Key.Payee,
                     VmId = g.Key.VmId,
                     UsageRecordIds = g.Select(x => x.Charge.Id).ToList(),
-                    Amount = Math.Round(g.Sum(x => x.Charge.TotalCost), 6, MidpointRounding.ToZero),
-                    IncludesCompute = g.Any(x => x.Charge.Kind == UsageKind.Compute)
+                    Amount = Math.Round(g.Sum(x => x.Charge.TotalCost), 6, MidpointRounding.ToZero)
                 })
                 .Where(b => b.Amount > 0m));
         }

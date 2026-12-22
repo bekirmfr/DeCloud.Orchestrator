@@ -177,41 +177,24 @@ public class BlockchainService : IBlockchainService
     // ═══════════════════════════════════════════════════════════════════════════
 
     /// <inheritdoc />
-    /// <remarks>
-    /// Uses strongly-typed FunctionMessage DTOs to guarantee correct ABI tuple
-    /// encoding. Anonymous C# objects are not reliably encoded as ABI tuples by
-    /// Nethereum's GetFunction() path.
-    /// </remarks>
-    public async Task<SignedSettlement> SignSettleCycleAsync(SettleCycleRequest request)
+    public async Task<SignedSettlement> SignSettlementAsync(IReadOnlyCollection<SettlementBatch> lines)
     {
         var account = new Account(_config.OrchestratorPrivateKey, BigInteger.Parse(_config.ChainId));
         var web3 = new Web3(account, _config.RpcUrl);
 
-        var message = new SettleCycleFunctionMessage
+        var message = new BatchReportUsageMessage
         {
-            VmData = new CycleVmDataDto
-            {
-                Users = request.UserWallets,
-                ComputeNodes = request.ComputeNodeWallets,
-                ComputeAmounts = request.ComputeAmounts.Select(a => Web3.Convert.ToWei(a, 6)).ToList(),
-                BlockCounts = request.BlockCounts.Select(b => (BigInteger)b).ToList(),
-                BlockSizeKbs = request.BlockSizeKbs.Select(b => (BigInteger)b).ToList(),
-                ReplicationFactors = request.ReplicationFactors.Select(r => (BigInteger)r).ToList(),
-                VmIds = request.VmIds
-            },
-            StorageData = new CycleStorageDataDto
-            {
-                StorageNodes = request.StorageNodeWallets,
-                StorageBytes = request.StorageNodeUsedBytes.Select(b => new BigInteger(b)).ToList()
-            },
-            CycleId = request.CycleId
+            Users = lines.Select(l => l.UserWallet).ToList(),
+            Nodes = lines.Select(l => l.PayeeWallet).ToList(),
+            Amounts = lines.Select(l => Web3.Convert.ToWei(l.Amount, 6)).ToList(),
+            VmIds = lines.Select(l => l.VmId).ToList()
         };
 
         var nonce = await web3.Eth.Transactions.GetTransactionCount
             .SendRequestAsync(account.Address, BlockParameter.CreatePending());
         message.Nonce = nonce.Value;
 
-        var handler = web3.Eth.GetContractTransactionHandler<SettleCycleFunctionMessage>();
+        var handler = web3.Eth.GetContractTransactionHandler<BatchReportUsageMessage>();
         var gas = await handler.EstimateGasAsync(_config.EscrowContractAddress, message);
         // Room for a line that is skipped now but payable (more work) by the time it is mined.
         message.Gas = gas.Value * 12 / 10;
@@ -264,13 +247,22 @@ public class BlockchainService : IBlockchainService
     {
         // Asked of a block that is already final, so neither a re-ordering of the
         // last blocks nor an RPC server that lags behind can give a false yes.
-        var finalBlock = await GetCurrentBlockAsync() - _config.RequiredConfirmations;
-        if (finalBlock < 0) return false;
-
         var used = await _web3.Eth.Transactions.GetTransactionCount.SendRequestAsync(
-            new Account(_config.OrchestratorPrivateKey).Address, new BlockParameter((ulong)finalBlock));
+            new Account(_config.OrchestratorPrivateKey).Address, await FinalBlockAsync());
         return used.Value > nonce;
     }
+
+    /// <inheritdoc />
+    public async Task<decimal> GetTotalSettledAsync()
+    {
+        var total = await Escrow(_web3).GetFunction("totalComputeSettled")
+            .CallAsync<BigInteger>(await FinalBlockAsync());
+        return Web3.Convert.FromWei(total, 6);
+    }
+
+    /// <summary>The newest block that is RequiredConfirmations deep.</summary>
+    private async Task<BlockParameter> FinalBlockAsync() =>
+        new((ulong)Math.Max(0, await GetCurrentBlockAsync() - _config.RequiredConfirmations));
 
     private Contract Escrow(Web3 web3) => web3.Eth.GetContract(ESCROW_ABI, _config.EscrowContractAddress);
 

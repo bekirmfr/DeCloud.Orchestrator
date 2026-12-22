@@ -67,8 +67,8 @@ public class ManifestRecord
 
     /// <summary>
     /// Total number of chunks in the current manifest (all chunks, not just changed ones).
-    /// Used for exact block-count billing: cost = BlockCount × (BlockSizeKb/1024) × N × rate.
-    /// Updated by LazysyncManager each audit cycle.
+    /// As reported by the node. Not used for billing, which counts confirmed blocks:
+    /// see VirtualMachine.CurrentManifestBlockCount.
     /// </summary>
     public int BlockCount { get; set; }
 

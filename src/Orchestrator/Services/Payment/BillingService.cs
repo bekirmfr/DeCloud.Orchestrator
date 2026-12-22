@@ -34,6 +34,7 @@ public class BillingService : BackgroundService
     private readonly IBalanceService _balanceService;
     private readonly ILogger<BillingService> _logger;
     private readonly BillingOptions _options;
+    private readonly PricingConfig _pricing;
 
     // Event-driven billing queue
     private readonly Channel<BillingEvent> _billingQueue;
@@ -43,12 +44,14 @@ public class BillingService : BackgroundService
         ISettlementService settlementService,
         IBalanceService balanceService,
         IOptions<BillingOptions> options,
+        PricingConfig pricing,
         ILogger<BillingService> logger)
     {
         _dataStore = dataStore;
         _settlementService = settlementService;
         _balanceService = balanceService;
         _options = options.Value;
+        _pricing = pricing;
         _logger = logger;
 
         // Create bounded channel (max 1000 pending events)
@@ -332,6 +335,15 @@ public class BillingService : BackgroundService
                 "VM {VmId}: period {Period:F2}min below the {Min:F2}min minimum — kept open for the next cycle",
                 vm.Id, billingPeriod.TotalMinutes, _options.MinimumPeriod.TotalMinutes);
             return;
+        }
+
+        // Replication costs what is stored now; everything else keeps the price
+        // the VM was scheduled at.
+        if (vm.BillingInfo.HourlyRateSplit is { } rate)
+        {
+            rate.Replication = HourlyRateCalculator.ReplicationPerHour(
+                _pricing, vm.Spec.ReplicationFactor, vm.CurrentManifestBlockCount ?? 0);
+            vm.BillingInfo.HourlyRateCrypto = rate.Total;
         }
 
         // Calculate billing cost
