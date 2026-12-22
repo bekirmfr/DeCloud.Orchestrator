@@ -582,7 +582,8 @@ public class VmService : IVmService
                 TemplateId: v.TemplateId,
                 Services: v.Services,
                 ComplianceHold: v.ComplianceHold,
-                HourlyRateCrypto: v.BillingInfo?.HourlyRateCrypto ?? 0m
+                HourlyRateCrypto: v.BillingInfo?.HourlyRateCrypto ?? 0m,
+                UnpaidStopAt: v.BillingInfo?.UnpaidStopAt
             );
         });
 
@@ -653,6 +654,14 @@ public class VmService : IVmService
             VmAction.Stop or VmAction.ForceStop => VmStatus.Stopping,
             _ => vm.Status
         };
+
+        // Remember what is wanted, or auto-resume (TenantVmReconciler) starts a VM again
+        // right after it was stopped. A compliance hold is no such wish: it blocks
+        // auto-resume by itself, and once lifted the VM goes back to what it was.
+        if (action == VmAction.Start)
+            vm.DesiredStatus = VmStatus.Running;
+        else if (action is VmAction.Stop or VmAction.ForceStop && !vm.ComplianceHold)
+            vm.DesiredStatus = VmStatus.Stopped;
 
         vm.PushMessage($"{action} command sent to node.", VmMessageLevel.Info, "user");
 

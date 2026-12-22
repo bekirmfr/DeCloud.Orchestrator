@@ -46,6 +46,12 @@ public class VmBillingInfo
     public DateTime? PausedAt { get; set; }
     public string? PauseReason { get; set; }
 
+    /// <summary>
+    /// When the VM will be stopped because its owner's balance ran out: the deadline
+    /// the owner was warned about. Null while the VM is paid for.
+    /// </summary>
+    public DateTime? UnpaidStopAt { get; set; }
+
     // =====================================================
     // PROPERTIES FOR ATTESTATION TRACKING
     // =====================================================
@@ -106,6 +112,5 @@ public enum BillingTrigger
     VmStop,             // VM stopped - bill final usage
     VmStart,   // VM entered Running — open a fresh billing period, bill nothing
     Manual,             // Admin trigger
-    BalanceAdded,       // User added balance - resume billing
-    HeartbeatResumed    // Node heartbeat returned after staleness - resume billing
+    HeartbeatResumed    // Node heartbeat returned after staleness - bill now
 }

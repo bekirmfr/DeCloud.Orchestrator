@@ -670,7 +670,8 @@ public record VmSummaryDto(
     string? TemplateId = null,
     List<VmServiceModel>? Services = null,
     bool ComplianceHold = false,
-    decimal HourlyRateCrypto = 0m
+    decimal HourlyRateCrypto = 0m,
+    DateTime? UnpaidStopAt = null   // when it will be stopped because the balance ran out
 );
 
 public record VmDetailResponse(

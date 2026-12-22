@@ -36,11 +36,6 @@ x-devchain-build: &devchain-build
 
 x-sim-node: &sim-node
   image: decloud-simnode:dev
-  build:
-    context: ../../DeCloud.NodeAgent
-    dockerfile: tests/DeCloud.NodeAgent.SimHost/Dockerfile
-    additional_contexts:
-      shared: ../../Decloud.Shared
   restart: "no"
   depends_on:
     orchestrator:
@@ -74,8 +69,10 @@ services:
 
   deploy:
     # One-shot job: runs once per start, after anvil is up, before the orchestrator.
+    # Same image as anvil, built once there. Two services building one tag at
+    # the same time fail with "already exists"; never pull, it is local only.
     image: decloud-devchain:dev
-    build: *devchain-build
+    pull_policy: never
     depends_on:
       anvil:
         condition: service_healthy
@@ -135,6 +132,8 @@ services:
       # Wallet sign-in is accepted only for the address the stack is reached at.
       Auth__SiweDomains__0: 127.0.0.1:5050
       Auth__SiweDomains__1: localhost:5050
+      # Front-end dev server (wwwroot-next, Vite) pointed at this stack.
+      Auth__SiweDomains__2: localhost:3001
       OrchestratorClient__BaseUrl: http://10.20.250.10:5000
       # Local chain only (contract addresses: see entrypoint)
       Payment__RpcUrl: http://anvil:8545
@@ -145,6 +144,8 @@ services:
       Billing__PeriodicInterval: "00:00:05"
       Billing__InitialDelay: "00:00:05"
       Billing__MinimumPeriod: "00:00:05"
+      # Stop a VM 30 s after its owner's balance ran out (production default: 24 hours)
+      Billing__UnpaidGracePeriod: "00:00:30"
       # Settle every few seconds, however little is owed
       # (appsettings.json: every minute, at least 1 USDC in total)
       Payment__SettlementInterval: "00:00:05"
@@ -170,6 +171,12 @@ services:
 
   node-1:
     <<: *sim-node
+    # The one service that builds decloud-simnode:dev (node-2 reuses it).
+    build:
+      context: ../../DeCloud.NodeAgent
+      dockerfile: tests/DeCloud.NodeAgent.SimHost/Dockerfile
+      additional_contexts:
+        shared: ../../Decloud.Shared
     ports:
       - "127.0.0.1:5101:5100"
     networks:
@@ -190,6 +197,8 @@ services:
 
   node-2:
     <<: *sim-node
+    # Same image as node-1, built once there (see deploy).
+    pull_policy: never
     ports:
       - "127.0.0.1:5102:5100"
     networks:

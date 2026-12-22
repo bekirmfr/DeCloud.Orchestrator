@@ -154,7 +154,8 @@ public static class PaymentExtensions
 
         // 2. Billing Service — bills users based on node heartbeat liveness.
         //    Pauses billing when the host heartbeat goes stale; resumes when
-        //    fresh heartbeats return or on explicit BalanceAdded/HeartbeatResumed.
+        //    fresh heartbeats return. When the balance runs out it warns the owner,
+        //    and stops the VM after BillingOptions.UnpaidGracePeriod.
         services.AddSingleton<BillingService>();
         services.AddHostedService(sp => sp.GetRequiredService<BillingService>());
         services.AddHostedService<OnChainSettlementService>();
