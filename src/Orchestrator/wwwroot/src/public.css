@@ -1,0 +1,29 @@
+/* Shared by every public page. Colours, type and spacing come from the app's own
+   tokens, so the two never drift apart. */
+@import "@fontsource-variable/space-grotesk";
+@import "@fontsource-variable/inter";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "../../wwwroot-next/src/styles/design-tokens.css";
+
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: var(--canvas); color: var(--text-primary); font-family: var(--font-body); line-height: 1.6; overflow-wrap: break-word; -webkit-font-smoothing: antialiased; }
+a { color: var(--text-accent); }
+:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--radius-sm); }
+h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.02em; line-height: 1.2; }
+.wrap { max-width: 1100px; margin: 0 auto; padding: 0 clamp(16px, 4vw, 28px); }
+.muted { color: var(--text-secondary); }
+
+.top { border-bottom: 1px solid var(--border); }
+.top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 16px; padding-bottom: 16px; }
+.brand { display: flex; align-items: center; gap: 10px; color: var(--text-primary); text-decoration: none; font-family: var(--font-display); font-weight: 600; font-size: 1.1rem; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+
+.btn { display: inline-block; padding: 11px 20px; border-radius: var(--radius); border: 1px solid var(--border-strong); color: var(--text-primary); text-decoration: none; font: inherit; font-weight: 500; text-align: center; cursor: pointer; background: transparent; }
+.btn:hover { background: var(--surface-1); }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn-primary:hover { background: var(--accent-hover); }
+.btn:disabled { opacity: 0.55; cursor: default; }
+
+footer { border-top: 1px solid var(--border); padding: 28px 0; font-size: 0.9rem; }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 24px; }
+footer a { color: var(--text-secondary); }
