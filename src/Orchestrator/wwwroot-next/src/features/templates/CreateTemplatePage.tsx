@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode, type CSSProperties } from "react";
+import { useEffect, useState, type ReactNode, type CSSProperties, type SyntheticEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import { useTemplate } from "../deploy/useDeploy";
@@ -88,14 +88,21 @@ const HELP = {
 // (i) icon with a hover/focus popup. Self-contained (no CSS file, no dep).
 function Help({ text }: { text: string }) {
     const [open, setOpen] = useState(false);
+    const [left, setLeft] = useState(0);
+    // Slide the popup left when it would run past the right edge of the screen.
+    function show(e: SyntheticEvent<HTMLElement>) {
+        const room = document.documentElement.clientWidth - e.currentTarget.getBoundingClientRect().left;
+        setLeft(Math.min(0, room - 250 - 12));
+        setOpen(true);
+    }
     return (
         <span style={{ position: "relative", display: "inline-flex" }}
-            onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+            onMouseEnter={show} onMouseLeave={() => setOpen(false)}>
             <span role="button" tabIndex={0} aria-label={text}
-                onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
+                onFocus={show} onBlur={() => setOpen(false)}
                 style={{ cursor: "help", width: 15, height: 15, borderRadius: "50%", border: "1px solid var(--border)", color: "var(--text-tertiary)", fontSize: 10, fontStyle: "italic", lineHeight: "13px", display: "inline-flex", alignItems: "center", justifyContent: "center", userSelect: "none", flex: "none" }}>i</span>
             {open && (
-                <span role="tooltip" style={{ position: "absolute", bottom: "calc(100% + 6px)", left: 0, zIndex: 20, width: "min(250px, calc(100vw - 24px))", padding: "8px 10px", background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", color: "var(--text-secondary)", fontSize: "var(--text-xs)", lineHeight: 1.45, boxShadow: "0 8px 24px rgba(0,0,0,0.4)", fontWeight: 400 }}>{text}</span>
+                <span role="tooltip" style={{ position: "absolute", bottom: "calc(100% + 6px)", left, zIndex: 20, width: "min(250px, calc(100vw - 24px))", padding: "8px 10px", background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", color: "var(--text-secondary)", fontSize: "var(--text-xs)", lineHeight: 1.45, boxShadow: "0 8px 24px rgba(0,0,0,0.4)", fontWeight: 400 }}>{text}</span>
             )}
         </span>
     );
@@ -241,7 +248,7 @@ export function CreateTemplatePage() {
                 <strong style={headStyle}>Default environment variables <Help text={HELP.envVars} /></strong>
                 {form.envVars.map((e, i) => (
                     <div key={i} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                        <input style={{ flex: "1 1 120px" }} placeholder="KEY" value={e.key} onChange={(ev) => set("envVars", form.envVars.map((r, j) => j === i ? { ...r, key: ev.target.value } : r))} />
+                        <input style={{ flex: "1 1 160px" }} placeholder="KEY" value={e.key} onChange={(ev) => set("envVars", form.envVars.map((r, j) => j === i ? { ...r, key: ev.target.value } : r))} />
                         <input style={{ flex: "2 1 160px" }} placeholder="value" value={e.value} onChange={(ev) => set("envVars", form.envVars.map((r, j) => j === i ? { ...r, value: ev.target.value } : r))} />
                         <button className="btn-ghost" onClick={() => set("envVars", form.envVars.filter((_, j) => j !== i))} aria-label="Remove">✕</button>
                     </div>
@@ -289,7 +296,7 @@ export function CreateTemplatePage() {
                 {form.variables.map((v, i) => (
                     <div key={i} style={{ display: "flex", flexDirection: "column", gap: 6, padding: "8px", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-sm)" }}>
                         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                            <input style={{ width: 160, fontFamily: "var(--font-mono)" }} placeholder="NAME" value={v.name} onChange={(ev) => set("variables", updRow(form.variables, i, { name: ev.target.value }))} />
+                            <input style={{ flex: "1 1 160px", fontFamily: "var(--font-mono)" }} placeholder="NAME" value={v.name} onChange={(ev) => set("variables", updRow(form.variables, i, { name: ev.target.value }))} />
                             <select style={{ width: 200 }} value={v.kind} onChange={(ev) => set("variables", updRow(form.variables, i, { kind: Number(ev.target.value) }))}>
                                 {VARIABLE_KINDS.map(([val, l]) => <option key={val} value={val}>{l}</option>)}
                             </select>
@@ -327,7 +334,7 @@ export function CreateTemplatePage() {
                 {form.artifacts.map((a, i) => (
                     <div key={i} style={{ display: "flex", flexDirection: "column", gap: 6, padding: "8px", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-sm)" }}>
                         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                            <input style={{ width: 150, fontFamily: "var(--font-mono)" }} placeholder="name" value={a.name} onChange={(ev) => set("artifacts", updRow(form.artifacts, i, { name: ev.target.value }))} />
+                            <input style={{ flex: "1 1 150px", fontFamily: "var(--font-mono)" }} placeholder="name" value={a.name} onChange={(ev) => set("artifacts", updRow(form.artifacts, i, { name: ev.target.value }))} />
                             <select style={{ width: 110 }} value={a.type} onChange={(ev) => set("artifacts", updRow(form.artifacts, i, { type: Number(ev.target.value) }))}>
                                 {ARTIFACT_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                             </select>

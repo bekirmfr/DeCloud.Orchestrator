@@ -49,9 +49,9 @@ export function AdminTemplateInspectPage() {
         <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-4)", maxWidth: 820 }}>
             <Link className="btn-ghost" to="/admin/templates" style={{ alignSelf: "start", fontSize: "var(--text-sm)" }}>← Back to review queue</Link>
 
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "var(--space-3)" }}>
-                <div>
-                    <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "var(--space-3)", flexWrap: "wrap" }}>
+                <div style={{ flex: "1 1 260px", minWidth: 0, overflowWrap: "anywhere" }}>
+                    <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
                         <h1 style={{ margin: 0 }}>{t.name}</h1>
                         <span style={{ color: "var(--text-tertiary)", fontSize: "var(--text-sm)" }}>v{t.version}</span>
                         <span style={{ color: st.tone, fontSize: "var(--text-xs)", fontWeight: "var(--fw-medium)" }}>● {st.label}</span>

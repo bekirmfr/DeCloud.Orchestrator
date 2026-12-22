@@ -239,7 +239,7 @@ export function WalletPage() {
                                 {bal.recentUsage.map((u, i) => (
                                     <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: "var(--space-3)", fontSize: "var(--text-sm)", flexWrap: "wrap" }}>
                                         <span style={{ ...mono, color: "var(--text-secondary)" }}>{trunc(u.vmId)}</span>
-                                        <span style={{ color: "var(--text-tertiary)" }}>{u.duration}</span>
+                                        <span style={{ color: "var(--text-tertiary)" }}>{u.duration.replace(/\.\d+$/, "")}</span>
                                         <span style={{ color: "var(--text-secondary)" }}>{(u.cost ?? 0).toFixed(4)} {sym}</span>
                                         <span style={{ color: "var(--text-tertiary)" }}>{dt(u.createdAt)}</span>
                                     </div>

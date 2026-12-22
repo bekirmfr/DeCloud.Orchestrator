@@ -45,9 +45,9 @@ export function AdminTemplatesPage() {
       {pending && pending.length > 0 && (
         <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
           {pending.map((t) => (
-            <div key={t.id} style={{ display: "flex", alignItems: "center", gap: "var(--space-3)", padding: "var(--space-3)", border: "1px solid var(--border)", borderRadius: "var(--radius)", background: "var(--surface-1)" }}>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
+            <div key={t.id} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-3)", padding: "var(--space-3)", border: "1px solid var(--border)", borderRadius: "var(--radius)", background: "var(--surface-1)" }}>
+              <div style={{ flex: "1 1 260px", minWidth: 0, overflowWrap: "anywhere" }}>
+                <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
                   <strong style={{ fontSize: "var(--text-md)" }}>{t.name}</strong>
                   <span style={{ color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>v{t.version}</span>
                 </div>
