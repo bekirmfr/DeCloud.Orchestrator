@@ -178,7 +178,7 @@ public sealed class Tenant
     public Task<string> CreateSmallVmAsync() => CreateVmAsync(cpuCores: 1, memoryGb: 1);
 
     /// <summary>Create a VM with a 10 GB disk; returns its id. A bigger one is worth charging for sooner.</summary>
-    public async Task<string> CreateVmAsync(int cpuCores, int memoryGb)
+    public async Task<string> CreateVmAsync(int cpuCores, int memoryGb, int replicationFactor = 0)
     {
         using var api = Api();
         var created = await ReadAsync(await api.PostAsJsonAsync("/api/vms", new
@@ -189,6 +189,7 @@ public sealed class Tenant
                 virtualCpuCores = cpuCores,
                 memoryBytes = memoryGb * 1024L * 1024 * 1024,
                 diskBytes = 10L * 1024 * 1024 * 1024,
+                replicationFactor,
             },
         }), "create VM");
         return created.GetProperty("data").GetProperty("vmId").GetString()!;
