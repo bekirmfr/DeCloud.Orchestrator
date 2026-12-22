@@ -121,6 +121,14 @@ public class SubdomainProxyMiddleware
         await ProxyHttp(context, targetUrl, route);
     }
 
+    private static Orchestrator.Services.NodeAgentKeys AgentKeys(HttpContext context) =>
+        context.RequestServices.GetRequiredService<Orchestrator.Services.NodeAgentKeys>();
+
+    /// <summary>The node hosting the route's VM (online nodes are cached in memory).</summary>
+    private static Node? RouteNode(HttpContext context, CentralIngressRoute route) =>
+        context.RequestServices.GetRequiredService<Orchestrator.Persistence.DataStore>()
+            .ActiveNodes.GetValueOrDefault(route.NodeId);
+
     private async Task ProxyHttp(HttpContext context, string targetUrl, CentralIngressRoute route)
     {
         try
@@ -158,6 +166,7 @@ public class SubdomainProxyMiddleware
                 context.Request.Headers["X-Forwarded-Host"].FirstOrDefault()
                 ?? context.Request.Host.Value);
             request.Headers.TryAddWithoutValidation("X-DeCloud-VM-Id", route.VmId);
+            AgentKeys(context).Apply(request.Headers, RouteNode(context, route));
 
             // Copy body
             if (context.Request.ContentLength > 0 ||
@@ -251,6 +260,7 @@ public class SubdomainProxyMiddleware
             nodeWs.Options.SetRequestHeader("X-DeCloud-Target-Port", route.TargetPort.ToString());
             nodeWs.Options.SetRequestHeader("X-DeCloud-VM-Id", route.VmId);
             nodeWs.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
+            AgentKeys(context).Apply(nodeWs.Options, RouteNode(context, route));
 
             var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             await nodeWs.ConnectAsync(new Uri(targetUrl), cts.Token);

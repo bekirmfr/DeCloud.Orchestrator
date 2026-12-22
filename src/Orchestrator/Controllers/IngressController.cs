@@ -520,6 +520,8 @@ public class IngressController : ControllerBase
         var port = node.AgentPort > 0 ? node.AgentPort : 5100;
         client.BaseAddress = new Uri($"http://{node.PublicIp}:{port}");
         client.Timeout = TimeSpan.FromSeconds(30);
+        HttpContext.RequestServices.GetRequiredService<Orchestrator.Services.NodeAgentKeys>()
+            .Apply(client.DefaultRequestHeaders, node);
         return client;
     }
 }

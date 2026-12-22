@@ -43,6 +43,8 @@ public class NodeService : INodeService
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> _cgnatSyncLocks = new();
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _registrationLocks = new();
 
+    private readonly NodeAgentKeys _agentKeys;
+
     public NodeService(
         DataStore dataStore,
         ISchedulingConfigService configService,
@@ -58,8 +60,10 @@ public class NodeService : INodeService
         IConfiguration configuration,
         IOptions<PricingConfig> pricingConfig,
         IVmNotificationService notifications,
-        ObligationStateGenerator stateGenerator)
+        ObligationStateGenerator stateGenerator,
+        NodeAgentKeys agentKeys)
     {
+        _agentKeys = agentKeys;
         _dataStore = dataStore;
         _configService = configService;
         _constraintEvaluator = constraintEvaluator;
@@ -539,6 +543,20 @@ public class NodeService : INodeService
                 ["wallet"] = node.WalletAddress
             }
         });
+
+        // A new registration means a new agent key for this node. Rebuild the
+        // ingress routes so Caddy forwards tenant traffic with the new key.
+        if (existingNode != null)
+        {
+            try
+            {
+                await _ingressService.ReloadAllAsync(ct);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Ingress reload after re-registration of {NodeId} failed", node.Id);
+            }
+        }
 
         var orchestratorPublicKey = _configuration["WireGuard:PublicKey"] ?? "";
 
@@ -1568,7 +1586,8 @@ public class NodeService : INodeService
         systemTemplatesPending,
         settingsDrift,
         node.IsSchedulingReady,
-        heldVmIds.Count > 0 ? heldVmIds : null);
+        heldVmIds.Count > 0 ? heldVmIds : null,
+        _agentKeys.For(node));
     }
 
     /// <summary>
@@ -3204,9 +3223,13 @@ public class NodeService : INodeService
                 nodeId, url);
 
             var json = System.Text.Json.JsonSerializer.Serialize(request);
-            var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+            using var httpRequest = new HttpRequestMessage(HttpMethod.Post, url)
+            {
+                Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json")
+            };
+            _agentKeys.Apply(httpRequest.Headers, node);
 
-            var httpResponse = await _httpClient.PostAsync(url, content, ct);
+            var httpResponse = await _httpClient.SendAsync(httpRequest, ct);
 
             if (!httpResponse.IsSuccessStatusCode)
             {
@@ -3285,9 +3308,13 @@ public class NodeService : INodeService
             };
 
             var json = System.Text.Json.JsonSerializer.Serialize(request);
-            var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+            using var httpRequest = new HttpRequestMessage(HttpMethod.Post, url)
+            {
+                Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json")
+            };
+            _agentKeys.Apply(httpRequest.Headers, node);
 
-            var httpResponse = await _httpClient.PostAsync(url, content, ct);
+            var httpResponse = await _httpClient.SendAsync(httpRequest, ct);
 
             if (!httpResponse.IsSuccessStatusCode)
             {

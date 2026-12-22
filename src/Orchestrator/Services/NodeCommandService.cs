@@ -1,4 +1,5 @@
-﻿using DeCloud.Shared.Contracts;
+﻿using System.Net.Http.Json;
+using DeCloud.Shared.Contracts;
 using Orchestrator.Models;
 using Orchestrator.Persistence;
 
@@ -36,11 +37,15 @@ public class NodeCommandService : INodeCommandService
     private long _pushFailures = 0;
     private long _queueFallbacks = 0;
 
+    private readonly NodeAgentKeys _agentKeys;
+
     public NodeCommandService(
         DataStore dataStore,
         HttpClient httpClient,
-        ILogger<NodeCommandService> logger)
+        ILogger<NodeCommandService> logger,
+        NodeAgentKeys agentKeys)
     {
+        _agentKeys = agentKeys;
         _dataStore = dataStore;
         _httpClient = httpClient;
         _logger = logger;
@@ -201,10 +206,12 @@ public class NodeCommandService : INodeCommandService
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(3));
 
-            var response = await _httpClient.PostAsJsonAsync(
-                pushUrl,
-                command,
-                cts.Token);
+            using var request = new HttpRequestMessage(HttpMethod.Post, pushUrl)
+            {
+                Content = JsonContent.Create(command)
+            };
+            _agentKeys.Apply(request.Headers, node);
+            var response = await _httpClient.SendAsync(request, cts.Token);
 
             if (response.IsSuccessStatusCode)
             {

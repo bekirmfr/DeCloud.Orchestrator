@@ -564,7 +564,9 @@ public class VmsController : ControllerBase
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(10));
 
-            var response = await _httpClient.GetAsync(url, cts.Token);
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            HttpContext.RequestServices.GetRequiredService<Orchestrator.Services.NodeAgentKeys>().Apply(request.Headers, node);
+            var response = await _httpClient.SendAsync(request, cts.Token);
             var body = await response.Content.ReadAsStringAsync(cts.Token);
 
             // The node returns DiagnosticsResult JSON whether the log is

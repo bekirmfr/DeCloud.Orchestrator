@@ -1,4 +1,5 @@
-﻿using System.Collections.Concurrent;
+﻿using System.Net.Http.Json;
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Orchestrator.Persistence;
 using Orchestrator.Models;
@@ -44,13 +45,17 @@ public class TerminalService : ITerminalService
     // Track active sessions
     private static readonly ConcurrentDictionary<string, TerminalSessionInfo> ActiveSessions = new();
 
+    private readonly NodeAgentKeys _agentKeys;
+
     public TerminalService(
         DataStore dataStore,
         IVmService vmService,
         INodeService nodeService,
         HttpClient httpClient,
-        ILogger<TerminalService> logger)
+        ILogger<TerminalService> logger,
+        NodeAgentKeys agentKeys)
     {
+        _agentKeys = agentKeys;
         _dataStore = dataStore;
         _vmService = vmService;
         _nodeService = nodeService;
@@ -119,7 +124,12 @@ public class TerminalService : ITerminalService
                 Port = vm.AccessInfo?.SshPort ?? 22
             };
 
-            var response = await _httpClient.PostAsJsonAsync(setupUrl, setupRequest);
+            using var setup = new HttpRequestMessage(HttpMethod.Post, setupUrl)
+            {
+                Content = JsonContent.Create(setupRequest)
+            };
+            _agentKeys.Apply(setup.Headers, node);
+            var response = await _httpClient.SendAsync(setup);
             var content = await response.Content.ReadAsStringAsync();
 
             if (!response.IsSuccessStatusCode)
@@ -232,7 +242,9 @@ public class TerminalService : ITerminalService
             var nodeUrl = GetNodeApiUrl(node);
             var removeUrl = $"{nodeUrl}/api/vms/{session.VmId}/terminal/keys/{Uri.EscapeDataString(session.Fingerprint)}?username={session.Username}";
 
-            await _httpClient.DeleteAsync(removeUrl);
+            using var remove = new HttpRequestMessage(HttpMethod.Delete, removeUrl);
+            _agentKeys.Apply(remove.Headers, node);
+            await _httpClient.SendAsync(remove);
         }
         catch (Exception ex)
         {
