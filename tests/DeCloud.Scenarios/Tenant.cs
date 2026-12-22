@@ -21,21 +21,34 @@ public sealed class Tenant
          {"type":"function","name":"approve","stateMutability":"nonpayable","inputs":[{"name":"spender","type":"address"},{"name":"amount","type":"uint256"}],"outputs":[{"type":"bool"}]}]
         """;
     private const string EscrowAbi = """
-        [{"type":"function","name":"deposit","stateMutability":"nonpayable","inputs":[{"name":"amount","type":"uint256"}],"outputs":[]}]
+        [{"type":"function","name":"deposit","stateMutability":"nonpayable","inputs":[{"name":"amount","type":"uint256"}],"outputs":[]},
+         {"type":"function","name":"withdrawBalance","stateMutability":"nonpayable","inputs":[{"name":"amount","type":"uint256"}],"outputs":[]}]
         """;
 
     private static readonly HexBigInteger Gas = new(500_000);
 
     private readonly Stack _stack;
-    private readonly EthECKey _key = EthECKey.GenerateKey();
+    private readonly EthECKey _key;
     private readonly Web3 _web3;
 
     public string Address { get; }
     public string? AccessToken { get; private set; }
 
-    public Tenant(Stack stack)
+    public Tenant(Stack stack) : this(stack, EthECKey.GenerateKey()) { }
+
+    /// <summary>
+    /// The stack's administrator: the throwaway key that dev/decloud-dev generated
+    /// for the orchestrator wallet (Admin__WalletAddress in dev/compose.yml).
+    /// </summary>
+    public static Tenant Admin(Stack stack) => new(stack, new EthECKey(
+        Environment.GetEnvironmentVariable("DECLOUD_ADMIN_KEY") is { Length: > 0 } key
+            ? key
+            : throw new InvalidOperationException("DECLOUD_ADMIN_KEY is not set. Run the tests with dev/decloud-dev test.")));
+
+    private Tenant(Stack stack, EthECKey key)
     {
         _stack = stack;
+        _key = key;
         Address = _key.GetPublicAddress(); // EIP-55 checksummed
         _web3 = new Web3(new Account(_key, stack.ChainId), stack.RpcUrl);
     }
@@ -125,6 +138,17 @@ public sealed class Tenant
         await SendAsync(escrow.GetFunction("deposit"), "deposit", amount);
     }
 
+    /// <summary>
+    /// Send, without waiting for it to be mined, a transaction that withdraws the whole
+    /// escrow balance. It outbids everything else waiting for the next block.
+    /// </summary>
+    public async Task SendWithdrawAllAsync()
+    {
+        var withdraw = _web3.Eth.GetContract(EscrowAbi, _stack.EscrowAddress).GetFunction("withdrawBalance");
+        var gasPrice = new HexBigInteger(BigInteger.Pow(10, 12)); // 1000 gwei
+        await withdraw.SendTransactionAsync(Address, Gas, gasPrice, null, BigInteger.Zero);
+    }
+
     /// <summary>Signed in, ToS accepted, and <paramref name="usdc"/> deposited and visible.</summary>
     public static async Task<Tenant> ReadyWithDepositAsync(Stack stack, decimal usdc)
     {
@@ -138,7 +162,10 @@ public sealed class Tenant
     }
 
     /// <summary>Create the smallest ordinary VM (1 vCPU, 1 GB RAM, 10 GB disk); returns its id.</summary>
-    public async Task<string> CreateSmallVmAsync()
+    public Task<string> CreateSmallVmAsync() => CreateVmAsync(cpuCores: 1, memoryGb: 1);
+
+    /// <summary>Create a VM with a 10 GB disk; returns its id. A bigger one is worth charging for sooner.</summary>
+    public async Task<string> CreateVmAsync(int cpuCores, int memoryGb)
     {
         using var api = Api();
         var created = await ReadAsync(await api.PostAsJsonAsync("/api/vms", new
@@ -146,8 +173,8 @@ public sealed class Tenant
             name = "scenario-" + Guid.NewGuid().ToString("N")[..8],
             spec = new
             {
-                virtualCpuCores = 1,
-                memoryBytes = 1L * 1024 * 1024 * 1024,
+                virtualCpuCores = cpuCores,
+                memoryBytes = memoryGb * 1024L * 1024 * 1024,
                 diskBytes = 10L * 1024 * 1024 * 1024,
             },
         }), "create VM");
@@ -180,6 +207,20 @@ public sealed class Tenant
         using var http = Api();
         var body = await ReadAsync(await http.GetAsync("/api/payment/balance"), "balance");
         return body.GetProperty("data").GetProperty("balance").GetDecimal();
+    }
+
+    public async Task<List<JsonElement>> GetUsageAsync(string vmId)
+    {
+        using var api = Api();
+        var body = await ReadAsync(await api.GetAsync($"/api/payment/usage?vmId={vmId}&pageSize=100"), "usage");
+        return body.GetProperty("data").EnumerateArray().ToList();
+    }
+
+    public async Task DeleteVmAsync(string vmId)
+    {
+        using var api = Api();
+        await ReadAsync(await api.DeleteAsync($"/api/vms/{vmId}"), "delete VM");
+        await WaitForVmAsync(vmId, DeCloud.Shared.Enums.VmStatus.Deleted, TimeSpan.FromMinutes(3));
     }
 
     private async Task SendAsync(Nethereum.Contracts.Function function, string what, params object[] args)

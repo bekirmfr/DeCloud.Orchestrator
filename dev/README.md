@@ -60,6 +60,11 @@ accepts the ToS, gets test USDC from the MockUSDC faucet, deposits it into the e
 creates a VM, waits for it to run on a simulated node, and deletes it. Each test uses its
 own fresh wallet, so tests don't depend on each other or on order.
 
+The stack bills and settles every few seconds, however little is owed (production settings
+are in `appsettings.json`). The settlement tests compare what the orchestrator calls settled
+with what the escrow contract holds, for a running VM, a paid template, and a tenant who
+withdraws before the settlement is mined.
+
 They refuse to run unless the orchestrator is on this machine and the chain is Anvil.
 They are not in `Orchestrator.sln` on purpose: they need the stack running. Pass a
 filter like any `dotnet test`: `dev/decloud-dev test --filter Deposit`.

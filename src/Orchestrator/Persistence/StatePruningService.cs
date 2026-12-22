@@ -50,7 +50,6 @@ public class StatePruningService : BackgroundService
         var startTime = DateTime.UtcNow;
         var prunedNodes = 0;
         var prunedVMs = 0;
-        var prunedUsage = 0;
 
         // Prune offline nodes (heartbeat > 5 minutes ago)
         var nodeOnlineCutoff = DateTime.UtcNow - TimeSpan.FromMinutes(5);
@@ -82,28 +81,13 @@ public class StatePruningService : BackgroundService
             }
         }
 
-        // Prune old settled usage records (>30 days)
-        var usageAgeCutoff = DateTime.UtcNow - TimeSpan.FromDays(30);
-        var oldUsage = _dataStore.UnsettledUsage.Values
-            .Where(u => u.SettledOnChain || u.CreatedAt < usageAgeCutoff)
-            .Select(u => u.Id)
-            .ToList();
-
-        foreach (var usageId in oldUsage)
-        {
-            if (_dataStore.UnsettledUsage.TryRemove(usageId, out _))
-            {
-                prunedUsage++;
-            }
-        }
-
         var elapsed = (DateTime.UtcNow - startTime).TotalMilliseconds;
 
-        if (prunedNodes > 0 || prunedVMs > 0 || prunedUsage > 0)
+        if (prunedNodes > 0 || prunedVMs > 0)
         {
             _logger.LogInformation(
-                "Pruned stale data in {Elapsed}ms: {Nodes} nodes, {VMs} VMs, {Usage} usage records",
-                elapsed, prunedNodes, prunedVMs, prunedUsage);
+                "Pruned stale data in {Elapsed}ms: {Nodes} nodes, {VMs} VMs",
+                elapsed, prunedNodes, prunedVMs);
         }
     }
 }

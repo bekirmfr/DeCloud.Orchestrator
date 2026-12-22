@@ -1,5 +1,7 @@
 ﻿using Microsoft.Extensions.Options;
 using Nethereum.ABI.FunctionEncoding.Attributes;
+using Nethereum.Contracts;
+using Nethereum.Hex.HexConvertors.Extensions;
 using Nethereum.RPC.Eth.DTOs;
 using Nethereum.Web3;
 using Nethereum.Web3.Accounts;
@@ -144,221 +146,133 @@ public class BlockchainService : IBlockchainService
         }
     }
 
-    /// <summary>
-    /// Check if transaction has been mined
-    /// </summary>
-    public async Task<bool> IsTransactionMinedAsync(string txHash)
+    // Last fee read from the contract. It changes only when the owner changes it,
+    // and charges carry the fee really taken once they are settled.
+    private static readonly TimeSpan FeeMaxAge = TimeSpan.FromMinutes(10);
+    private sealed record FeeReading(decimal Ratio, DateTime ReadAt);
+    private volatile FeeReading? _fee;
+
+    /// <inheritdoc />
+    public async Task<decimal> GetPlatformFeeRatioAsync()
     {
+        var known = _fee;
+        if (known != null && DateTime.UtcNow - known.ReadAt < FeeMaxAge) return known.Ratio;
+
         try
         {
-            var receipt = await _web3.Eth.Transactions.GetTransactionReceipt.SendRequestAsync(txHash);
-            return receipt != null;
+            var bps = await Escrow(_web3).GetFunction("platformFeeBps").CallAsync<BigInteger>();
+            _fee = new FeeReading((decimal)bps / 10_000m, DateTime.UtcNow);
+            return _fee.Ratio;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (known != null)
         {
-            _logger.LogError(ex, "Failed to check transaction {TxHash}", txHash);
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// Get transaction confirmation count
-    /// </summary>
-    public async Task<int> GetTransactionConfirmationsAsync(string txHash)
-    {
-        try
-        {
-            var receipt = await _web3.Eth.Transactions.GetTransactionReceipt.SendRequestAsync(txHash);
-            if (receipt == null)
-                return 0;
-
-            var currentBlock = await GetCurrentBlockAsync();
-            var txBlock = (long)receipt.BlockNumber.Value;
-
-            return (int)(currentBlock - txBlock);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to get confirmations for {TxHash}", txHash);
-            return 0;
+            _logger.LogWarning(ex, "Could not refresh the platform fee; using {Fee:P2} read at {ReadAt:u}",
+                known.Ratio, known.ReadAt);
+            return known.Ratio;
         }
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
-    // SETTLEMENT EXECUTION
+    // SETTLEMENT TRANSACTIONS
     // ═══════════════════════════════════════════════════════════════════════════
 
-    /// <summary>
-    /// Execute settlement transaction on escrow contract
-    /// Deducts from user balance, pays node operator
-    /// </summary>
-    public async Task<string> ExecuteSettlementAsync(
-        string userWallet,
-        string nodeWallet,
-        decimal amount,
-		string vmId)
+    /// <inheritdoc />
+    /// <remarks>
+    /// Uses strongly-typed FunctionMessage DTOs to guarantee correct ABI tuple
+    /// encoding. Anonymous C# objects are not reliably encoded as ABI tuples by
+    /// Nethereum's GetFunction() path.
+    /// </remarks>
+    public async Task<SignedSettlement> SignSettleCycleAsync(SettleCycleRequest request)
     {
-        try
+        var account = new Account(_config.OrchestratorPrivateKey, BigInteger.Parse(_config.ChainId));
+        var web3 = new Web3(account, _config.RpcUrl);
+
+        var message = new SettleCycleFunctionMessage
         {
-            _logger.LogInformation(
-                "Executing settlement: User={User}, Node={Node}, Amount={Amount} USDC",
-                userWallet[..10] + "...", nodeWallet[..10] + "...", amount);
-
-            // FIXED: Correct Account constructor
-            // Parse chain ID to BigInteger
-            var chainId = BigInteger.Parse(_config.ChainId);
-            var account = new Account(_config.OrchestratorPrivateKey, chainId);
-            var web3 = new Web3(account, _config.RpcUrl);
-
-            // Get escrow contract
-            // reportUsage (single-VM) was removed in v3 — delegate to batchReportUsage
-            return await ExecuteBatchSettlementAsync([new SettlementTransaction
-			{
-				UserWallet = userWallet,
-				NodeWallet = nodeWallet,
-				Amount     = amount,
-				VmId       = vmId
-			}]);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex,
-                "Settlement transaction failed for user {User}, node {Node}",
-                userWallet[..10], nodeWallet[..10]);
-            throw new Exception($"Settlement failed: {ex.Message}", ex);
-        }
-    }
-
-    /// <summary>
-    /// Execute batch settlements in single transaction
-    /// Future optimization for reducing gas costs
-    /// </summary>
-    public async Task<string> ExecuteBatchSettlementAsync(List<SettlementTransaction> settlements)
-    {
-        try
-        {
-            _logger.LogInformation(
-                "Executing batch settlement: {Count} settlements, total {Total} USDC",
-                settlements.Count, settlements.Sum(s => s.Amount));
-
-            // FIXED: Correct Account constructor
-            var chainId = BigInteger.Parse(_config.ChainId);
-            var account = new Account(_config.OrchestratorPrivateKey, chainId);
-            var web3 = new Web3(account, _config.RpcUrl);
-
-            var contract = web3.Eth.GetContract(ESCROW_ABI, _config.EscrowContractAddress);
-            var batchSettleFunction = contract.GetFunction("batchReportUsage");
-
-            // Prepare arrays for batch settlement
-            var userWallets = settlements.Select(s => s.UserWallet).ToArray();
-            var nodeWallets = settlements.Select(s => s.NodeWallet).ToArray();
-            var amountsWei = settlements.Select(s => Web3.Convert.ToWei(s.Amount, 6)).ToArray();
-            var vmIds = settlements.Select(s => s.VmId ?? "").ToArray();
-
-            var gas = await batchSettleFunction.EstimateGasAsync(
-				from: account.Address,
-				gas: null,
-				value: null,
-				userWallets,
-				nodeWallets,
-				amountsWei,
-				vmIds);
-
-            // Execute batch settlement
-            var receipt = await batchSettleFunction.SendTransactionAndWaitForReceiptAsync(
-                from: account.Address,
-                gas: gas,
-                gasPrice: null,
-                value: null,
-                receiptRequestCancellationToken: null,
-                userWallets,  // address[] users
-				nodeWallets,  // address[] nodes
-				amountsWei,      // uint256[] amounts
-				vmIds);       // string[] vmIds
-
-            if (receipt.Status?.Value != 1)
+            VmData = new CycleVmDataDto
             {
-                throw new Exception($"batchReportUsage settlement transaction reverted: {receipt.TransactionHash}");
-            }
+                Users = request.UserWallets,
+                ComputeNodes = request.ComputeNodeWallets,
+                ComputeAmounts = request.ComputeAmounts.Select(a => Web3.Convert.ToWei(a, 6)).ToList(),
+                BlockCounts = request.BlockCounts.Select(b => (BigInteger)b).ToList(),
+                BlockSizeKbs = request.BlockSizeKbs.Select(b => (BigInteger)b).ToList(),
+                ReplicationFactors = request.ReplicationFactors.Select(r => (BigInteger)r).ToList(),
+                VmIds = request.VmIds
+            },
+            StorageData = new CycleStorageDataDto
+            {
+                StorageNodes = request.StorageNodeWallets,
+                StorageBytes = request.StorageNodeUsedBytes.Select(b => new BigInteger(b)).ToList()
+            },
+            CycleId = request.CycleId
+        };
 
-            _logger.LogInformation(
-                "✓ Batch usage reported: tx={TxHash}, gasUsed={GasUsed}",
-                receipt.TransactionHash, receipt.GasUsed);
+        var nonce = await web3.Eth.Transactions.GetTransactionCount
+            .SendRequestAsync(account.Address, BlockParameter.CreatePending());
+        message.Nonce = nonce.Value;
 
-            return receipt.TransactionHash;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Batch settlement transaction failed");
-            throw new Exception($"Batch settlement failed: {ex.Message}", ex);
-        }
+        var handler = web3.Eth.GetContractTransactionHandler<SettleCycleFunctionMessage>();
+        var gas = await handler.EstimateGasAsync(_config.EscrowContractAddress, message);
+        // Room for a line that is skipped now but payable (more work) by the time it is mined.
+        message.Gas = gas.Value * 12 / 10;
+
+        var raw = await handler.SignTransactionAsync(_config.EscrowContractAddress, message);
+        if (!raw.StartsWith("0x")) raw = "0x" + raw;
+
+        return new SignedSettlement(
+            Nethereum.Util.TransactionUtils.CalculateTransactionHash(raw).EnsureHexPrefix(),
+            raw,
+            (long)nonce.Value);
     }
 
-    /// <summary>
-    /// Execute settleCycle() — atomic compute + storage settlement.
-    /// Uses strongly-typed FunctionMessage DTOs to guarantee correct
-    /// ABI tuple encoding. Anonymous C# objects are not reliably encoded
-    /// as ABI tuples by Nethereum's GetFunction() path.
-    /// </summary>
-    public async Task<string> ExecuteSettleCycleAsync(SettleCycleRequest request)
+    /// <inheritdoc />
+    public async Task BroadcastAsync(string rawTransaction)
     {
         try
         {
-            _logger.LogInformation(
-                "Executing settleCycle: {VmCount} VMs, {StorageCount} storage nodes, cycleId={CycleId}",
-                request.VmIds.Count, request.StorageNodeWallets.Count, request.CycleId);
-
-            var chainId = BigInteger.Parse(_config.ChainId);
-            var account = new Account(_config.OrchestratorPrivateKey, chainId);
-            var web3 = new Web3(account, _config.RpcUrl);
-
-            // Convert decimals → wei (6 decimals for USDC)
-            var computeAmountsWei = request.ComputeAmounts
-                .Select(a => Web3.Convert.ToWei(a, 6))
-                .ToList();
-
-            var message = new SettleCycleFunctionMessage
-            {
-                VmData = new CycleVmDataDto
-                {
-                    Users = request.UserWallets,
-                    ComputeNodes = request.ComputeNodeWallets,
-                    ComputeAmounts = computeAmountsWei,
-                    BlockCounts = request.BlockCounts.Select(b => (BigInteger)b).ToList(),
-                    BlockSizeKbs = request.BlockSizeKbs.Select(b => (BigInteger)b).ToList(),
-                    ReplicationFactors = request.ReplicationFactors.Select(r => (BigInteger)r).ToList(),
-                    VmIds = request.VmIds
-                },
-                StorageData = new CycleStorageDataDto
-                {
-                    StorageNodes = request.StorageNodeWallets,
-                    StorageBytes = request.StorageNodeUsedBytes.Select(b => new BigInteger(b)).ToList()
-                },
-                CycleId = request.CycleId
-            };
-
-            var contractHandler = web3.Eth.GetContractHandler(_config.EscrowContractAddress);
-
-            var gas = await contractHandler.EstimateGasAsync(message);
-            message.Gas = gas;
-
-            var receipt = await contractHandler.SendRequestAndWaitForReceiptAsync(message);
-
-            if (receipt.Status?.Value != 1)
-                throw new Exception($"settleCycle reverted: {receipt.TransactionHash}");
-
-            _logger.LogInformation(
-                "✓ settleCycle executed: tx={TxHash}, gasUsed={Gas}",
-                receipt.TransactionHash, receipt.GasUsed);
-
-            return receipt.TransactionHash;
+            await _web3.Eth.Transactions.SendRawTransaction.SendRequestAsync(rawTransaction);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "settleCycle transaction failed");
-            throw new Exception($"settleCycle failed: {ex.Message}", ex);
+            // "already known" when repeated, or the reply got lost. Either way
+            // the transaction may be out there: the caller checks the chain.
+            _logger.LogWarning("Sending settlement transaction: {Reason}", ex.Message);
         }
     }
+
+    /// <inheritdoc />
+    public async Task<SettlementReceipt?> GetSettlementReceiptAsync(string txHash)
+    {
+        var receipt = await _web3.Eth.Transactions.GetTransactionReceipt.SendRequestAsync(txHash);
+        if (receipt?.BlockNumber == null) return null;
+
+        var currentBlock = await GetCurrentBlockAsync();
+        var payments = receipt.DecodeAllEvents<UsageReportedEventDTO>()
+            .Where(e => string.Equals(e.Log.Address, _config.EscrowContractAddress, StringComparison.OrdinalIgnoreCase))
+            .Select(e => e.Event)
+            .ToList();
+
+        return new SettlementReceipt(
+            receipt.Status?.Value == 1,
+            receipt.BlockHash,
+            currentBlock - (long)receipt.BlockNumber.Value,
+            payments);
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> IsNonceUsedUpAsync(long nonce)
+    {
+        // Asked of a block that is already final, so neither a re-ordering of the
+        // last blocks nor an RPC server that lags behind can give a false yes.
+        var finalBlock = await GetCurrentBlockAsync() - _config.RequiredConfirmations;
+        if (finalBlock < 0) return false;
+
+        var used = await _web3.Eth.Transactions.GetTransactionCount.SendRequestAsync(
+            new Account(_config.OrchestratorPrivateKey).Address, new BlockParameter((ulong)finalBlock));
+        return used.Value > nonce;
+    }
+
+    private Contract Escrow(Web3 web3) => web3.Eth.GetContract(ESCROW_ABI, _config.EscrowContractAddress);
 
     // ═══════════════════════════════════════════════════════════════════════════
     // ESCROW CONTRACT ABI (with settlement methods)

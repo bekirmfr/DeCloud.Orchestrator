@@ -24,7 +24,6 @@ public class DataStore
     // ════════════════════════════════════════════════════════════════════════
 
     private static readonly TimeSpan NodeOnlineThreshold = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan RecentUsageThreshold = TimeSpan.FromDays(30);
 
     // Thread-safe in-memory collections for fast access
     public ConcurrentDictionary<string, Node> ActiveNodes { get; } = new();
@@ -57,7 +56,6 @@ public class DataStore
     public ConcurrentDictionary<string, ConcurrentQueue<NodeCommand>> PendingCommands { get; } = new();
     public ConcurrentDictionary<string, NodeCommand> PendingCommandAcks { get; } = new();
     public ConcurrentDictionary<string, User> Users { get; } = new();
-    public ConcurrentDictionary<string, UsageRecord> UnsettledUsage { get; } = new();
     public ConcurrentDictionary<string, VmImage> Images { get; } = new();
     public ConcurrentDictionary<string, VmPricingTier> PricingTiers { get; } = new();
 
@@ -218,7 +216,13 @@ public class DataStore
                 new CreateIndexOptions { Name = "idx_vm" }),
             new CreateIndexModel<UsageRecord>(
                 Builders<UsageRecord>.IndexKeys.Ascending(r => r.SettledOnChain).Descending(r => r.CreatedAt),
-                new CreateIndexOptions { Name = "idx_settled_created" })
+                new CreateIndexOptions { Name = "idx_settled_created" }),
+            new CreateIndexModel<UsageRecord>(
+                Builders<UsageRecord>.IndexKeys.Ascending(r => r.NodeId),
+                new CreateIndexOptions { Name = "idx_node" }),
+            new CreateIndexModel<UsageRecord>(
+                Builders<UsageRecord>.IndexKeys.Ascending(r => r.SettlementTxHash),
+                new CreateIndexOptions { Name = "idx_settlement_tx" })
             };
             TryCreateIndexesAsync(UsageRecordsCollection!, "usageRecords", usageIndexes).Wait();
 
@@ -387,17 +391,6 @@ public class DataStore
                 ActiveVMs.TryAdd(vm.Id, vm);
             }
 
-            var recentUsageCutoff = DateTime.UtcNow - RecentUsageThreshold;
-            var usageRecords = await UsageRecordsCollection!
-                .Find(u => !u.SettledOnChain &&
-                            u.CreatedAt > recentUsageCutoff)
-                .ToListAsync();
-
-            foreach (var record in usageRecords)
-            {
-                UnsettledUsage.TryAdd(record.Id, record);
-            }
-
             // Load Users
             var users = await UsersCollection!.Find(_ => true).ToListAsync();
             foreach (var user in users)
@@ -423,13 +416,13 @@ public class DataStore
 
             _logger.LogInformation(
                 "✓ Active state loaded in {Elapsed}ms: {Nodes} online nodes, {VMs} active VMs, " +
-                "{Users} users, {Usage} recent usage, {Images} images, {Tiers} pricing tiers",
-                elapsed, nodes.Count, vms.Count, users.Count, usageRecords.Count,
+                "{Users} users, {Images} images, {Tiers} pricing tiers",
+                elapsed, nodes.Count, vms.Count, users.Count,
                 images.Count, tiers.Count);
 
             // Log memory estimate
             var estimatedMemoryMB = (nodes.Count * 5 + vms.Count * 10 +
-                                    usageRecords.Count * 2 + users.Count * 2) / 1024;
+                                    users.Count * 2) / 1024;
             _logger.LogInformation(
                 "📊 Estimated memory usage: ~{Memory}MB (hot data only)",
                 estimatedMemoryMB);
@@ -834,112 +827,6 @@ public class DataStore
             {
                 await EventsCollection!.InsertOneAsync(evt);
             }, $"persist event {evt.Id}", maxRetries: 2); // Events are less critical
-        }
-    }
-
-    // ════════════════════════════════════════════════════════════════════════
-    // USAGE RECORDS - Database-First Queries
-    // ════════════════════════════════════════════════════════════════════════
-
-    /// <summary>
-    /// Get unpaid usage for user - queries MongoDB directly (scalable)
-    /// Uses MongoDB aggregation for optimal performance
-    /// </summary>
-    public async Task<decimal> GetUnpaidUsageAsync(string userId)
-    {
-        if (!_useMongoDB)
-        {
-            // Fallback to in-memory for development
-            return UnsettledUsage.Values
-                .Where(u => u.UserId == userId && !u.SettledOnChain)
-                .Sum(u => u.TotalCost);
-        }
-
-        // MongoDB aggregation (scales to millions of records)
-        var filter = Builders<UsageRecord>.Filter;
-        var query = filter.And(
-            filter.Eq(u => u.UserId, userId),
-            filter.Eq(u => u.SettledOnChain, false)
-        );
-
-        var result = await UsageRecordsCollection!
-            .Aggregate()
-            .Match(query)
-            .Group(new BsonDocument {
-                { "_id", BsonNull.Value },
-                { "total", new BsonDocument("$sum", "$TotalCost") }
-            })
-            .FirstOrDefaultAsync();
-
-        return result?["total"].AsDecimal ?? 0;
-    }
-
-    /// <summary>
-    /// Get usage history for user - queries MongoDB with pagination
-    /// </summary>
-    public async Task<List<UsageRecord>> GetUsageHistoryAsync(
-        string userId,
-        DateTime? fromDate = null,
-        DateTime? toDate = null,
-        int skip = 0,
-        int take = 100)
-    {
-        if (!_useMongoDB)
-        {
-            var query = UnsettledUsage.Values.Where(u => u.UserId == userId);
-            if (fromDate.HasValue) query = query.Where(u => u.CreatedAt >= fromDate.Value);
-            if (toDate.HasValue) query = query.Where(u => u.CreatedAt <= toDate.Value);
-            return query.OrderByDescending(u => u.CreatedAt).Skip(skip).Take(take).ToList();
-        }
-
-        // MongoDB query with proper indexes
-        var filterBuilder = Builders<UsageRecord>.Filter;
-        var filters = new List<FilterDefinition<UsageRecord>>
-        {
-            filterBuilder.Eq(u => u.UserId, userId)
-        };
-
-        if (fromDate.HasValue)
-            filters.Add(filterBuilder.Gte(u => u.CreatedAt, fromDate.Value));
-        if (toDate.HasValue)
-            filters.Add(filterBuilder.Lte(u => u.CreatedAt, toDate.Value));
-
-        var combinedFilter = filterBuilder.And(filters);
-
-        return await UsageRecordsCollection!
-            .Find(combinedFilter)
-            .SortByDescending(u => u.CreatedAt)
-            .Skip(skip)
-            .Limit(take)
-            .ToListAsync();
-    }
-
-    /// <summary>
-    /// Save usage record - always to MongoDB, optionally cache if recent
-    /// </summary>
-    public async Task SaveUsageRecordAsync(UsageRecord record)
-    {
-        // Cache recent unsettled usage in memory
-        if (!record.SettledOnChain &&
-            (DateTime.UtcNow - record.CreatedAt) < RecentUsageThreshold)
-        {
-            UnsettledUsage[record.Id] = record;
-        }
-        else
-        {
-            UnsettledUsage.TryRemove(record.Id, out _);
-        }
-
-        // Always persist to MongoDB
-        if (_useMongoDB)
-        {
-            await RetryMongoOperationAsync(async () =>
-            {
-                await UsageRecordsCollection!.ReplaceOneAsync(
-                    u => u.Id == record.Id,
-                    record,
-                    new ReplaceOptions { IsUpsert = true });
-            }, $"persist usage record {record.Id}");
         }
     }
 
@@ -1988,8 +1875,10 @@ public class DataStore
 
         try
         {
+            // Ignore case: the same address may be spelled with or without checksum capitals.
             var fees = await UsageRecordsCollection!
-                .Find(r => r.Kind == UsageKind.TemplateFee && revenueWallets.Contains(r.PayeeWallet!))
+                .Find(r => r.Kind == UsageKind.TemplateFee && revenueWallets.Contains(r.PayeeWallet!),
+                    new FindOptions { Collation = new Collation("en", strength: CollationStrength.Secondary) })
                 .ToListAsync();
             if (fees.Count == 0) return result;
 

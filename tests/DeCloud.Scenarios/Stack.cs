@@ -70,6 +70,22 @@ public sealed class Stack : IAsyncLifetime
         return http;
     }
 
+    /// <summary>USDC a wallet has in the escrow, or (as a payee) has earned there, straight from the chain.</summary>
+    public Task<decimal> GetEscrowBalanceAsync(string wallet) => ReadEscrowAsync("userBalances", wallet);
+    public Task<decimal> GetEarnedAsync(string wallet) => ReadEscrowAsync("nodePendingPayouts", wallet);
+
+    private async Task<decimal> ReadEscrowAsync(string mapping, string wallet)
+    {
+        var abi = $$"""[{"type":"function","name":"{{mapping}}","stateMutability":"view","inputs":[{"name":"","type":"address"}],"outputs":[{"type":"uint256"}]}]""";
+        var raw = await new Web3(RpcUrl).Eth.GetContract(abi, EscrowAddress).GetFunction(mapping)
+            .CallAsync<System.Numerics.BigInteger>(wallet);
+        return Web3.Convert.FromWei(raw, 6);
+    }
+
+    /// <summary>Send an Anvil-only request, such as pausing block production; returns the result as JSON text.</summary>
+    public async Task<string> AnvilAsync(string method, params object[] args) =>
+        (await new Web3(RpcUrl).Client.SendRequestAsync<object?>(method, null, args))?.ToString() ?? "";
+
     /// <summary>
     /// Re-check a condition until it holds or the time runs out. For state that the
     /// system reaches on its own schedule (a VM booting, a heartbeat arriving).

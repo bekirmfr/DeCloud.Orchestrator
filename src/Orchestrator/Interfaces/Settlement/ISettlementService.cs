@@ -58,68 +58,20 @@ public interface ISettlementService
     Task<decimal> GetUnpaidUsageAsync(string userId);
 
     /// <summary>
-    /// Get unpaid usage records for a user
-    /// </summary>
-    Task<List<UsageRecord>> GetUnpaidUsageRecordsAsync(string userId);
-
-    /// <summary>
-    /// Get all usage records for a user (paid and unpaid)
-    /// </summary>
-    Task<List<UsageRecord>> GetUsageHistoryAsync(
-        string userId,
-        DateTime? fromDate = null,
-        DateTime? toDate = null,
-        int skip = 0,
-        int take = 100);
-
-    /// <summary>
-    /// Get unpaid usage for a specific VM
-    /// </summary>
-    Task<decimal> GetVmUnpaidUsageAsync(string vmId);
-
-    // ═══════════════════════════════════════════════════════════════════════════
-    // SETTLEMENT OPERATIONS
-    // ═══════════════════════════════════════════════════════════════════════════
-
-    /// <summary>
-    /// Mark usage records as settled on-chain
-    /// Called after successful on-chain settlement transaction
-    /// </summary>
-    /// <param name="usageRecordIds">Usage record IDs that were settled</param>
-    /// <param name="settlementTxHash">Blockchain transaction hash</param>
-    Task MarkUsageAsSettledAsync(IEnumerable<string> usageRecordIds, string settlementTxHash);
-
-    /// <summary>
-    /// Get usage records ready for settlement
-    /// Returns unpaid usage grouped by user/node for batch settlement
-    /// </summary>
-    /// <param name="minAmount">Minimum amount to settle (default: 1 USDC)</param>
-    Task<List<SettlementBatch>> GetPendingSettlementsAsync(decimal minAmount = 1.0m);
-
-    // ═══════════════════════════════════════════════════════════════════════════
-    // NODE PAYOUTS
-    // ═══════════════════════════════════════════════════════════════════════════
-
-    /// <summary>
-    /// Get total pending payout for a node operator
-    /// This is their share of usage that has been settled but not yet withdrawn
-    /// </summary>
-    Task<decimal> GetNodePendingPayoutAsync(string nodeId);
-
-    /// <summary>
     /// Node earnings split by settlement state (NodeShare of usage): Pending
     /// (not yet settled on-chain) and Settled. Total = Pending + Settled.
     /// </summary>
     Task<NodeEarnings> GetNodeEarningsAsync(string nodeId);
 
+    // ═══════════════════════════════════════════════════════════════════════════
+    // SETTLEMENT
+    // ═══════════════════════════════════════════════════════════════════════════
 
     /// <summary>
-    /// Get settlement history for a node
+    /// What can be settled now: owed charges the user's escrow balance covers,
+    /// oldest first, grouped into one batch per user, payee and VM.
     /// </summary>
-    Task<List<UsageRecord>> GetNodeSettlementHistoryAsync(
-        string nodeId,
-        DateTime? fromDate = null,
-        DateTime? toDate = null);
+    Task<List<SettlementBatch>> GetPendingSettlementsAsync();
 }
 
 /// <summary>

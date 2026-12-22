@@ -99,7 +99,6 @@ ORCHESTRATOR_PRIVATE_KEY=""         # NEVER logged or committed - stored in env 
 REQUIRED_CONFIRMATIONS=12           # Block confirmations (12 for testnet, 20+ for mainnet)
 MIN_SETTLEMENT_AMOUNT=1.0           # Minimum $ to trigger settlement
 SETTLEMENT_INTERVAL_HOURS=1         # How often to settle (every hour)
-PLATFORM_FEE_PERCENT=15.0           # Platform fee (5%)
 
 # JWT Secret
 JWT_SECRET_KEY=""                   # Will be auto-generated if not provided
@@ -235,7 +234,7 @@ parse_args() {
                 shift 2
                 ;;
             --platform-fee)
-                PLATFORM_FEE_PERCENT="$2"
+                log_warn "--platform-fee is ignored: the escrow contract sets the platform fee"
                 shift 2
                 ;;
             --min-settlement)
@@ -356,8 +355,7 @@ ${CYAN}Blockchain Configuration (Required for production):${NC}
 ${CYAN}Blockchain Configuration (Optional):${NC}
   --jwt-secret <key>                 JWT secret key (auto-generated if not provided)
   --confirmations <n>                Block confirmations (default: 12 testnet, 20+ mainnet)
-  --platform-fee <percent>           Platform fee percentage (default: 15.0)
-  --min-settlement <amount>          Min settlement amount (default: 10.0)
+  --min-settlement <amount>          Min total for a settlement run, in USDC (default: 1.0)
 
 ${CYAN}Ingress (Recommended):${NC}
   --ingress-domain <domain>          Domain for VM ingress (e.g., vms.stackfi.tech)
@@ -1416,8 +1414,7 @@ Payment__OrchestratorPrivateKey=$ORCHESTRATOR_PRIVATE_KEY
 # Confirmation and Settlement Settings
 Payment__RequiredConfirmations=$REQUIRED_CONFIRMATIONS
 Payment__MinSettlementAmount=$MIN_SETTLEMENT_AMOUNT
-Payment__SettlementIntervalHours=$SETTLEMENT_INTERVAL_HOURS
-Payment__PlatformFeePercent=$PLATFORM_FEE_PERCENT
+Payment__SettlementInterval=$(printf '%d.%02d:00:00' $((SETTLEMENT_INTERVAL_HOURS / 24)) $((SETTLEMENT_INTERVAL_HOURS % 24)))
 
 # =====================================================
 # NOTES
@@ -1501,9 +1498,7 @@ create_configuration() {
     "OrchestratorWalletAddress": "",
     "OrchestratorPrivateKey": "",
     "RequiredConfirmations": 0,
-    "MinSettlementAmount": 0,
-    "SettlementIntervalHours": 0,
-    "PlatformFeePercent": 0
+    "MinSettlementAmount": 0
   },
 
   "Pricing": {
@@ -1740,7 +1735,6 @@ print_summary() {
     echo "    Wallet:          ${ORCHESTRATOR_WALLET_ADDRESS}"
     echo "    Escrow:          ${ESCROW_CONTRACT_ADDRESS:-Not configured}"
     echo "    USDC Token:      ${USDC_TOKEN_ADDRESS:-Not configured}"
-    echo "    Platform Fee:    ${PLATFORM_FEE_PERCENT}%"
     echo "    Confirmations:   ${REQUIRED_CONFIRMATIONS} blocks"
     echo ""
     echo "    ${GREEN}✓ Deposit monitoring active${NC}"

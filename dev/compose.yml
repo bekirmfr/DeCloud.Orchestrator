@@ -143,6 +143,11 @@ services:
       Billing__PeriodicInterval: "00:00:05"
       Billing__InitialDelay: "00:00:05"
       Billing__MinimumPeriod: "00:00:05"
+      # Settle every few seconds, however little is owed
+      # (appsettings.json: every minute, at least 1 USDC in total)
+      Payment__SettlementInterval: "00:00:05"
+      Payment__SettlementInitialDelay: "00:00:05"
+      Payment__MinSettlementAmount: "0.0001"
       # No public ingress, no DNS
       CentralIngress__Enabled: "false"
       CentralIngress__AutoRegisterOnStart: "false"

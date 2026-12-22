@@ -1,6 +1,8 @@
+using MongoDB.Driver;
 using Orchestrator.Interfaces.Blockchain;
 using Orchestrator.Models;
 using Orchestrator.Models.Payment;
+using Orchestrator.Persistence;
 using Orchestrator.Services.Balance;
 using Orchestrator.Services.Payment;
 using Orchestrator.Services.Settlement;
@@ -110,13 +112,6 @@ public static class PaymentExtensions
                     throw new ArgumentException("SettlementInterval must be positive");
                 }
 
-                // Validate fee structure
-                if (config.PlatformFeePercent < 0 || config.PlatformFeePercent > 100)
-                {
-                    throw new ArgumentException(
-                        "PlatformFeePercent must be between 0-100");
-                }
-
                 return true;
             }, "Payment configuration is invalid");
 
@@ -142,6 +137,9 @@ public static class PaymentExtensions
         services.AddSingleton<IBalanceService, BalanceService>();
         // Blockchain Service - handles ALL Web3 interactions
         services.AddSingleton<IBlockchainService, BlockchainService>();
+
+        // The ledger of charges and settlements, kept in MongoDB
+        services.AddSingleton(sp => new UsageLedger(sp.GetService<IMongoDatabase>()));
 
         // Settlement Service - handles usage tracking and settlements
         services.AddSingleton<ISettlementService, SettlementService>();

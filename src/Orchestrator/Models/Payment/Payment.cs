@@ -15,28 +15,6 @@ public enum DepositStatus
 }
 
 /// <summary>
-/// Tracks pending payouts to node operators
-/// </summary>
-public class NodePayout
-{
-    public string Id { get; set; } = Guid.NewGuid().ToString();
-    public string NodeId { get; set; } = string.Empty;
-    public string WalletAddress { get; set; } = string.Empty;
-    
-    // Balances
-    public decimal PendingAmount { get; set; }      // Accumulated, not yet settled
-    public decimal SettledAmount { get; set; }      // Settled on-chain
-    public decimal WithdrawnAmount { get; set; }    // Withdrawn by node
-    
-    // Last settlement
-    public DateTime? LastSettlementAt { get; set; }
-    public string? LastSettlementTxHash { get; set; }
-    
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
-}
-
-/// <summary>
 /// What a ledger row charges for. Stored as a number: never renumber.
 /// </summary>
 public enum UsageKind
@@ -73,9 +51,9 @@ public class UsageRecord
     public string NodeId { get; set; } = string.Empty;
 
     /// <summary>
-    /// Wallet that receives <see cref="NodeShare"/> when it is not a node's
-    /// operator: the author's revenue wallet for a template fee. Null for
-    /// compute, where the payee is the node's current wallet.
+    /// Wallet that receives <see cref="NodeShare"/>. For a template fee, the
+    /// author's revenue wallet. For compute it is the node operator's wallet,
+    /// filled in when the charge is put into a settlement.
     /// </summary>
     public string? PayeeWallet { get; set; }
     
@@ -90,7 +68,7 @@ public class UsageRecord
     [BsonRepresentation(BsonType.Decimal128)]
     public decimal NodeShare { get; set; }       // TotalCost - PlatformFee
     [BsonRepresentation(BsonType.Decimal128)]
-    public decimal PlatformFee { get; set; }     // PaymentConfig.PlatformFeePercent
+    public decimal PlatformFee { get; set; }     // the escrow contract's fee
 
     // What TotalCost is made of. For a compute charge the six parts add up to
     // TotalCost exactly. All null when the split is not known: template fees,
@@ -110,6 +88,10 @@ public class UsageRecord
 
     // Settlement status
     public bool SettledOnChain { get; set; }
+    /// <summary>
+    /// The transaction that paid this, or, while <see cref="SettledOnChain"/> is
+    /// false, the one in progress that may pay it.
+    /// </summary>
     public string? SettlementTxHash { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
@@ -134,13 +116,15 @@ public class PaymentConfig
     public int RequiredConfirmations { get; set; } = 12;
     
     // Settlement
-    public decimal MinSettlementAmount { get; set; } = 10.0m; // Min $10 to settle
+    public decimal MinSettlementAmount { get; set; } = 10.0m; // Min for a whole settlement run, not per VM
     public int MaxSettlementsPerBatch { get; set; } = 10; // // Max 10 per blockchain tx
     public TimeSpan SettlementInterval { get; set; } = TimeSpan.FromHours(24);
     
-    // Fee structure
-    public decimal PlatformFeePercent { get; set; } = 15.0m;
-    public decimal NodeSharePercent => 100.0m - PlatformFeePercent;
+    /// <summary>Wait after startup before the first settlement run.</summary>
+    public TimeSpan SettlementInitialDelay { get; set; } = TimeSpan.FromMinutes(1);
+
+    // The platform fee is not configured here: the escrow contract takes it, so
+    // the contract's platformFeeBps is the only value that counts.
 }
 
 /// <summary>
