@@ -3552,6 +3552,11 @@ public class NodeService : INodeService
             updated.PushMessage(statusMessage, msgLevel, "healthmonitor");
             await _dataStore.SaveVmAsync(updated);
 
+            // The transition above announced Error before it was known whether the VM
+            // can be rebuilt. Announce again so open pages pick up the answer.
+            await _notifications.BroadcastStatusAsync(
+                updated.Id, updated.OwnerId, updated.Status, statusMessage);
+
             _logger.Log(
                 lazysyncStatus == LazysyncStatus.Unrecoverable ? LogLevel.Error :
                 lazysyncStatus == LazysyncStatus.Recovering ? LogLevel.Warning :
@@ -3609,6 +3614,7 @@ public class NodeService : INodeService
         updated.PushMessage(message, level, "reconciler");
         updated.UpdatedAt = DateTime.UtcNow;
         await _dataStore.SaveVmAsync(updated);
+        await _notifications.BroadcastStatusAsync(updated.Id, updated.OwnerId, updated.Status, message);
 
         _logger.LogWarning(
             "VM {VmId} not found on its node {NodeId} (StartVm {CommandId}): {LazysyncStatus}",

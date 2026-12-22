@@ -31,6 +31,7 @@ export interface VmSummary {
   complianceHold: boolean;
   hourlyRateCrypto?: number;   // per-VM burn (0 until a node is scheduled)
   unpaidStopAt?: string | null; // when it will be stopped because the balance ran out
+  isRecovering?: boolean;       // down, and going to be rebuilt from its copy
 }
 
 export interface PagedResult<T> {
@@ -75,6 +76,7 @@ export interface VmDetail {
   status: VmStatus | number;
   powerState: VmPowerState | number;
   statusMessage?: string | null;
+  isRecovering?: boolean;
   complianceHold: boolean;
   nodeId?: string | null;
   spec: VmSpec;

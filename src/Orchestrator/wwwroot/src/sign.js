@@ -98,9 +98,9 @@ async function initializeAppKit() {
                 swaps: false,
                 onramp: false
             },
-            themeMode: 'light',
+            themeMode: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
             themeVariables: {
-                '--w3m-accent': '#667eea',
+                '--w3m-accent': getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
                 '--w3m-border-radius-master': '10px'
             }
         });
@@ -313,16 +313,10 @@ function copySignature() {
     navigator.clipboard.writeText(signature).then(() => {
         const btn = document.getElementById('copyButton');
         const originalText = btn.textContent;
-        btn.textContent = '✅ Copied!';
-        btn.style.background = '#4caf50';
-        btn.style.color = 'white';
-        btn.style.border = '2px solid #4caf50';
+        btn.textContent = 'Copied';
 
         setTimeout(() => {
             btn.textContent = originalText;
-            btn.style.background = '';
-            btn.style.color = '';
-            btn.style.border = '';
         }, 2000);
     }).catch(err => {
         showError('Failed to copy: ' + err.message);

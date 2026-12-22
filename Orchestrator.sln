@@ -6,12 +6,13 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Orchestrator", "src\Orchest
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Frontend", "Frontend", "{8A9C7F6D-1234-4BCD-9ABC-DEF012345678}"
 	ProjectSection(SolutionItems) = preProject
-		src\Orchestrator\wwwroot\design-tokens.css = src\Orchestrator\wwwroot\design-tokens.css
 		src\Orchestrator\wwwroot\eslint.config.js = src\Orchestrator\wwwroot\eslint.config.js
 		src\Orchestrator\wwwroot\eslintignore = src\Orchestrator\wwwroot\eslintignore
 		src\Orchestrator\wwwroot\index.html = src\Orchestrator\wwwroot\index.html
 		src\Orchestrator\wwwroot\package.json = src\Orchestrator\wwwroot\package.json
+		src\Orchestrator\wwwroot\report.html = src\Orchestrator\wwwroot\report.html
 		src\Orchestrator\wwwroot\sign.html = src\Orchestrator\wwwroot\sign.html
+		src\Orchestrator\wwwroot\tos.html = src\Orchestrator\wwwroot\tos.html
 		src\Orchestrator\wwwroot\vite.config.js = src\Orchestrator\wwwroot\vite.config.js
 	EndProjectSection
 EndProject

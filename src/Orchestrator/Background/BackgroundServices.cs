@@ -140,6 +140,7 @@ public class VmSchedulerService : BackgroundService
         var blockStoreService = services.GetRequiredService<IBlockStoreService>();
         var schedulingService = services.GetRequiredService<IVmSchedulingService>();
         var commandService = services.GetRequiredService<INodeCommandService>();
+        var notifications = services.GetRequiredService<IVmNotificationService>();
 
         // Query MongoDB directly — the in-memory ActiveVMs dict may not reflect
         // LazysyncStatus updates written by MarkNodeVmsAsErrorAsync, which fetches
@@ -210,7 +211,7 @@ public class VmSchedulerService : BackgroundService
 
             try
             {
-                await MigrateVmAsync(vm, dataStore, blockStoreService, schedulingService, commandService, ct);
+                await MigrateVmAsync(vm, dataStore, blockStoreService, schedulingService, commandService, notifications, ct);
             }
             catch (Exception ex)
             {
@@ -383,6 +384,7 @@ public class VmSchedulerService : BackgroundService
         IBlockStoreService blockStoreService,
         IVmSchedulingService schedulingService,
         INodeCommandService commandService,
+        IVmNotificationService notifications,
         CancellationToken ct)
     {
         // ── Step 1: Get manifest from blockstore ─────────────────────────────
@@ -561,6 +563,7 @@ public class VmSchedulerService : BackgroundService
             VmMessageLevel.Info, "scheduler");
 
         await dataStore.SaveVmAsync(fresh);
+        await notifications.BroadcastStatusAsync(fresh.Id, fresh.OwnerId, fresh.Status, fresh.StatusMessage);
 
         dataStore.RegisterCommand(
             commandId, fresh.Id, targetNode.Id, NodeCommandType.CreateVm);

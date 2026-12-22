@@ -24,11 +24,13 @@ export default defineConfig({
         sourcemap: false,
 
         // CRITICAL: Multi-page app configuration
-        // This tells Vite to process both index.html AND sign.html as entry points
+        // This tells Vite to process every page listed here; an HTML file that is not listed is not served
         rollupOptions: {
             input: {
                 main: resolve(__dirname, 'index.html'),
                 sign: resolve(__dirname, 'sign.html'),
+                report: resolve(__dirname, 'report.html'),
+                tos: resolve(__dirname, 'tos.html'),
             },
             output: {
                 manualChunks: {
@@ -119,5 +121,6 @@ export default defineConfig({
     // Vite will:
     // 1. Process sign.html and bundle sign.js
     // 2. Process index.html (the landing page) and bundle its styles
-    // 3. Output both to dist/ with correct asset references
+    // 3. Process report.html and tos.html the same way
+    // 4. Output all of them to dist/ with correct asset references
 });
