@@ -61,7 +61,7 @@ function TemplateCard({ t }: { t: VmTemplateSummary }) {
         {t.iconUrl
           ? <img src={t.iconUrl} alt="" width={28} height={28} style={{ borderRadius: "var(--radius-sm)" }} />
           : <span style={{ fontSize: 22 }}>📦</span>}
-        <strong style={{ fontSize: "var(--text-md)" }}>{t.name}</strong>
+        <strong style={{ fontSize: "var(--text-md)", minWidth: 0 }}>{t.name}</strong>
       </div>
 
       <p style={{
@@ -143,13 +143,13 @@ export function MarketplacePage() {
               value={filters.search}
               onChange={(e) => setParam("search", e.target.value)}
             />
-            <select style={inputStyle} value={filters.category} onChange={(e) => setParam("category", e.target.value)}>
+            <select style={{ ...inputStyle, maxWidth: "100%" }} value={filters.category} onChange={(e) => setParam("category", e.target.value)}>
               <option value="">All categories</option>
               {(categories ?? []).map((c) => (
                 <option key={c.id} value={c.slug}>{c.iconEmoji} {c.name} ({c.templateCount})</option>
               ))}
             </select>
-            <select style={inputStyle} value={filters.sortBy} onChange={(e) => setParam("sort", e.target.value)}>
+            <select style={{ ...inputStyle, maxWidth: "100%" }} value={filters.sortBy} onChange={(e) => setParam("sort", e.target.value)}>
               <option value="popular">Popular</option>
               <option value="newest">Newest</option>
               <option value="rating">Top rated</option>
@@ -170,14 +170,14 @@ export function MarketplacePage() {
           {featured.length > 0 && !filters.search && !filters.category && (
             <section style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
               <h2 style={{ margin: 0, fontSize: "var(--text-md)", color: "var(--text-secondary)" }}>Featured</h2>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: "var(--space-3)" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 260px), 1fr))", gap: "var(--space-3)" }}>
                 {featured.map((t) => <TemplateCard key={`f-${t.id}`} t={t} />)}
               </div>
             </section>
           )}
 
           {templates && templates.length > 0 && (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: "var(--space-3)" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 260px), 1fr))", gap: "var(--space-3)" }}>
               {templates.map((t) => <TemplateCard key={t.id} t={t} />)}
             </div>
           )}

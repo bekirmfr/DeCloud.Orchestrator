@@ -43,7 +43,7 @@ function MyNodeCard({ n, earn }: { n: OrchNode; earn?: NodeEarnings }) {
     return (
         <Link to={`/nodes/${n.id}`} style={{ ...card, display: "block", textDecoration: "none", color: "inherit" }}>
             <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
-                <strong style={{ fontSize: "var(--text-md)" }}>{n.name}</strong>
+                <strong style={{ fontSize: "var(--text-md)", minWidth: 0 }}>{n.name}</strong>
                 <span style={{ color: st.tone, fontSize: "var(--text-xs)", fontWeight: "var(--fw-medium)" }}>● {st.label}</span>
                 {n.publicIp && <span style={{ ...mono, color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>{n.publicIp}</span>}
             </div>
@@ -84,7 +84,7 @@ function AdCard({ a }: { a: NodeAdvertisement }) {
     return (
         <Link to={`/nodes/${a.nodeId}`} style={{ ...card, display: "block", textDecoration: "none", color: "inherit" }}>
             <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
-                <strong style={{ fontSize: "var(--text-md)" }}>{a.operatorName || "Node"}</strong>
+                <strong style={{ fontSize: "var(--text-md)", minWidth: 0 }}>{a.operatorName || "Node"}</strong>
                 <span style={{ color: a.isOnline ? "var(--success)" : "var(--text-tertiary)", fontSize: "var(--text-xs)", fontWeight: "var(--fw-medium)" }}>● {a.isOnline ? "Online" : "Offline"}</span>
                 {place && <span style={{ color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>{place}</span>}
             </div>
@@ -109,7 +109,7 @@ function NodeSearch() {
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-3)" }}>
             <div style={{ display: "flex", gap: "var(--space-2)", alignItems: "center", flexWrap: "wrap" }}>
-                <input style={{ minWidth: 160 }} placeholder="region" value={c.region} onChange={(e) => patch({ region: e.target.value })} />
+                <input type="text" style={{ minWidth: 160 }} placeholder="region" value={c.region} onChange={(e) => patch({ region: e.target.value })} />
                 <label style={{ display: "flex", gap: 4, alignItems: "center", fontSize: "var(--text-sm)" }}><input type="checkbox" checked={c.requiresGpu} onChange={(e) => patch({ requiresGpu: e.target.checked })} />GPU</label>
                 <label style={{ display: "flex", gap: 4, alignItems: "center", fontSize: "var(--text-sm)" }}><input type="checkbox" checked={c.onlineOnly} onChange={(e) => patch({ onlineOnly: e.target.checked })} />Online only</label>
                 <label style={{ display: "flex", gap: 4, alignItems: "center", fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>

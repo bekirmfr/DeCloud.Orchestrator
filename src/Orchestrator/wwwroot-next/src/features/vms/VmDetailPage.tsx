@@ -43,7 +43,7 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
 const Row = ({ k, v }: { k: string; v: React.ReactNode }) => (
   <div style={{ display: "flex", justifyContent: "space-between", gap: 16, padding: "6px 0", borderTop: "1px solid var(--border-subtle)" }}>
     <span style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>{k}</span>
-    <span style={{ fontFamily: "var(--font-mono)", fontSize: 12.5, textAlign: "right" }}>{v ?? "—"}</span>
+    <span style={{ fontFamily: "var(--font-mono)", fontSize: 12.5, textAlign: "right", minWidth: 0 }}>{v ?? "—"}</span>
   </div>
 );
 
@@ -201,7 +201,7 @@ export function VmDetailPage() {
         <RevealPasswordButton vmId={id} />
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "var(--space-4)" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))", gap: "var(--space-4)" }}>
         <Card title="Resources">
           <Row k="vCPU" v={vm.spec.virtualCpuCores} />
           <Row k="Memory" v={`${gib(vm.spec.memoryBytes)} GB`} />

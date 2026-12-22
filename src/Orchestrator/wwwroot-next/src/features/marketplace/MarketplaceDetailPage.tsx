@@ -73,11 +73,11 @@ export function MarketplaceDetailPage() {
 
       {/* Header + Deploy */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "var(--space-3)", flexWrap: "wrap" }}>
-        <div style={{ display: "flex", gap: "var(--space-2)", alignItems: "center" }}>
+        <div style={{ display: "flex", gap: "var(--space-2)", alignItems: "center", minWidth: 0 }}>
           {template.iconUrl
             ? <img src={template.iconUrl} alt="" width={40} height={40} style={{ borderRadius: "var(--radius-sm)" }} />
             : <span style={{ fontSize: 32 }}>📦</span>}
-          <div>
+          <div style={{ minWidth: 0 }}>
             <h1 style={{ margin: 0 }}>{template.name}</h1>
             <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
               {template.category && <span style={chip}>{template.category}</span>}

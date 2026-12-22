@@ -4,6 +4,7 @@ import { useAuth } from "../../auth/AuthProvider";
 import { useUserRealtime } from "../../realtime/useUserRealtime";
 import { useVms, VMS_PAGE_SIZE, type VmSummary } from "./useVms";
 import { vmStatusBadge, unpaidStopTime, type BadgeTone } from "./vmStatus";
+import { useMediaQuery, MOBILE_QUERY } from "../../app/useMediaQuery";
 import type { AppError } from "../../api/errors";
 
 // Phase 3 · step 1a — the VM list. Paged (GET /api/vms), status-badged, links to
@@ -36,8 +37,33 @@ function StatusBadge({ status }: { status: VmSummary["status"] }) {
 
 const gib = (bytes: number) => Math.round(bytes / 1024 ** 3);
 
+// The name cell: link plus the "held" / "balance ran out" notices. Shared by the
+// desktop table and the phone list so neither can drop a notice.
+function VmName({ vm }: { vm: VmSummary }) {
+  const stops = unpaidStopTime(vm.status, vm.unpaidStopAt);
+  return (
+    <>
+      <Link to={`/vms/${vm.id}`} style={{ color: "var(--text-accent)", fontWeight: "var(--fw-medium)" }}>
+        {vm.name}
+      </Link>
+      {vm.complianceHold && (
+        <span style={{ marginLeft: 8, fontSize: "var(--text-xs)", color: "var(--warning)" }}>held</span>
+      )}
+      {stops && (
+        <span style={{ marginLeft: 8, fontSize: "var(--text-xs)", color: "var(--warning)" }}>
+          balance ran out, stops {stops}
+        </span>
+      )}
+    </>
+  );
+}
+
+const specLine = (s: VmSummary["spec"]) =>
+  `${s.virtualCpuCores} vCPU · ${gib(s.memoryBytes)} GB · ${gib(s.diskBytes)} GB`;
+
 export function VmsPage() {
   const { api, wallet } = useAuth();
+  const mobile = useMediaQuery(MOBILE_QUERY);
 
   // Live status, same as the dashboard. useUserRealtime patches every cached
   // ["vms", *] page, and this page reads that cache — so subscribing here makes
@@ -72,42 +98,49 @@ export function VmsPage() {
 
       {!isLoading && !error && data && data.items.length > 0 && (
         <>
-          <table style={{ width: "100%", borderCollapse: "collapse", opacity: isPlaceholderData ? 0.6 : 1 }}>
-            <thead>
-              <tr style={{ textAlign: "left", color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
-                <th style={{ padding: "8px 12px" }}>Name</th>
-                <th style={{ padding: "8px 12px" }}>Status</th>
-                <th style={{ padding: "8px 12px" }}>Resources</th>
-                <th style={{ padding: "8px 12px" }}>Created</th>
-              </tr>
-            </thead>
-            <tbody>
+          {mobile ? (
+            <ul style={{ listStyle: "none", opacity: isPlaceholderData ? 0.6 : 1 }}>
               {data.items.map((vm) => (
-                <tr key={vm.id} style={{ borderTop: "1px solid var(--border-subtle)" }}>
-                  <td style={{ padding: "10px 12px" }}>
-                    <Link to={`/vms/${vm.id}`} style={{ color: "var(--text-accent)", fontWeight: "var(--fw-medium)" }}>
-                      {vm.name}
-                    </Link>
-                    {vm.complianceHold && (
-                      <span style={{ marginLeft: 8, fontSize: "var(--text-xs)", color: "var(--warning)" }}>held</span>
-                    )}
-                    {unpaidStopTime(vm.status, vm.unpaidStopAt) && (
-                      <span style={{ marginLeft: 8, fontSize: "var(--text-xs)", color: "var(--warning)" }}>
-                        balance ran out, stops {unpaidStopTime(vm.status, vm.unpaidStopAt)}
-                      </span>
-                    )}
-                  </td>
-                  <td style={{ padding: "10px 12px" }}><StatusBadge status={vm.status} /></td>
-                  <td style={{ padding: "10px 12px", color: "var(--text-secondary)", fontFamily: "var(--font-mono)", fontSize: 12.5 }}>
-                    {vm.spec.virtualCpuCores} vCPU · {gib(vm.spec.memoryBytes)} GB · {gib(vm.spec.diskBytes)} GB
-                  </td>
-                  <td style={{ padding: "10px 12px", color: "var(--text-secondary)" }}>
-                    {new Date(vm.createdAt).toLocaleDateString()}
-                  </td>
-                </tr>
+                <li key={vm.id} style={{ borderTop: "1px solid var(--border-subtle)", padding: "12px 0" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
+                    <div style={{ minWidth: 0 }}><VmName vm={vm} /></div>
+                    <span style={{ flexShrink: 0 }}><StatusBadge status={vm.status} /></span>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "2px 12px", marginTop: 4, color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
+                    <span style={{ fontFamily: "var(--font-mono)", fontSize: 12.5 }}>{specLine(vm.spec)}</span>
+                    <span>{new Date(vm.createdAt).toLocaleDateString()}</span>
+                  </div>
+                </li>
               ))}
-            </tbody>
-          </table>
+            </ul>
+          ) : (
+            <table style={{ width: "100%", borderCollapse: "collapse", opacity: isPlaceholderData ? 0.6 : 1 }}>
+              <thead>
+                <tr style={{ textAlign: "left", color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
+                  <th style={{ padding: "8px 12px" }}>Name</th>
+                  <th style={{ padding: "8px 12px" }}>Status</th>
+                  <th style={{ padding: "8px 12px" }}>Resources</th>
+                  <th style={{ padding: "8px 12px" }}>Created</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.items.map((vm) => (
+                  <tr key={vm.id} style={{ borderTop: "1px solid var(--border-subtle)" }}>
+                    <td style={{ padding: "10px 12px" }}>
+                      <VmName vm={vm} />
+                    </td>
+                    <td style={{ padding: "10px 12px" }}><StatusBadge status={vm.status} /></td>
+                    <td style={{ padding: "10px 12px", color: "var(--text-secondary)", fontFamily: "var(--font-mono)", fontSize: 12.5 }}>
+                      {specLine(vm.spec)}
+                    </td>
+                    <td style={{ padding: "10px 12px", color: "var(--text-secondary)" }}>
+                      {new Date(vm.createdAt).toLocaleDateString()}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
 
           {totalPages > 1 && (
             <div style={{ display: "flex", gap: 12, alignItems: "center", justifyContent: "flex-end", marginTop: 16 }}>
