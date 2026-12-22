@@ -8,7 +8,7 @@ export { useBalance, runwayDays } from "../billing/useBalance";
 import {
   resolveTemplate, submitTemplateDeploy, fetchImages, fetchConstraintVocabulary, fetchPlatformVariables,
   type VmTemplate, type DeployPayload, type DeployResult,
-  type ConstraintVocabulary,
+  type Constraint, type ConstraintVocabulary, type SchedulingPreview,
 } from "./deploySubmit";
 
 export function useTemplate(api: Api, slugOrId: string) {
@@ -44,6 +44,18 @@ export function useConstraintVocabulary(api: Api) {
     queryKey: ["constraint-vocabulary"],
     queryFn: () => fetchConstraintVocabulary(api),
     staleTime: 30 * 60_000,
+  });
+}
+
+/** Count the online nodes that satisfy the constraints and can run the tier. Every
+ *  call runs the scheduler over all online nodes, so changes are settled first. */
+export function useSchedulingPreview(api: Api, constraints: Constraint[], qualityTier: number) {
+  const body = useDebounced(JSON.stringify({ constraints, qualityTier: String(qualityTier) }), 500);
+  return useQuery({
+    queryKey: ["scheduling-preview", body],
+    queryFn: () => api<SchedulingPreview>("/api/vms/scheduling/preview", { method: "POST", body }),
+    staleTime: 30_000,
+    placeholderData: keepPreviousData,
   });
 }
 

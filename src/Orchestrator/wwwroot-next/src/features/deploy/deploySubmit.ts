@@ -28,6 +28,14 @@ export interface Constraint {
   value: unknown;
 }
 
+/** POST /api/vms/scheduling/preview — how many online nodes pass the constraints
+ *  and can run the tier. Free capacity is not part of this answer. */
+export interface SchedulingPreview {
+  totalOnline: number;
+  eligible: number;
+  rejectionReasons: { count: number; reason: string }[];
+}
+
 /** GET /api/vms/constraint-vocabulary — drives the builder so targets/operators
  *  are never hardcoded client-side. operatorTargetTypes maps each operator to
  *  the value-type names it accepts, matching server validation exactly. */
