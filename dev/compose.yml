@@ -36,11 +36,6 @@ x-devchain-build: &devchain-build
 
 x-sim-node: &sim-node
   image: decloud-simnode:dev
-  build:
-    context: ../../DeCloud.NodeAgent
-    dockerfile: tests/DeCloud.NodeAgent.SimHost/Dockerfile
-    additional_contexts:
-      shared: ../../Decloud.Shared
   restart: "no"
   depends_on:
     orchestrator:
@@ -74,8 +69,10 @@ services:
 
   deploy:
     # One-shot job: runs once per start, after anvil is up, before the orchestrator.
+    # Same image as anvil, built once there. Two services building one tag at
+    # the same time fail with "already exists"; never pull, it is local only.
     image: decloud-devchain:dev
-    build: *devchain-build
+    pull_policy: never
     depends_on:
       anvil:
         condition: service_healthy
@@ -170,6 +167,12 @@ services:
 
   node-1:
     <<: *sim-node
+    # The one service that builds decloud-simnode:dev (node-2 reuses it).
+    build:
+      context: ../../DeCloud.NodeAgent
+      dockerfile: tests/DeCloud.NodeAgent.SimHost/Dockerfile
+      additional_contexts:
+        shared: ../../Decloud.Shared
     ports:
       - "127.0.0.1:5101:5100"
     networks:
@@ -190,6 +193,8 @@ services:
 
   node-2:
     <<: *sim-node
+    # Same image as node-1, built once there (see deploy).
+    pull_policy: never
     ports:
       - "127.0.0.1:5102:5100"
     networks:
