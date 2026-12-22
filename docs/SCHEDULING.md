@@ -848,20 +848,6 @@ model. Reference endpoints:
 |---|---|---|---|
 | `POST` | `/api/vms/scheduling/preview` | Required | Eligibility preview — accepts `{ constraints, qualityTier? }`, returns count of matching nodes and top rejection reasons (see §9). Uses a minimal VmSpec (1 vCPU / 256 MB / 1 GB, `ComputePointCost=0`) so resource-capacity filters do not mask constraint mismatches. The quality tier is honoured via the derived `node.tier` constraint (FILTER 10). Rejection reasons are normalized by stripping per-node actual values so structurally identical rejections collapse into one count. |
 
-### Preset library
-
-Constraint presets are served as a static file — no controller endpoint
-is required. The file `wwwroot/public/config/constraint-presets.json`
-is copied verbatim into `wwwroot/dist/` by the Vite build and served at
-`/config/constraint-presets.json` by the production static-file
-middleware. In development the Vite dev server serves it from
-`wwwroot/public/` at the same path.
-
-The constraint builder loads it once per page session via a plain
-`fetch('/config/constraint-presets.json')` call (no auth required). If
-the fetch fails the preset section is silently omitted and the builder
-continues to function normally.
-
 ---
 
 ## Client integration
@@ -890,26 +876,24 @@ per-flow ad-hoc constraint logic.
 To keep the builder approachable for the common cases without locking out
 the long tail:
 
-- **Preset library** — one-click toggles for frequently-needed requirements
-  ("EU jurisdiction only", "GPU required", "NVMe storage", "≥99% uptime").
-  Each preset compiles to one or more ordinary constraints. The list is
-  curated in `wwwroot/public/config/constraint-presets.json` (7 presets
-  across 4 categories: Jurisdiction, Hardware, Reliability, Network),
-  loaded by the builder at mount time via a plain `fetch`. No auth
-  required, no startup validation — if the file is missing the section
-  is silently omitted and the builder works normally.
+- **Preset library** *(not in the current app)* — one-click toggles for
+  frequently-needed requirements ("EU jurisdiction only", "GPU required",
+  "NVMe storage"). Only the old deploy pop-up had it; it was removed with that
+  pop-up on 2026-12-22 and has not been rebuilt in `/app`. The seven presets are
+  in git history as `wwwroot/public/config/constraint-presets.json`.
 
 - **Custom builder** — three-column rows (target dropdown, operator
   dropdown filtered by target type, value input rendered based on
   `(target, operator)`). Power users compose anything the vocabulary
-  supports. Same data path as presets — both write to the underlying
-  `Constraint[]`.
+  supports, writing to the underlying `Constraint[]`.
 
 Locked rows from `template.MinimumSpec.Constraints` appear in the custom
 section as greyed-out, non-removable entries with a "Required by template"
 tooltip.
 
 ### Live eligibility preview
+
+*(Not in the current app: only the old deploy pop-up, removed 2026-12-22, called it. The endpoint still exists.)*
 
 While the user edits constraints, the builder debounces (500 ms) and
 calls `POST /api/vms/scheduling/preview` with the working constraint
@@ -955,15 +939,8 @@ from `GET /api/vms/constraint-vocabulary` (cached for the session).
 Adding a new target in `ConstraintEvaluator.BuildTargetRegistry` makes it
 immediately available in the builder UI — no frontend deploy required.
 
-Presets are *data*: `wwwroot/public/config/constraint-presets.json`,
-served as a static asset at `/config/constraint-presets.json`. Adding a
-preset is editing the JSON file and redeploying. Curation (user-friendly
-label and category) is separate from vocabulary (machine-readable
-target/operator/value); adding a new target does not auto-create a
-preset.
-
 Implementation lives in
-`src/Orchestrator/wwwroot/src/constraint-builder.js`.
+`src/Orchestrator/wwwroot-next/src/features/deploy/ConstraintBuilder.tsx`.
 
 ### Stack composition (visual infrastructure editor)
 
@@ -1316,8 +1293,7 @@ deploy.
 | `src/Orchestrator/Controllers/VmsController.cs` | VM creation, PATCH /scheduling, GET /constraint-vocabulary |
 | `src/Orchestrator/Background/BackgroundServices.cs` | Migration scheduler |
 | `src/Orchestrator/Interfaces/VmScheduling/IVmSchedulingService.cs` | Scheduler contract |
-| `src/Orchestrator/wwwroot/src/constraint-builder.js` | Global constraint builder UI module (ES module, `mount()` API) |
-| `wwwroot/public/config/constraint-presets.json` | Preset library data (7 presets; served as static asset at `/config/constraint-presets.json`) |
+| `src/Orchestrator/wwwroot-next/src/features/deploy/ConstraintBuilder.tsx` | Constraint builder UI |
 
 **Related docs**
 

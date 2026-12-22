@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Api } from "../../api/client";
-import type { VmTemplate } from "../deploy/deploySubmit";
+import { resolveTemplate, type VmTemplate } from "../deploy/deploySubmit";
 import { useAuth } from "../../auth/AuthProvider";
 import { canAccessAdmin } from "../../app/guards";
 import { useRequireTerms, type RequireTerms } from "../terms/useTerms";
-import { toPayload, type TemplateForm } from "./templateForm";
+import { artifactChanges, toPayload, type TemplateForm } from "./templateForm";
 
 interface MutationResult { template: VmTemplate; warnings: string[] }
 
@@ -92,16 +92,31 @@ export function useUpdateTemplate(api: Api) {
     // Edit PUTs the FULL VmTemplate: overlay the form fields onto the loaded row,
     // deep-merging specs so VmSpec sub-fields the form doesn't expose (constraints,
     // quality tier, …) survive the edit.
-    mutationFn: ({ loaded, form }: { loaded: VmTemplate; form: TemplateForm }) => {
+    //
+    // Artifacts go through their own endpoints: the server ignores the ones in the
+    // PUT body. They are saved first, compared with what the server holds now.
+    mutationFn: async ({ loaded, form }: { loaded: VmTemplate; form: TemplateForm }) => {
+      const base = `/api/marketplace/templates/${loaded.id}/artifacts`;
+      const current = await resolveTemplate(api, loaded.id);
+      const changes = artifactChanges(current.artifacts ?? [], form.artifacts);
+      for (const id of changes.remove) await api(`${base}/${id}`, { method: "DELETE" });
+      for (const u of changes.update) await api(`${base}/${u.id}`, { method: "PUT", body: JSON.stringify(u.body) });
+      for (const body of changes.add) await api(base, { method: "POST", body: JSON.stringify(body) });
+
       const p = toPayload(form);
       const merged = {
         ...loaded, ...p,
+        artifacts: loaded.artifacts,
         recommendedSpec: { ...(loaded.recommendedSpec ?? {}), ...(p.recommendedSpec as object) },
         minimumSpec: { ...(loaded.minimumSpec ?? {}), ...(p.minimumSpec as object) },
       };
       return api<MutationResult>(`/api/marketplace/templates/${loaded.id}`, { method: "PUT", body: JSON.stringify(merged) });
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["my-templates"] }),
+    // The edit form prefills once from the cached template, so that must be fresh.
+    onSuccess: () => Promise.all([
+      qc.invalidateQueries({ queryKey: ["my-templates"] }),
+      qc.invalidateQueries({ queryKey: ["template"] }),
+    ]),
   });
 }
 

@@ -55,6 +55,7 @@ export interface TemplatePort {
 }
 
 export interface TemplateArtifact {
+  id: string;
   name: string;
   type: number;              // ArtifactType 0..5
   description?: string;

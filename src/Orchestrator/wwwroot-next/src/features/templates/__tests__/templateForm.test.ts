@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { emptyForm, emptyPort, emptyVar, toPayload, fromTemplate, enumNum } from "../templateForm";
+import { artifactChanges, emptyArtifact, emptyForm, emptyPort, emptyVar, toPayload, fromTemplate, enumNum } from "../templateForm";
 import type { VmTemplate } from "../../deploy/deploySubmit";
 
 describe("templateForm mapping", () => {
@@ -57,5 +57,31 @@ describe("templateForm mapping", () => {
       { name: "SITE_TITLE", kind: 0 }, { name: "CA_PUBLIC_KEY", kind: 0 }, { name: "VM_ID", kind: 0 },
     ] } as unknown as VmTemplate;
     expect(fromTemplate(t).variables.map((v) => v.name)).toEqual(["SITE_TITLE"]);
+  });
+});
+
+describe("artifactChanges", () => {
+  const saved = [
+    { id: "1", name: "setup.sh", type: 1, description: "", sourceUrl: "data:text/x-sh;base64,QQ==", sha256: "aa" },
+    { id: "2", name: "tool", type: 0, description: "", sourceUrl: "https://example.com/tool", sha256: "b".repeat(64) },
+  ];
+  const rows = () => fromTemplate({ id: "t", slug: "s", name: "N", artifacts: saved } as unknown as VmTemplate).artifacts;
+
+  it("changes nothing when the form was not touched", () => {
+    expect(artifactChanges(saved, rows())).toEqual({ remove: [], update: [], add: [] });
+  });
+  it("adds, updates and removes", () => {
+    const [script] = rows();
+    const c = artifactChanges(saved, [{ ...script!, sourceUrl: "data:text/x-sh;base64,Qg==" }, { ...emptyArtifact, name: "new", mode: "inlineText", content: "hi" }]);
+    expect(c.remove).toEqual(["2"]);
+    expect(c.update.map((u) => u.id)).toEqual(["1"]);
+    expect(c.update[0]!.body).not.toHaveProperty("sha256");   // the old hash no longer fits
+    expect(c.add.map((a) => a.name)).toEqual(["new"]);
+  });
+  it("matches an unsaved row by name, so a retry does not add it twice", () => {
+    const c = artifactChanges(saved, [...rows().slice(1), { ...emptyArtifact, name: "Setup.sh", mode: "inlineText", content: "hi" }]);
+    expect(c.add).toEqual([]);
+    expect(c.remove).toEqual([]);
+    expect(c.update.map((u) => u.id)).toEqual(["1"]);
   });
 });

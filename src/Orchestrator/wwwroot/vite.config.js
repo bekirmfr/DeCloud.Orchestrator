@@ -29,9 +29,6 @@ export default defineConfig({
             input: {
                 main: resolve(__dirname, 'index.html'),
                 sign: resolve(__dirname, 'sign.html'),
-                // Add other HTML files here if needed
-                terminal: resolve(__dirname, 'terminal.html'),
-                fileBrowser: resolve(__dirname, 'file-browser.html'),
             },
             output: {
                 manualChunks: {
