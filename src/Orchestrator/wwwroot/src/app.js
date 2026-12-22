@@ -8,55 +8,17 @@ import { BrowserProvider } from 'ethers';
 import { createDecloudSiweConfig } from './siwe-config.js';
 
 import {
-    getSSHCertificate,
-    showSSHConnectionModal,
-    downloadSSHBundle
-} from './ssh-wallet.js';
-import {
     initializePayment,
     getBalance,
-    showDepositModal,
     showBalanceModal,
-    refreshBalanceDisplay,
     isInitialized as isPaymentInitialized
 } from './payment.js';
-import { initMarketplaceTemplates } from './marketplace-templates.js';
-import { initMyTemplates } from './my-templates.js';
-import './template-detail.js';
-import './direct-access.js';
-
 // Shared utilities + extracted modules
 import {
-    escapeHtml,
-    sanitizeUrl,
-    isValidIp,
     showToast,
     makeModalAccessible
 } from './utils.js';
-import {
-    encryptPassword,
-    decryptPassword,
-    clearEncryptionKey
-} from './wallet-crypto.js';
-import {
-    showPasswordModal,
-    revealPassword,
-    showConnectInfo,
-    showSshInstructions,
-    downloadSSHConfig,
-    openTerminal,
-    openFileBrowser,
-    showVmMessages,
-    showVmLogs
-} from './vm-modals.js';
-import {
-    openCustomDomainsModal,
-    closeCustomDomainsModal
-} from './custom-domains.js';
 import { ensureTosAccepted } from './tos.js';
-import { initAdminCompliance } from './admin-compliance.js';
-import { initAdminTemplates } from './admin-templates.js';
-import { initAdminAbuse } from './admin-abuse.js';
 
 // ============================================
 // CONFIGURATION
@@ -77,26 +39,12 @@ const CONFIG = {
 };
 
 // ============================================
-// QUALITY TIER CONFIGURATION
-// ============================================
-
-const VmAction = {
-    Start: 0,
-    Stop: 1,
-    Restart: 2,
-    Pause: 3,
-    Resume: 4,
-    ForceStop: 5
-}
-
-// ============================================
 // STATE
 // ============================================
 let authToken = null;
 let refreshToken = null;
 let currentUser = null;
 let tokenRefreshTimer = null;
-let nodesCache = {};
 
 // Wallet connection state
 let ethersProvider = null;
@@ -114,12 +62,6 @@ function decodeJwtExpMs(token) {
     } catch { return 0; }
 }
 
-// Handles from constraint-builder.js module — one per mounted instance.
-// _cbCreateHandle: create-VM modal
-// _cbUpdateHandle: update-constraints modal (Error-state VM)
-let _cbCreateHandle = null;
-let _cbUpdateHandle = null;
-
 // AppKit unsubscribe functions
 let appKitUnsubscribers = [];
 
@@ -134,21 +76,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!sessionRestored) {
         showLogin();
     } else {
-        // ── Deep-link entry (frontend migration, Pre-req #2) ──────────────
-        // The new /app shell links MIGRATED pages to /app/* routes and
-        // UN-MIGRATED ones back here as /?page=x. Without this, the old app
-        // always opens on whatever index.html marked `.page active`, so every
-        // such link would silently land on the wrong page.
-        //
-        // Runs only with a live session: every page below loads data through
-        // api(), and the admin pages gate on tokenHasAdminRole. An
-        // unauthenticated deep link falls through to showLogin() and the
-        // default page after sign-in — acceptable while the old app is still
-        // the primary entry point.
-        //
-        // The element guard matters for RETIREMENT: once a migrated page's div
-        // is deleted from index.html, a stale /?page=x link would otherwise
-        // hide every .page and leave a blank shell.
+        // /?page=settings is the one page left here. Any other name (an old
+        // bookmark of a page that moved) goes to the new app.
         const requestedPage = new URLSearchParams(location.search).get('page');
         if (requestedPage) {
             if (document.getElementById(`page-${requestedPage}`)) {
@@ -385,7 +314,6 @@ async function disconnect() {
     ethersProvider = null;
     ethersSigner = null;
     connectedAddress = null;
-    clearEncryptionKey();  // Clear cached encryption key
 
     clearSession();
     showLogin();
@@ -397,7 +325,6 @@ function clearSession() {
     refreshToken = null;
     currentUser = null;
     CONFIG.wallet = null;
-    clearEncryptionKey();
 
     // SECURITY: Clear sensitive data
     localStorage.removeItem('authToken');
@@ -471,37 +398,12 @@ async function restoreSession() {
 function gateTosAfterEntry() {
     // Admins operate the platform rather than consume it as tenants, so don't force
     // the ToS modal on a pure admin session. The server-side CreateVmAsync gate still
-    // requires *any* wallet — admin or not — to accept before deploying a tenant VM,
-    // and handleDeployTosGate() surfaces the modal at that point, so an admin who does
-    // deploy still accepts then. Visibility-only exemption; grants no privilege.
+    // requires *any* wallet — admin or not — to accept before deploying a tenant VM.
+    // Visibility-only exemption; grants no privilege.
     if (tokenHasAdminRole(authToken)) return;
     ensureTosAccepted({ api, getSigner: getReadySigner })
         .then(accepted => { if (!accepted) disconnect(); })
         .catch(e => console.error('[ToS] gate failed:', e));
-}
-
-// Deploy-time ToS gate, shared by both deploy paths (direct create here and template
-// deploy in template-detail.js, via window.handleDeployTosGate). Because the entry
-// gate is skipped for admins — and because a tenant's acceptance can lapse mid-session
-// when the ToS version bumps — a deploy may be the first point acceptance is needed.
-// CreateVmAsync checks ToS *before* quota/balance, so a deploy that failed while ToS is
-// unaccepted failed *because* of ToS; we confirm that via the status endpoint
-// (shape-agnostic — no dependence on the deploy error body), surface the gate, and
-// report whether the caller should retry. Returns true only when ToS was the blocker
-// and has now been accepted (so the status check below also guards against a retry loop).
-async function handleDeployTosGate() {
-    let needsAcceptance = false;
-    try {
-        const res = await api('/api/tos/status');
-        needsAcceptance = (await res.json())?.data?.accepted === false;
-    } catch { return false; }
-    if (!needsAcceptance) return false;
-    try {
-        return await ensureTosAccepted({ api, getSigner: getReadySigner });
-    } catch (e) {
-        console.error('[ToS] deploy gate failed:', e);
-        return false;
-    }
 }
 
 // Return a wallet signer, acquiring it from AppKit if the session was restored
@@ -686,8 +588,6 @@ async function api(endpoint, options = {}) {
     return response;
 }
 
-// Password encryption moved to wallet-crypto.js.
-
 // ============================================
 // UI FUNCTIONS
 // ============================================
@@ -704,10 +604,9 @@ function showDashboard() {
     // both on session restore and after a fresh sign-in — so redirecting here
     // covers every way a signed-in user arrives.
     //
-    // The ?page= guard is load-bearing: restoreSession() runs on every legacy
-    // page load, including the /?page=nodes deep links in the new shell's
-    // sidebar. Without it, every one of those links would bounce straight back
-    // to /app and the un-migrated pages would be unreachable.
+    // The ?page= guard is load-bearing: /?page=settings is how the balance panel
+    // (platform-fee withdrawal, frozen-contract withdrawal) is reached until it
+    // moves to /app. Without the guard that address would bounce to /app.
     //
     // replace() not assign(): the bare "/" shouldn't sit in history, or Back
     // from /app lands on a URL that immediately redirects forward again.
@@ -732,12 +631,10 @@ function showDashboard() {
         if (disconnectBtn) disconnectBtn.style.display = 'block';
         if (settingsWallet) settingsWallet.value = CONFIG.wallet;
     }
-    applyAdminVisibility();
     loadUserBalance();
 }
 
-// Reveal admin-only UI when the access token carries the Admin role. Visibility
-// only — every admin endpoint is enforced server-side with [Authorize(Roles="Admin")].
+// Reads the role from the access token. Only used to skip the entry ToS prompt.
 function tokenHasAdminRole(token) {
     if (!token) return false;
     try {
@@ -747,21 +644,6 @@ function tokenHasAdminRole(token) {
         if (!claim) return false;
         return Array.isArray(claim) ? claim.includes('Admin') : claim === 'Admin';
     } catch { return false; }
-}
-
-function applyAdminVisibility() {
-    const isAdmin = tokenHasAdminRole(authToken);
-    ['admin-nav-label', 'admin-compliance-nav', 'admin-templates-nav', 'admin-abuse-nav'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.style.display = isAdmin ? '' : 'none';
-    });
-    // Stale-active-page guard: after admin logout → tenant login (no reload), an
-    // admin page div can still be .active. Send a non-admin back to the dashboard.
-    if (!isAdmin) {
-        const onAdminPage = ['page-admin-compliance', 'page-admin-templates', 'page-admin-abuse']
-            .some(pid => document.getElementById(pid)?.classList.contains('active'));
-        if (onAdminPage) location.replace('/app'); // page-dashboard is retired
-    }
 }
 
 function showLoginStatus(type, message) {
@@ -800,21 +682,6 @@ function showPage(pageName) {
     if (selectedNav) {
         selectedNav.classList.add('active');
     }
-
-    if (pageName === 'marketplace-templates') {
-        initMarketplaceTemplates();
-    } else if (pageName === 'my-templates') {
-        initMyTemplates();
-    } else if (pageName === 'admin-compliance') {
-        if (!tokenHasAdminRole(authToken)) { location.replace('/app'); return; }
-        initAdminCompliance(api);
-    } else if (pageName === 'admin-templates') {
-        if (!tokenHasAdminRole(authToken)) { location.replace('/app'); return; }
-        initAdminTemplates(api);
-    } else if (pageName === 'admin-abuse') {
-        if (!tokenHasAdminRole(authToken)) { location.replace('/app'); return; }
-        initAdminAbuse(api);
-    }
 }
 
 // ============================================
@@ -822,9 +689,7 @@ function showPage(pageName) {
 // ============================================
 
 // The dashboard and VM-list pages this used to refresh are retired (migrated to
-// /app). Only the balance remains. Deliberately keeps the name and the
-// window.refreshData export: seven call sites plus other legacy modules invoke
-// it after VM actions, and renaming would break them for no gain.
+// /app). Only the balance remains.
 async function refreshData() {
     await loadUserBalance();
 }
@@ -918,7 +783,7 @@ async function handleBalanceCardClick() {
 
 
 // ============================================
-// VM OPERATIONS
+// MODALS
 // ============================================
 
 // Tracks accessibility-cleanup functions per static modal so we can run them
@@ -952,300 +817,6 @@ function closeStaticModal(modalEl) {
 window.openStaticModal = openStaticModal;
 window.closeStaticModal = closeStaticModal;
 
-/**
- * Sanitize a raw VM name to DNS-safe format (mirrors server-side VmNameService.Sanitize).
- */
-function sanitizeVmName(raw) {
-    if (!raw || !raw.trim()) return '';
-    let result = raw.toLowerCase().replace(/[\s_]/g, '-').replace(/[^a-z0-9-]/g, '').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '');
-    if (result.length > 40) result = result.substring(0, 40).replace(/-+$/, '');
-    return result;
-}
-
-/**
- * Validate a sanitized VM name (mirrors server-side VmNameService.Validate).
- * Returns null on success or an error message string.
- */
-function validateVmName(sanitized) {
-    if (!sanitized) return 'VM name is required';
-    if (sanitized.length < 2) return 'VM name must be at least 2 characters';
-    if (sanitized.length > 40) return 'VM name must be at most 40 characters';
-    if (!/^[a-z]/.test(sanitized)) return 'VM name must start with a letter';
-    if (sanitized.endsWith('-')) return 'VM name must not end with a hyphen';
-    if (!/^[a-z][a-z0-9-]*[a-z0-9]$/.test(sanitized)) return 'VM name must contain only lowercase letters, numbers, and hyphens';
-    return null;
-}
-
-// Expose naming utils globally for module-based scripts (template-detail.js, etc.)
-window.sanitizeVmName = sanitizeVmName;
-window.validateVmName = validateVmName;
-window.previewVmName = previewVmName;
-
-/**
- * Live preview of the canonical VM name as the user types.
- * Shows the sanitized name + example suffix.
- */
-function previewVmName(inputEl, previewElId) {
-    const previewEl = document.getElementById(previewElId);
-    if (!previewEl) return;
-
-    const raw = inputEl.value;
-    if (!raw.trim()) {
-        previewEl.textContent = '';
-        previewEl.style.color = '';
-        return;
-    }
-
-    const sanitized = sanitizeVmName(raw);
-    const error = validateVmName(sanitized);
-    if (error) {
-        previewEl.textContent = error;
-        previewEl.style.color = 'var(--color-error, #e53e3e)';
-    } else {
-        previewEl.textContent = `Your VM will be named: ${sanitized}-xxxx`;
-        previewEl.style.color = 'var(--color-text-secondary, #a0aec0)';
-    }
-}
-
-async function startVM(vmId) {
-
-    if (!vmId) {
-        showToast('Please enter a VM ID', 'error');
-        return;
-    }
-
-    try {
-        const response = await api(`/api/vms/${vmId}/action`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                action: VmAction.Start
-            })
-        });
-
-        const data = await response.json();
-
-        if (data.success) {
-            showToast(`VM "${vmId}" started successfully!`, 'success');
-        } else {
-            showToast(data?.error?.message ?? data?.message ?? `Failed to start VM (HTTP ${response.status})`, 'error');
-        }
-    } catch (error) {
-        console.error('[Start VM] Error:', error);
-        showToast(error.message || 'Failed to start VM', 'error');
-    }
-}
-
-async function stopVM(vmId) {
-
-    if (!vmId) {
-        showToast('Please enter a VM ID', 'error');
-        return;
-    }
-
-    try {
-        const response = await api(`/api/vms/${vmId}/action`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                action: VmAction.Stop
-            })
-        });
-
-        const data = await response.json();
-
-        if (data.success) {
-            showToast(`VM "${vmId}" stopped successfully!`, 'success');
-        } else {
-            showToast(data?.error?.message ?? data?.message ?? `Failed to stop VM (HTTP ${response.status})`, 'error');
-        }
-    } catch (error) {
-        console.error('[Stop VM] Error:', error);
-        showToast(error.message || 'Failed to stop VM', 'error');
-    }
-}
-
-async function restartVM(vmId) {
-
-    if (!vmId) {
-        showToast('Please enter a VM ID', 'error');
-        return;
-    }
-
-    try {
-        const response = await api(`/api/vms/${vmId}/action`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                action: VmAction.Restart
-            })
-        });
-
-        const data = await response.json();
-
-        if (data.success) {
-            showToast(`VM "${vmId}" restarted successfully!`, 'success');
-        } else {
-            showToast(data.message || 'Failed to restart VM', 'error');
-        }
-    } catch (error) {
-        console.error('[Restart VM] Error:', error);
-        showToast('Failed to restart VM', 'error');
-    }
-}
-
-async function forceStopVM(vmId) {
-
-    if (!vmId) {
-        showToast('Please enter a VM ID', 'error');
-        return;
-    }
-
-    try {
-        const response = await api(`/api/vms/${vmId}/action`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                action: VmAction.ForceStop
-            })
-        });
-
-        const data = await response.json();
-
-        if (data.success) {
-            showToast(`VM "${vmId}" force-stopped successfully!`, 'success');
-        } else {
-            showToast(data.message || 'Failed to force-stop VM', 'error');
-        }
-    } catch (error) {
-        console.error('[Force-stop VM] Error:', error);
-        showToast('Failed to force-stop VM', 'error');
-    }
-}
-
-// ============================================
-// CONSTRAINT BUILDER
-// ============================================
-
-/**
- * Open the Update Scheduling Constraints modal for an Error-state VM.
- * @param {string} vmId
- * @param {string|Array} currentConstraintsJson — JSON string (from onclick attr) or array
- */
-function openUpdateConstraintsModal(vmId, currentConstraintsJson) {
-    const currentConstraints = typeof currentConstraintsJson === 'string'
-        ? JSON.parse(currentConstraintsJson)
-        : (currentConstraintsJson ?? []);
-
-    let modal = document.getElementById('update-constraints-modal');
-    if (!modal) {
-        modal = document.createElement('div');
-        modal.id = 'update-constraints-modal';
-        modal.className = 'modal-overlay';
-        modal.innerHTML = `
-            <div class="modal" style="max-width:560px">
-                <div class="modal-header">
-                    <h2 class="modal-title">Update Scheduling Constraints</h2>
-                    <button class="modal-close" onclick="closeModal('update-constraints-modal')">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-                        </svg>
-                    </button>
-                </div>
-                <div class="modal-body">
-                    <p class="form-help" style="margin-bottom:1rem">
-                        Replaces all scheduling constraints. The migration scheduler picks up changes within 10 s.
-                        Clear all rows to accept any eligible node.
-                    </p>
-                    <div id="update-constraints-builder"></div>
-                    <p id="update-constraints-error" style="display:none;color:var(--color-error,#e53e3e);font-size:0.8rem;margin-top:0.5rem"></p>
-                </div>
-                <div class="modal-footer">
-                    <button class="btn btn-secondary" onclick="closeModal('update-constraints-modal')">Cancel</button>
-                    <button class="btn btn-primary" id="update-constraints-save">Save Constraints</button>
-                </div>
-            </div>
-        `;
-        document.body.appendChild(modal);
-    }
-
-    // Mount the module builder with the VM's current constraints.
-    const builderEl = modal.querySelector('#update-constraints-builder');
-    _cbUpdateHandle?.destroy();
-    import('./constraint-builder.js').then(({ mount }) => {
-        mount(builderEl, {
-            initial: currentConstraints,
-            apiFetch: api,
-        }).then(h => { _cbUpdateHandle = h; });
-    });
-
-    // Reset UI
-    const errorEl = modal.querySelector('#update-constraints-error');
-    errorEl.style.display = 'none';
-    openStaticModal(modal);
-
-    // Override the save button each time (re-capture vmId in closure).
-    const saveBtn = modal.querySelector('#update-constraints-save');
-    saveBtn.onclick = async () => {
-        errorEl.style.display = 'none';
-
-        const constraints = _cbUpdateHandle ? _cbUpdateHandle.getConstraints() : [];
-
-        saveBtn.disabled = true;
-        saveBtn.textContent = 'Saving…';
-
-        try {
-            const res = await api(`/api/vms/${vmId}/scheduling`, {
-                method: 'PATCH',
-                body: JSON.stringify({ constraints })
-            });
-            const data = await res.json();
-
-            if (data.success) {
-                showToast('Scheduling constraints updated', 'success');
-                closeModal('update-constraints-modal');
-                await refreshData();
-            } else {
-                errorEl.textContent = data.message || `Error ${res.status}`;
-                errorEl.style.display = 'block';
-            }
-        } catch (err) {
-            errorEl.textContent = `Network error: ${err.message}`;
-            errorEl.style.display = 'block';
-        } finally {
-            saveBtn.disabled = false;
-            saveBtn.textContent = 'Save Constraints';
-        }
-    };
-}
-
-window.openUpdateConstraintsModal = openUpdateConstraintsModal;
-
-async function deleteVM(vmId, vmName) {
-    if (!confirm(`Are you sure you want to delete "${vmName}"? This action cannot be undone.`)) {
-        return;
-    }
-
-    try {
-        const response = await api(`/api/vms/${vmId}`, {
-            method: 'DELETE'
-        });
-
-        const data = await response.json();
-
-        if (data.success) {
-            showToast(`Deleting virtual machine ${vmName}`, 'success');
-            refreshData();
-        } else {
-            showToast(data.message || 'Failed to delete VM', 'error');
-        }
-    } catch (error) {
-        console.error('[VM] Delete error:', error);
-        showToast(`Failed to delete virtual machine ${vmName}`, 'error');
-    }
-}
-
-
 // ============================================
 // SETTINGS
 // ============================================
@@ -1271,83 +842,12 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // ============================================
-// HELPER METHODS
-// ============================================
-
-/**
- * Copy text to clipboard with HTTP fallback
- * navigator.clipboard requires HTTPS, so we use execCommand as fallback
- * 
- * @param {string} text - Text to copy to clipboard
- * @returns {Promise<boolean>} - True if successful
- */
-async function copyToClipboard(text) {
-    // Try modern API on HTTPS
-    var isSuccess = false;
-    if (navigator.clipboard && window.isSecureContext) {
-        try {
-            await navigator.clipboard.writeText(text);
-            isSuccess = true;
-        } catch (err) {
-            console.log('Modern API failed, trying fallback');
-        }
-    } else {
-        // Fallback for HTTP: Use execCommand
-        const textarea = document.createElement('textarea');
-        textarea.value = text;
-        textarea.style.position = 'fixed';
-        textarea.style.left = '-999999px';
-        document.body.appendChild(textarea);
-        textarea.select();
-        const successful = document.execCommand('copy');  // ✅ Works on HTTP!
-        document.body.removeChild(textarea);
-        isSuccess = successful;
-    }
-
-    if (isSuccess) {
-        showToast('Copied!', 'success');
-        return true;
-    } else {
-        showToast('Could not copy - please select manually', 'warning');
-        return false;
-    }
-}
-
-// ============================================
 // EXPOSE FUNCTIONS TO WINDOW (for onclick handlers)
 // ============================================
 window.api = api;
-window.escapeHtml = escapeHtml;
 window.connectWallet = connectWallet;
 window.disconnect = disconnect;
 window.showPage = showPage;
-window.closeModal = closeModal;
-window.startVM = startVM;
-window.restartVM = restartVM;
-window.stopVM = stopVM;
-window.forceStopVM = forceStopVM;
-window.deleteVM = deleteVM;
-window.copyToClipboard = copyToClipboard;
-window.showPasswordModal = showPasswordModal;
-window.revealPassword = revealPassword;
-window.showSshInstructions = showSshInstructions;
-window.openTerminal = openTerminal;
-window.openFileBrowser = openFileBrowser;
-window.showConnectInfo = showConnectInfo;
-window.showVmMessages = showVmMessages;
-window.showVmLogs = showVmLogs;
-window.showSSHConnectionModal = showSSHConnectionModal;
-window.downloadSSHBundle = downloadSSHBundle;
-window.downloadSSHConfig = downloadSSHConfig;
 window.saveSettings = saveSettings;
-window.refreshData = refreshData;
-window.showToast = showToast;
 window.ethersSigner = () => ethersSigner;
 window.handleBalanceCardClick = handleBalanceCardClick;
-window.loadUserBalance = loadUserBalance;
-window.handleDeployTosGate = handleDeployTosGate;
-
-// Custom-domain helpers — implemented in custom-domains.js but referenced
-// from inline VM actions, so we re-expose them here.
-window.openCustomDomainsModal = openCustomDomainsModal;
-window.closeCustomDomainsModal = closeCustomDomainsModal;

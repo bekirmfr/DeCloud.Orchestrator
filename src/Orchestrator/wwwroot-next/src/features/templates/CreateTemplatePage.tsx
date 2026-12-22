@@ -13,7 +13,8 @@ import {
 } from "./templateForm";
 
 // Phase 5 · authoring slice 2 — the full create/edit form. Covers every
-// CreateTemplateRequest field except Artifacts (their own endpoint). Create
+// CreateTemplateRequest field. Artifacts of a saved template go through their own
+// endpoints (useUpdateTemplate does that). Create
 // POSTs CreateTemplateRequest; edit PUTs the full VmTemplate (see useTemplates).
 
 // Minimal working cloud-config the "↓ Starter" button drops into the cloud-init

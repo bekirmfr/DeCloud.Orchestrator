@@ -220,9 +220,7 @@ The following files have been updated to use the design system:
 ### Orchestrator (Main App)
 - ✅ `index.html` - Main dashboard
 - ✅ `styles.css` - Main stylesheet (now imports design-tokens.css)
-- ✅ `terminal.html` - Terminal interface
 - ✅ `sign.html` - Node authorization page
-- ✅ `file-browser.html` - SFTP file browser
 
 ### NodeAgent (VM Templates)
 - ✅ `relay-vm/dashboard.html` - Relay VM dashboard

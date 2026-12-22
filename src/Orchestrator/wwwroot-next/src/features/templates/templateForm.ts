@@ -1,4 +1,4 @@
-import type { VmTemplate, TemplateSpec, ServiceCheck } from "../deploy/deploySubmit";
+import type { VmTemplate, TemplateSpec, TemplateArtifact, ServiceCheck } from "../deploy/deploySubmit";
 
 // Pure mapping between the authoring form and the API. Create posts
 // CreateTemplateRequest; edit puts the full VmTemplate. Enums go on the wire as
@@ -50,6 +50,7 @@ export interface VarRow {
 }
 export type ArtifactMode = "external" | "inlineText" | "inlineFile";
 export interface ArtifactRow {
+  id?: string;                 // set for one already saved on the template
   name: string; type: number; description: string; architecture: string;
   mode: ArtifactMode; sourceUrl: string; sha256: string; content: string; contentType: string; fileName: string;
 }
@@ -125,7 +126,7 @@ export function fromTemplate(t: VmTemplate): TemplateForm {
     artifacts: (t.artifacts ?? []).map((a) => {
       const inline = (a.sourceUrl ?? "").startsWith("data:");
       return {
-        name: a.name, type: enumNum(a.type, 1), description: a.description ?? "", architecture: a.architecture ?? "",
+        id: a.id, name: a.name, type: enumNum(a.type, 1), description: a.description ?? "", architecture: a.architecture ?? "",
         mode: (inline ? "inlineFile" : "external") as ArtifactMode, sourceUrl: a.sourceUrl ?? "", sha256: a.sha256 ?? "",
         content: "", contentType: a.contentType ?? "", fileName: "",
       };
@@ -162,9 +163,42 @@ function varPayload(v: VarRow): Record<string, unknown> {
 
 function artifactPayload(a: ArtifactRow): Record<string, unknown> {
   const base: Record<string, unknown> = { name: a.name.trim(), type: a.type, description: clean(a.description), architecture: a.architecture || undefined };
-  if (a.mode === "inlineText") { base.content = a.content; base.contentType = clean(a.contentType); base.sha256 = clean(a.sha256); }
-  else { base.sourceUrl = a.sourceUrl.trim(); base.sha256 = clean(a.sha256); } // external OR inlineFile (data: URI already in sourceUrl)
+  if (a.mode === "inlineText") { base.content = a.content; base.contentType = clean(a.contentType); }
+  else {
+    base.sourceUrl = a.sourceUrl.trim(); // external OR inlineFile (data: URI already in sourceUrl)
+    // The server computes an inline file's hash. Sending the old one after a new
+    // file was picked would be rejected as a mismatch.
+    if (a.mode === "external") base.sha256 = clean(a.sha256);
+  }
   return base;
+}
+
+export interface ArtifactChanges {
+  remove: string[];
+  update: { id: string; body: Record<string, unknown> }[];
+  add: Record<string, unknown>[];
+}
+
+/** What to change on the server so the saved artifacts match the form. A row
+ *  without an id is matched by name (names are unique per template), so saving
+ *  again after a partial failure does not add the same artifact twice. */
+export function artifactChanges(saved: TemplateArtifact[], rows: ArtifactRow[]): ArtifactChanges {
+  const out: ArtifactChanges = { remove: [], update: [], add: [] };
+  const kept = new Set<string>();
+  for (const row of rows.filter((r) => r.name.trim())) {
+    const body = artifactPayload(row);
+    const old = saved.find((s) => s.id === row.id)
+      ?? saved.find((s) => s.name.toLowerCase() === row.name.trim().toLowerCase());
+    if (!old) { out.add.push(body); continue; }
+    kept.add(old.id);
+    const same = old.name === body.name && enumNum(old.type, 1) === row.type
+      && (old.description ?? "") === (body.description ?? "") && (old.architecture ?? "") === row.architecture
+      && old.sourceUrl === body.sourceUrl
+      && (row.mode !== "external" || (old.sha256 ?? "") === row.sha256.trim().toLowerCase());
+    if (!same) out.update.push({ id: old.id, body });
+  }
+  out.remove = saved.filter((s) => !kept.has(s.id)).map((s) => s.id);
+  return out;
 }
 
 /** Form → CreateTemplateRequest (create) / VmTemplate field subset (edit merge). */
