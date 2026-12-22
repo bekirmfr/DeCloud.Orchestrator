@@ -25,7 +25,7 @@ public enum UsageKind
     Compute = 1,
     /// <summary>One-time fee for deploying a paid template: paid to its author.</summary>
     TemplateFee = 2,
-    /// <summary>Reserved: storage reward paid to a storage node.</summary>
+    /// <summary>Keeping copies of a VM's disk: paid to the operator of the node that holds them.</summary>
     StorageReward = 3,
     /// <summary>Reserved: donation to the platform.</summary>
     Donation = 4
@@ -47,12 +47,12 @@ public class UsageRecord
     public string VmId { get; set; } = string.Empty;
     public string UserId { get; set; } = string.Empty;
 
-    /// <summary>Host node of a compute charge. Empty when no node is paid (template fees).</summary>
+    /// <summary>The node that is paid: the host (compute) or the holder of copies (storage reward). Empty for template fees.</summary>
     public string NodeId { get; set; } = string.Empty;
 
     /// <summary>
     /// Wallet that receives <see cref="NodeShare"/>. For a template fee, the
-    /// author's revenue wallet. For compute it is the node operator's wallet,
+    /// author's revenue wallet. For the other kinds it is the node operator's wallet,
     /// filled in when the charge is put into a settlement.
     /// </summary>
     public string? PayeeWallet { get; set; }
@@ -70,8 +70,8 @@ public class UsageRecord
     [BsonRepresentation(BsonType.Decimal128)]
     public decimal PlatformFee { get; set; }     // the escrow contract's fee
 
-    // What TotalCost is made of. For a compute charge the six parts add up to
-    // TotalCost exactly. All null when the split is not known: template fees,
+    // What TotalCost is made of. For compute and storage rewards the six parts
+    // add up to TotalCost exactly. All null when the split is not known: template fees,
     // and compute recorded before the split existed.
     [BsonRepresentation(BsonType.Decimal128)]
     public decimal? CpuCost { get; set; }

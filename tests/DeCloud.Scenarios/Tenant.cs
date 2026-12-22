@@ -230,6 +230,13 @@ public sealed class Tenant
         return body.GetProperty("data").EnumerateArray().ToList();
     }
 
+    public async Task<string> GetNodeWalletAsync(string nodeId)
+    {
+        using var api = Api();
+        var body = await ReadAsync(await api.GetAsync($"/api/nodes/{nodeId}"), "get node");
+        return body.GetProperty("data").GetProperty("walletAddress").GetString()!;
+    }
+
     /// <summary>"spending" or "earnings" per month: the period that a test is least likely to straddle.</summary>
     public async Task<List<JsonElement>> GetStatisticsAsync(string what)
     {

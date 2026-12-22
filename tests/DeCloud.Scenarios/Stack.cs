@@ -1,5 +1,7 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using Nethereum.ABI.FunctionEncoding.Attributes;
+using Nethereum.RPC.Eth.DTOs;
 using Nethereum.Web3;
 using Xunit;
 
@@ -80,6 +82,27 @@ public sealed class Stack : IAsyncLifetime
         var raw = await new Web3(RpcUrl).Eth.GetContract(abi, EscrowAddress).GetFunction(mapping)
             .CallAsync<System.Numerics.BigInteger>(wallet);
         return Web3.Convert.FromWei(raw, 6);
+    }
+
+    /// <summary>What the escrow took from a user for each payee, fee included, from the contract's own events.</summary>
+    public async Task<Dictionary<string, decimal>> GetPaymentsAsync(string user)
+    {
+        var usage = new Web3(RpcUrl).Eth.GetEvent<UsageReportedEvent>(EscrowAddress);
+        var events = await usage.GetAllChangesAsync(usage.CreateFilterInput<string>(
+            user, BlockParameter.CreateEarliest(), BlockParameter.CreateLatest()));
+        return events.GroupBy(e => e.Event.Node)
+            .ToDictionary(g => g.Key, g => g.Sum(e => Web3.Convert.FromWei(e.Event.Amount, 6)));
+    }
+
+    [Event("UsageReported")]
+    private sealed class UsageReportedEvent : IEventDTO
+    {
+        [Parameter("address", "user", 1, true)] public string User { get; set; } = "";
+        [Parameter("address", "node", 2, true)] public string Node { get; set; } = "";
+        [Parameter("uint256", "amount", 3)] public System.Numerics.BigInteger Amount { get; set; }
+        [Parameter("uint256", "nodeShare", 4)] public System.Numerics.BigInteger NodeShare { get; set; }
+        [Parameter("uint256", "platformFee", 5)] public System.Numerics.BigInteger PlatformFee { get; set; }
+        [Parameter("string", "vmId", 6)] public string VmId { get; set; } = "";
     }
 
     /// <summary>Send an Anvil-only request, such as pausing block production; returns the result as JSON text.</summary>
