@@ -49,6 +49,41 @@ public sealed class BillingTests
         await tenant.DeleteVmAsync(vmId);
     }
 
+    [Fact]
+    public async Task Replication_is_billed_for_the_confirmed_blocks_only()
+    {
+        const int copies = 3;
+        // Some 30 s after a replicated VM is ready, its simulated node reports 101 blocks,
+        // of which two are the same, so 100 are stored (Sim:VmDiskBlocks). 1 MB each, at
+        // Pricing:DefaultReplicationPerMbPerHour in appsettings.json.
+        const decimal perHour = 100 * copies * 0.000001m;
+
+        var tenant = await Tenant.ReadyWithDepositAsync(_stack, 25m);
+        // Big enough that a charge is made on every billing cycle.
+        var vmId = await tenant.CreateVmAsync(cpuCores: 4, memoryGb: 4, replicationFactor: copies);
+        await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
+
+        List<JsonElement> usage = new();
+        await Stack.Eventually("a charge for replication", TimeSpan.FromMinutes(3), async () =>
+        {
+            usage = await tenant.GetUsageAsync(vmId);
+            return usage.Any(u => Replication(u) > 0m);
+        });
+        await tenant.DeleteVmAsync(vmId);
+
+        Assert.All(usage, AssertComputeChargeAddsUp);
+        // Nothing until the copies were confirmed, then exactly what is stored.
+        Assert.Equal(0m, Replication(usage[^1])); // newest first
+        Assert.All(usage.Where(u => Replication(u) > 0m), u =>
+        {
+            var hours = (decimal)TimeSpan.Parse(u.GetProperty("duration").GetString()!).TotalHours;
+            Assert.Equal(perHour * hours, Replication(u), precision: 10);
+        });
+    }
+
+    private static decimal Replication(JsonElement charge) =>
+        charge.GetProperty("split").GetProperty("replication").GetDecimal();
+
     /// <summary>Every compute charge says what it is made of, and the parts are the whole.</summary>
     private static void AssertComputeChargeAddsUp(JsonElement charge)
     {

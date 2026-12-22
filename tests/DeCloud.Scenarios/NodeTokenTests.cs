@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using DeCloud.Shared.Enums;
 using Nethereum.Signer;
 using Xunit;
 
@@ -37,6 +38,44 @@ public sealed class NodeTokenTests
                 await api.PostAsJsonAsync($"/api/nodes/{nodeId}/deregister", new { reason = "scenario test" }),
                 "deregister");
         Assert.Equal(HttpStatusCode.Unauthorized, await op.WhoAmIAsync(second));
+    }
+
+    /// <summary>
+    /// The block list of a VM is used to recover it and to bill its copies, so only the
+    /// node that hosts the VM may write it. That the host itself is accepted is covered by
+    /// BillingTests.Replication_is_billed_for_the_confirmed_blocks_only.
+    /// </summary>
+    [Fact]
+    public async Task Only_the_host_of_a_vm_can_report_its_blocks()
+    {
+        var tenant = await Tenant.ReadyWithDepositAsync(_stack, 25m);
+        var vmId = await tenant.CreateSmallVmAsync();
+        var vm = await tenant.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.FromMinutes(2));
+
+        // Everything a stranger could know, the host's node id included.
+        var forged = new
+        {
+            vmId, nodeId = vm.GetProperty("nodeId").GetString(), rootCid = "forged", version = 1,
+            changedBlockCids = new[] { "forged" }, blockCount = 1, blockSizeKb = 1024, totalBytes = 1048576,
+        };
+        async Task<HttpStatusCode> ReportAsync(string? token)
+        {
+            using var api = _stack.NewClient(token);
+            return (await api.PostAsJsonAsync("/api/blockstore/manifest", forged)).StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await ReportAsync(token: null));
+        Assert.Equal(HttpStatusCode.Forbidden, await ReportAsync(tenant.AccessToken));
+
+        var otherNode = new Operator(_stack);
+        var (otherNodeId, otherToken) = await otherNode.RegisterAsync();
+        Assert.Equal(HttpStatusCode.Forbidden, await ReportAsync(otherToken));
+
+        using (var api = _stack.NewClient(otherToken))
+            await Tenant.ReadAsync(
+                await api.PostAsJsonAsync($"/api/nodes/{otherNodeId}/deregister", new { reason = "scenario test" }),
+                "deregister");
+        await tenant.DeleteVmAsync(vmId);
     }
 
     /// <summary>A node operator with a new wallet and a made-up machine.</summary>

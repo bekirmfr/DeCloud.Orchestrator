@@ -49,8 +49,10 @@ real `DeCloudEscrow` contract on a local chain. The system templates and DHT bin
 from DeCloud.Builds on GitHub, verified as in production, so `up` needs internet access.
 
 Simulated: VMs (they "boot" in a few seconds and report ready), node hardware, and all
-host networking. Simulated nodes only take the DHT obligation; Relay and BlockStore need
-real VMs. See `tests/DeCloud.NodeAgent.SimHost/README.md` in the NodeAgent repository.
+host networking. Simulated nodes take the DHT and BlockStore obligations; Relay needs a
+real VM. They report made-up disk blocks and copies, so confirming and billing replication
+can be tested, but no block is stored or moved. See
+`tests/DeCloud.NodeAgent.SimHost/README.md` in the NodeAgent repository.
 
 ## Scenario tests
 

@@ -25,7 +25,9 @@ networks:
   devnet:
     ipam:
       config:
-        - subnet: 172.31.250.0/24
+        # In the range of the DeCloud mesh: the orchestrator accepts no other
+        # address from a DHT VM, and asks it which peers hold a disk block.
+        - subnet: 10.20.250.0/24
 
 x-devchain-build: &devchain-build
   context: ./chain
@@ -110,7 +112,7 @@ services:
       - "127.0.0.1:5050:5000"
     networks:
       devnet:
-        ipv4_address: 172.31.250.10
+        ipv4_address: 10.20.250.10
     volumes:
       - ./.run/deployed.env:/run/decloud/deployed.env:ro
     # The contract addresses exist only after the deploy job, so they are read at start.
@@ -135,7 +137,7 @@ services:
       Auth__SiweDomains__1: localhost:5050
       # Front-end dev server (wwwroot-next, Vite) pointed at this stack.
       Auth__SiweDomains__2: localhost:3001
-      OrchestratorClient__BaseUrl: http://172.31.250.10:5000
+      OrchestratorClient__BaseUrl: http://10.20.250.10:5000
       # Local chain only (contract addresses: see entrypoint)
       Payment__RpcUrl: http://anvil:8545
       Payment__OrchestratorPrivateKey: ${ORCHESTRATOR_PRIVATE_KEY:?start the stack with dev/decloud-dev up}
@@ -150,6 +152,10 @@ services:
       Payment__SettlementInterval: "00:00:05"
       Payment__SettlementInitialDelay: "00:00:05"
       Payment__MinSettlementAmount: "0.0001"
+      # Look for new disk copies every few seconds
+      # (production defaults: every 5 min, first time after 2 min)
+      Lazysync__AuditInterval: "00:00:10"
+      Lazysync__StartupDelay: "00:00:05"
       # No public ingress, no DNS
       CentralIngress__Enabled: "false"
       CentralIngress__AutoRegisterOnStart: "false"
@@ -170,14 +176,16 @@ services:
       - "127.0.0.1:5101:5100"
     networks:
       devnet:
-        ipv4_address: 172.31.250.11
+        ipv4_address: 10.20.250.11
     environment:
       Sim__OperatorPrivateKey: ${NODE1_PRIVATE_KEY:?start the stack with dev/decloud-dev up}
-      OrchestratorClient__BaseUrl: http://172.31.250.10:5000
-      Node__PublicIp: 172.31.250.11
+      OrchestratorClient__BaseUrl: http://10.20.250.10:5000
+      Node__PublicIp: 10.20.250.11
       Node__Name: sim-node-1
       # Fast enough for the Standard tier (benchmark 2500), the default for tenant VMs.
       Sim__BenchmarkScore: "2500"
+      # Over 100 GB, so the node also stores blocks and can host replicated VMs.
+      Sim__StorageGb: "120"
 
   node-2:
     <<: *sim-node
@@ -185,10 +193,11 @@ services:
       - "127.0.0.1:5102:5100"
     networks:
       devnet:
-        ipv4_address: 172.31.250.12
+        ipv4_address: 10.20.250.12
     environment:
       Sim__OperatorPrivateKey: ${NODE2_PRIVATE_KEY:?start the stack with dev/decloud-dev up}
-      OrchestratorClient__BaseUrl: http://172.31.250.10:5000
-      Node__PublicIp: 172.31.250.12
+      OrchestratorClient__BaseUrl: http://10.20.250.10:5000
+      Node__PublicIp: 10.20.250.12
       Node__Name: sim-node-2
       Sim__BenchmarkScore: "2500"
+      Sim__StorageGb: "120"
