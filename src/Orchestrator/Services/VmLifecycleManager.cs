@@ -227,7 +227,21 @@ public class VmLifecycleManager : IVmLifecycleManager
         {
             case VmStatus.Running:
                 vm.PowerState = VmPowerState.Running;
-                vm.StartedAt ??= context.CompletedAt ?? DateTime.UtcNow;
+                // StartedAt is the start of the current run, not the first ever start,
+                // and a new run clears the last stop time. A deploy, start or migration
+                // (command ack / manual) begins a new run. A heartbeat only observes:
+                // it may be correcting a brief false Error, or a guest still shutting
+                // down after a stop (BillingService's unpaid stop reads StoppedAt to
+                // see that), so it changes neither time, only fills a missing start.
+                if (context.Trigger != TransitionTrigger.Heartbeat)
+                {
+                    vm.StartedAt = context.CompletedAt ?? DateTime.UtcNow;
+                    vm.StoppedAt = null;
+                }
+                else
+                {
+                    vm.StartedAt ??= context.CompletedAt ?? DateTime.UtcNow;
+                }
                 // A VM reaches Running through deploy, a StartVm ack, or a heartbeat
                 // confirming one of those. The exception: a guest that is still shutting
                 // down is reported as running, which must not undo the stop.

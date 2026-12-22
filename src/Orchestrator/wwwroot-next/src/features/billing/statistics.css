@@ -60,5 +60,7 @@
 .stats th, .stats td { padding: var(--space-2); border-bottom: 1px solid var(--border-subtle); text-align: right; white-space: nowrap; font-weight: var(--fw-regular); }
 .stats th:first-child { text-align: left; padding-left: 0; }
 .stats thead th { color: var(--text-tertiary); font-size: var(--text-xs); }
+/* A long VM name wraps, so the total beside it stays in view on a phone. */
+.stats tbody th { white-space: normal; overflow-wrap: anywhere; min-width: 130px; }
 .stats td { color: var(--text-secondary); }
 .stats td strong { color: var(--text-primary); font-weight: var(--fw-medium); }

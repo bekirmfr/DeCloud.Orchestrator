@@ -192,6 +192,7 @@ button {
    the remaining native chrome (number steppers, the option list, checkbox box). */
 select,
 textarea,
+input:not([type]),
 input[type="text"],
 input[type="number"],
 input[type="search"],
@@ -205,11 +206,26 @@ input[type="password"] {
     background: var(--canvas);
     color: var(--text-primary);
     resize: vertical;
+    /* A control may shrink with its row, but never push the page wider. */
+    min-width: 0;
+    max-width: 100%;
 }
 
     input::placeholder {
         color: var(--text-tertiary);
     }
+
+input[type="file"] { min-width: 0; max-width: 100%; }
+
+/* Phones zoom into a control whose text is smaller than 16px, and stay zoomed. */
+@media (max-width: 880px) {
+    select, textarea, input { font-size: 16px !important; }
+}
+
+/* Small buttons get a finger-sized height on touch screens. */
+@media (pointer: coarse) {
+    .btn-ghost.toggle, .stats-choice button { min-height: 36px; }
+}
 
 /* Checked state uses the brand accent instead of the UA default. */
 input[type="checkbox"],

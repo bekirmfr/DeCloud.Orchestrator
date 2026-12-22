@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useParams } from "react-router-dom";
+import { MOBILE_QUERY, useMediaQuery } from "../../app/useMediaQuery";
 import { tokenStore } from "../../auth/tokenStore";
 
 // Phase 3 tail · full-page in-app file browser (new tab), a faithful rebuild of
 // the legacy file-browser.html: toolbar + breadcrumb, a columned file list with
-// single-click select / double-click open / right-click menu, a toggleable
+// single-click select / double-click open / right-click (or "⋯") menu, a toggleable
 // transfer panel with per-file progress (concurrent up+down), and modal dialogs.
+// On a phone, size and date fold under the name, and one tap opens a folder or a
+// file's menu, because double-click and right-click don't exist there.
 // Transport: WebSocket through the orchestrator proxy —
 // /api/sftp-proxy/{vmId}?user=&password=&token= (password path, proven). JSON
 // protocol; download and upload are chunked (base64, 64 KB).
@@ -31,6 +34,7 @@ const rid = () => Math.random().toString(36).slice(2, 9);
 
 export function FileBrowserPage() {
   const { id = "" } = useParams();
+  const mobile = useMediaQuery(MOBILE_QUERY);
   const [phase, setPhase] = useState<"form" | "live">("form");
   const [username, setUsername] = useState("root");
   const [password, setPassword] = useState("");
@@ -168,10 +172,15 @@ export function FileBrowserPage() {
 
   const tbtn: CSSProperties = { fontSize: "var(--text-sm)" };
   const col: CSSProperties = { padding: "6px 10px", fontSize: "var(--text-sm)", borderBottom: "1px solid var(--border-subtle)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
-  const gridCols = "minmax(160px,1fr) 90px 160px 110px";
+  const gridCols = mobile ? "minmax(0,1fr) 48px" : "minmax(160px,1fr) 90px 160px 110px 44px";
+  const openMenu = (x: number, y: number, entry: Entry) => {
+    setSelected(entry.path);
+    // Keep the whole menu on screen.
+    setCtx({ x: Math.max(8, Math.min(x, window.innerWidth - 170)), y: Math.max(8, Math.min(y, window.innerHeight - 160)), entry });
+  };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100vh", padding: "var(--space-3)", gap: "var(--space-2)", boxSizing: "border-box" }}
+    <div style={{ display: "flex", flexDirection: "column", height: "100dvh", padding: "var(--space-3)", gap: "var(--space-2)", boxSizing: "border-box" }}
       onClick={() => ctx && setCtx(null)}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
         <h1 style={{ margin: 0, fontSize: "var(--text-lg)" }}>Files</h1>
@@ -213,25 +222,47 @@ export function FileBrowserPage() {
             })}
           </div>
 
-          <div style={{ display: "flex", gap: "var(--space-2)", flex: 1, minHeight: 0 }}>
+          <div style={{ display: "flex", flexDirection: mobile ? "column" : "row", gap: "var(--space-2)", flex: 1, minHeight: 0 }}>
             {/* File list */}
-            <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", overflow: "hidden" }}
+            <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: "flex", flexDirection: "column", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", overflow: "hidden" }}
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => { e.preventDefault(); for (const f of Array.from(e.dataTransfer.files)) startUpload(f); }}>
               <div style={{ display: "grid", gridTemplateColumns: gridCols, background: "var(--surface-1)", color: "var(--text-secondary)", fontSize: "var(--text-xs)", fontWeight: "var(--fw-medium)" }}>
-                <span style={{ padding: "6px 10px" }}>Name</span><span style={{ padding: "6px 10px", textAlign: "right" }}>Size</span><span style={{ padding: "6px 10px" }}>Modified</span><span style={{ padding: "6px 10px" }}>Perms</span>
+                <span style={{ padding: "6px 10px" }}>Name</span>
+                {!mobile && <><span style={{ padding: "6px 10px", textAlign: "right" }}>Size</span><span style={{ padding: "6px 10px" }}>Modified</span><span style={{ padding: "6px 10px" }}>Perms</span></>}
+                <span />
               </div>
               <div style={{ overflow: "auto", flex: 1 }}>
                 {sorted.map((entry) => (
                   <div key={entry.path}
                     style={{ display: "grid", gridTemplateColumns: gridCols, cursor: "pointer", background: selected === entry.path ? "var(--surface-2)" : undefined }}
-                    onClick={() => setSelected(entry.path)}
-                    onDoubleClick={() => openItem(entry)}
-                    onContextMenu={(e) => { e.preventDefault(); setSelected(entry.path); setCtx({ x: e.clientX, y: e.clientY, entry }); }}>
+                    onClick={(e) => {
+                      if (!mobile) { setSelected(entry.path); return; }
+                      if (entry.isDirectory) { list(entry.path); return; }
+                      e.stopPropagation();       // the page closes the menu on click
+                      openMenu(e.clientX, e.clientY, entry);
+                    }}
+                    onDoubleClick={() => { if (!mobile) openItem(entry); }}
+                    onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, entry); }}>
+                    {mobile ? (
+                      <span style={{ ...col, padding: "10px", whiteSpace: "normal", overflowWrap: "anywhere" }}>
+                        {entry.isDirectory ? "📁" : "📄"}&nbsp; {entry.name}
+                        <span style={{ display: "block", marginTop: 2, fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>
+                          {[entry.isDirectory ? "" : fmtSize(entry.size), fmtDate(entry.modified)].filter(Boolean).join(" · ")}
+                        </span>
+                      </span>
+                    ) : (<>
                     <span style={{ ...col }}>{entry.isDirectory ? "📁" : "📄"}&nbsp; {entry.name}</span>
                     <span style={{ ...col, textAlign: "right", fontFamily: "var(--font-mono)", color: "var(--text-secondary)" }}>{entry.isDirectory ? "--" : fmtSize(entry.size)}</span>
                     <span style={{ ...col, color: "var(--text-secondary)" }}>{fmtDate(entry.modified)}</span>
                     <span style={{ ...col, fontFamily: "var(--font-mono)", color: "var(--text-tertiary)" }}>{entry.permissions ?? ""}</span>
+                    </>)}
+                    <span style={{ borderBottom: "1px solid var(--border-subtle)", display: "grid" }}>
+                      <button className="btn-ghost" aria-label={`Actions for ${entry.name}`} aria-haspopup="menu"
+                        style={{ border: 0, padding: 0, minHeight: mobile ? 44 : undefined }}
+                        onDoubleClick={(e) => e.stopPropagation()}
+                        onClick={(e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); openMenu(r.right - 160, r.bottom, entry); }}>⋯</button>
+                    </span>
                   </div>
                 ))}
                 {sorted.length === 0 && <div style={{ padding: "var(--space-4)", color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>This folder is empty.</div>}
@@ -240,7 +271,7 @@ export function FileBrowserPage() {
 
             {/* Transfer panel */}
             {showTransfers && (
-              <aside style={{ width: 280, border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+              <aside style={{ ...(mobile ? { maxHeight: "40%" } : { width: 280 }), flex: "none", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", display: "flex", flexDirection: "column", overflow: "hidden" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 10px", background: "var(--surface-1)", fontSize: "var(--text-sm)", fontWeight: "var(--fw-medium)" }}>
                   <span>Transfers</span>
                   <button className="btn-ghost" style={{ fontSize: "var(--text-xs)" }} onClick={() => setTransfers((p) => p.filter((t) => t.state === "active"))}>Clear done</button>

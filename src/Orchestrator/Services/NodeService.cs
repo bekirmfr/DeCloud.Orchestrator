@@ -2127,14 +2127,14 @@ public class NodeService : INodeService
         }
         else if (affectedVm.Status == VmStatus.Stopping)
         {
+            // The ack only means the node asked the VM to stop. A graceful shutdown
+            // is up to the guest, which can take a while or ignore it, so the VM
+            // stays Stopping (and billed: it still runs) until a heartbeat reports
+            // it shut off. Marking it Stopped here showed a still-running VM as
+            // stopped, and the next heartbeat flipped it to Running.
             _logger.LogInformation(
-                "Stop confirmed for VM {VmId} - transitioning to Stopped",
+                "Stop accepted by node for VM {VmId} - Stopping until the node reports it shut off",
                 affectedVm.Id);
-
-            await lifecycleManager.TransitionAsync(
-                affectedVm.Id,
-                VmStatus.Stopped,
-                TransitionContext.CommandAck(commandId, nodeId, ack.CompletedAt));
         }
         else if (registration?.CommandType == NodeCommandType.AllocatePort)
         {
@@ -2667,7 +2667,12 @@ public class NodeService : INodeService
                 //   (e.g. orphan VMs transitioned by TryDeployAsync before the node agent
                 //   destroys the libvirt domain). Attempting the transition produces
                 //   "Invalid VM transition: Deleted → Error" warnings every 15s.
-                var isTransitionalStatus = vm.Status is VmStatus.Provisioning
+                // The one exception: a node reporting a Stopping VM shut off is not
+                // stale, it is how a stop finishes (the StopVm ack only means the
+                // shutdown was asked for).
+                var stopFinished = vm.Status == VmStatus.Stopping && newStatus == VmStatus.Stopped;
+                var isTransitionalStatus = !stopFinished &&
+                                           vm.Status is VmStatus.Provisioning
                                                      or VmStatus.Stopping
                                                      or VmStatus.Deleting
                                                      or VmStatus.Deleted;

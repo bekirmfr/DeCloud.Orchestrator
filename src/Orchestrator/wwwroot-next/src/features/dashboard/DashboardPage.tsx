@@ -91,7 +91,7 @@ export function DashboardPage() {
             </div>
 
             {/* Primary row: workloads (wide) + balance (narrow); stacks on mobile. */}
-            <div style={{ display: "grid", gridTemplateColumns: mobile ? "1fr" : "1.7fr 1fr", gap: "var(--space-4)", alignItems: "start" }}>
+            <div style={{ display: "grid", gridTemplateColumns: mobile ? "minmax(0, 1fr)" : "1.7fr 1fr", gap: "var(--space-4)", alignItems: "start" }}>
                 {/* ── Running workloads ─────────────────────────────────────────── */}
                 <section className="card">
                     <CardHead title="Running Virtual Machines" cap={vms ? `${active.length} of ${vms.totalCount}` : undefined} />
@@ -189,7 +189,7 @@ export function DashboardPage() {
             </div>
 
             {/* Secondary row: nodes + templates summaries; stacks on mobile. */}
-            <div style={{ display: "grid", gridTemplateColumns: mobile ? "1fr" : "1fr 1fr", gap: "var(--space-4)" }}>
+            <div style={{ display: "grid", gridTemplateColumns: mobile ? "minmax(0, 1fr)" : "1fr 1fr", gap: "var(--space-4)" }}>
                 <SummaryCard
                     title="My Nodes" count={nodeCount} noun={nodeCount === 1 ? "node" : "nodes"}
                     to="/nodes?tab=mine" linkLabel="Manage nodes →"

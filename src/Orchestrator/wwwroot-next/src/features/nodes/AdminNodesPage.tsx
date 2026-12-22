@@ -22,8 +22,8 @@ const ago = (iso?: string) => {
 function Row({ n, onRemove, busy }: { n: OrchNode; onRemove: () => void; busy: boolean }) {
   const st = nodeStatus(n.status);
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: "var(--space-3)", padding: "var(--space-3)", border: "1px solid var(--border)", borderRadius: "var(--radius)", background: "var(--surface-1)" }}>
-      <div style={{ flex: 1, minWidth: 0 }}>
+    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-3)", padding: "var(--space-3)", border: "1px solid var(--border)", borderRadius: "var(--radius)", background: "var(--surface-1)" }}>
+      <div style={{ flex: "1 1 260px", minWidth: 0, overflowWrap: "anywhere" }}>
         <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
           <strong style={{ fontSize: "var(--text-md)" }}>{n.name}</strong>
           <span style={{ color: st.tone, fontSize: "var(--text-xs)", fontWeight: "var(--fw-medium)" }}>● {st.label}</span>

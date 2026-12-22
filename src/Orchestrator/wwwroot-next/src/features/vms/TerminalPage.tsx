@@ -73,7 +73,7 @@ export function TerminalPage() {
   }, [phase, id, username, password]);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100vh", padding: "var(--space-3)", gap: "var(--space-2)", boxSizing: "border-box" }}>
+    <div style={{ display: "flex", flexDirection: "column", height: "100dvh", padding: "var(--space-3)", gap: "var(--space-2)", boxSizing: "border-box" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
         <h1 style={{ margin: 0, fontSize: "var(--text-lg)" }}>Terminal</h1>
         <span style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)", fontFamily: "var(--font-mono)" }}>{status}</span>

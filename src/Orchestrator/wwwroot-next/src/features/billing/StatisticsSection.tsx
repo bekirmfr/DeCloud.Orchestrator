@@ -136,8 +136,8 @@ function Columns({ columns, parts, symbol }: { columns: Total[]; parts: Part[]; 
           })}
           {hovered && active != null && (
             <div className="stats-tip" style={active < columns.length / 2
-              ? { left: `${((active + 1) / columns.length) * 100}%` }
-              : { right: `${(1 - active / columns.length) * 100}%` }}>
+              ? { left: `min(${((active + 1) / columns.length) * 100}%, 100% - 170px)` }
+              : { right: `min(${(1 - active / columns.length) * 100}%, 100% - 170px)` }}>
               <strong>{formatUsdc(hovered.total)} {symbol}</strong>
               <span>{hovered.name}</span>
               {parts.filter((p) => hovered.parts[p.key] !== 0).map((p) => (
