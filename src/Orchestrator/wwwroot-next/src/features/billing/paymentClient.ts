@@ -1,4 +1,4 @@
-import { Contract, parseUnits, formatUnits, type Signer } from "ethers";
+import { Contract, getAddress, parseUnits, formatUnits, type Signer } from "ethers";
 import type { DepositInfoResponse } from "./useBalance";
 
 // Phase 6 · Slice 2. On-chain money flows, ported faithfully from the legacy
@@ -6,7 +6,8 @@ import type { DepositInfoResponse } from "./useBalance";
 // directly via the wallet signer.
 //
 // SAFETY — every guard from the reference is preserved:
-//   • frozen()/replacementContract — never transact against a migrated contract.
+//   • frozen()/replacementContract — never deposit into a replaced contract.
+//     Withdrawals stay open: the contract keeps them working after a freeze.
 //   • minimum deposit, USDC balance, allowance-then-approve, real decimals.
 //   • EIP-1559 gas floors tuned for Polygon (×1.2, min 30 gwei, 50/30 fallback).
 //   • network match — fail CLOSED (ask the user to switch) rather than auto-add
@@ -28,6 +29,9 @@ const ESCROW_ABI = [
   "function nodeWithdraw(uint256 amount)",
   "function frozen() view returns (bool)",
   "function replacementContract() view returns (address)",
+  "function owner() view returns (address)",
+  "function platformFees() view returns (uint256)",
+  "function withdrawPlatformFees(address to, uint256 amount)",
 ];
 
 export interface TxProgress {
@@ -53,6 +57,9 @@ interface EscrowContract {
   nodeWithdraw(amount: bigint | number, overrides?: Overrides): Promise<ContractTx>;
   frozen(): Promise<boolean>;
   replacementContract(): Promise<string>;
+  owner(): Promise<string>;
+  platformFees(): Promise<bigint>;
+  withdrawPlatformFees(to: string, amount: bigint, overrides?: Overrides): Promise<ContractTx>;
 }
 
 function contracts(signer: Signer, config: DepositInfoResponse): { usdc: UsdcContract; escrow: EscrowContract } {
@@ -62,15 +69,15 @@ function contracts(signer: Signer, config: DepositInfoResponse): { usdc: UsdcCon
   };
 }
 
-/** Never transact against a migrated contract — funds would be stranded. */
+/** Never deposit into a replaced contract. */
 async function assertNotFrozen(escrow: EscrowContract): Promise<void> {
   const frozen = await escrow.frozen();
   if (!frozen) return;
   let replacement = "";
   try { replacement = await escrow.replacementContract(); } catch { /* best-effort */ }
   throw new Error(
-    `The escrow contract has been migrated${replacement ? ` to ${replacement}` : ""}. ` +
-    `Use the classic app to move funds to the new contract.`
+    `This escrow contract no longer takes deposits${replacement ? `. It was replaced by ${replacement}` : ""}. ` +
+    `You can still withdraw what you have in it.`
   );
 }
 
@@ -154,13 +161,66 @@ export async function withdrawEarnings(
 ): Promise<{ txHash: string }> {
   const { escrow } = contracts(signer, config);
   await assertNetwork(signer, config);
-  await assertNotFrozen(escrow);
-  const gas = await gasOverrides(signer); 
+  const gas = await gasOverrides(signer);
   onProgress({ message: "Withdraw earnings — confirm in your wallet." });
   const tx = await escrow.nodeWithdraw(0, gas);
   onProgress({ message: "Waiting for confirmation…", txHash: tx.hash });
   await tx.wait();
   onProgress({ message: "Withdrawal confirmed.", txHash: tx.hash });
+  return { txHash: tx.hash };
+}
+
+/** The part of the deposit that can be taken out: what the contract holds, less
+ *  usage that is not billed on chain yet. USDC has 6 decimals; round down. */
+export function withdrawableDeposit(onChain: number, available: number): number {
+  return Math.max(0, Math.floor(Math.min(onChain, available) * 1e6 + 1e-3) / 1e6);
+}
+
+/** Take unused deposit back to the wallet. */
+export async function withdrawDeposit(
+  signer: Signer,
+  config: DepositInfoResponse,
+  amount: string,
+  onProgress: (p: TxProgress) => void = () => {},
+): Promise<{ txHash: string }> {
+  const { usdc, escrow } = contracts(signer, config);
+  await assertNetwork(signer, config);
+  const wei = parseUnits(amount, Number(await usdc.decimals()));
+  // The contract reads 0 as "everything", so an empty amount must never reach it.
+  if (wei <= 0n) throw new Error("Enter a valid amount.");
+  const gas = await gasOverrides(signer);
+  onProgress({ message: "Withdraw — confirm in your wallet." });
+  const tx = await escrow.withdrawBalance(wei, gas);
+  onProgress({ message: "Waiting for confirmation…", txHash: tx.hash });
+  await tx.wait();
+  return { txHash: tx.hash };
+}
+
+/** Platform fees held by the escrow, or null when this wallet is not its owner.
+ *  Only decides what to show; the contract itself refuses anyone else. */
+export async function readPlatformFees(signer: Signer, config: DepositInfoResponse): Promise<number | null> {
+  const { usdc, escrow } = contracts(signer, config);
+  const [owner, me] = await Promise.all([escrow.owner(), signer.getAddress()]);
+  if (getAddress(owner) !== getAddress(me)) return null;
+  return Number(formatUnits(await escrow.platformFees(), Number(await usdc.decimals())));
+}
+
+/** Withdraw all platform fees to the owner's wallet. This call has no "0 = all",
+ *  so it sends the exact amount; fees can only grow before it is mined. */
+export async function withdrawPlatformFees(
+  signer: Signer,
+  config: DepositInfoResponse,
+  onProgress: (p: TxProgress) => void = () => {},
+): Promise<{ txHash: string }> {
+  const { escrow } = contracts(signer, config);
+  await assertNetwork(signer, config);
+  const amount = await escrow.platformFees();
+  if (amount === 0n) throw new Error("There are no platform fees to withdraw.");
+  const gas = await gasOverrides(signer);
+  onProgress({ message: "Withdraw platform fees — confirm in your wallet." });
+  const tx = await escrow.withdrawPlatformFees(await signer.getAddress(), amount, gas);
+  onProgress({ message: "Waiting for confirmation…", txHash: tx.hash });
+  await tx.wait();
   return { txHash: tx.hash };
 }
 

@@ -5,9 +5,12 @@ import { useAuth } from "../../auth/AuthProvider";
 import {
     useBalance, useDepositInfo, runwayDays, formatRunway, LOW_RUNWAY_DAYS,
 } from "./useBalance";
-import { withdrawEarnings, readOnChain, addUsdcToWallet } from "./paymentClient";
+import {
+    withdrawEarnings, readOnChain, addUsdcToWallet, withdrawableDeposit, readPlatformFees, withdrawPlatformFees,
+} from "./paymentClient";
 import { useMyNodeEarnings } from "../nodes/useNodes";
 import { DepositModal } from "./DepositModal";
+import { WithdrawModal } from "./WithdrawModal";
 import { StatisticsSection } from "./StatisticsSection";
 
 // Phase 6 · Wallet. Balance/runway/usage (read-only, Slice 1) + native on-chain
@@ -59,7 +62,16 @@ export function WalletPage() {
         staleTime: 20_000,
     });
 
+    // Null for everyone but the escrow's owner.
+    const { data: platformFees } = useQuery({
+        queryKey: ["onchain-balances", "platform-fees", info?.escrowContractAddress, wallet.kind === "connected" ? wallet.address : null],
+        queryFn: async () => readPlatformFees(await getSigner(), info!),
+        enabled: !!info && connected,
+        staleTime: 20_000,
+    });
+
     const [depositOpen, setDepositOpen] = useState(false);
+    const [withdrawOpen, setWithdrawOpen] = useState(false);
     const [busy, setBusy] = useState(false);
     const [progress, setProgress] = useState<string | null>(null);
     const [err, setErr] = useState<string | null>(null);
@@ -70,6 +82,7 @@ export function WalletPage() {
     const lowRunway = days != null && days < LOW_RUNWAY_DAYS;
     const explorerTx = (hash: string) => (info?.explorerUrl ? `${info.explorerUrl}/tx/${hash}` : undefined);
     const pendingPayout = onchain?.pendingPayout ?? 0;
+    const maxWithdraw = onchain && bal ? withdrawableDeposit(onchain.userBalance, bal.balance) : 0;
     // Accruing node revenue not yet settled on-chain — will move to the escrow
     // (withdrawable) at the next settlement. Node share only; per-node reliable.
     const { data: nodeEarnings } = useMyNodeEarnings(api);
@@ -89,6 +102,22 @@ export function WalletPage() {
             setProgress(null);
             refresh();
         } catch (e) {
+            setErr(rejected(e) ? "Cancelled in wallet." : (e as Error).message || "Withdrawal failed.");
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    async function onWithdrawPlatformFees() {
+        if (!info || !platformFees) return;
+        if (!window.confirm(`Withdraw ${money(platformFees)} in platform fees to your wallet?`)) return;
+        setBusy(true); setErr(null); setProgress(null);
+        try {
+            await withdrawPlatformFees(await getSigner(), info, (p) => setProgress(p.message));
+            setProgress("Platform fees sent to your wallet.");
+            refresh();
+        } catch (e) {
+            setProgress(null);
             setErr(rejected(e) ? "Cancelled in wallet." : (e as Error).message || "Withdrawal failed.");
         } finally {
             setBusy(false);
@@ -137,8 +166,9 @@ export function WalletPage() {
                                     {bal.hourlyBurnRate > 0 ? ` · ${bal.hourlyBurnRate.toFixed(4)} ${sym}/hr` : ""}
                                 </div>
                             </div>
-                            <div style={{ display: "flex", gap: 8, whiteSpace: "nowrap" }}>
+                            <div style={{ display: "flex", gap: 8, whiteSpace: "nowrap", flexWrap: "wrap" }}>
                                 <button className="btn-primary" disabled={!connected || !info || busy} onClick={() => { setErr(null); setDepositOpen(true); }}>Deposit</button>
+                                {connected && <button className="btn-ghost" disabled={!info || busy || maxWithdraw <= 0} onClick={() => { setErr(null); setProgress(null); setWithdrawOpen(true); }}>Withdraw</button>}
                                 {connected && <button className="btn-ghost" disabled={!info || busy} onClick={onAddUsdc}>Add USDC to wallet</button>}
                             </div>
                         </div>
@@ -172,6 +202,16 @@ export function WalletPage() {
                                 <strong style={{ fontWeight: "var(--fw-medium)", color: "var(--text-secondary)" }}>Withdrawable</strong> is settled node &amp; template revenue held in the escrow — withdraws the full balance.{" "}
                                 <strong style={{ fontWeight: "var(--fw-medium)", color: "var(--text-secondary)" }}>Unsettled</strong> is your nodes&rsquo; share of recent usage, moved to withdrawable after the next on-chain settlement.
                             </p>
+                        </Section>
+                    )}
+
+                    {platformFees != null && (
+                        <Section title="Platform fees">
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "var(--space-3)", flexWrap: "wrap" }}>
+                                <Stat label="Held in the escrow" value={money(platformFees)} />
+                                <button className="btn-ghost" disabled={busy || platformFees <= 0} onClick={onWithdrawPlatformFees}>Withdraw platform fees</button>
+                            </div>
+                            <p style={{ margin: 0, color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>Shown because this wallet owns the escrow contract.</p>
                         </Section>
                     )}
 
@@ -227,6 +267,9 @@ export function WalletPage() {
             )}
 
             {depositOpen && <DepositModal onClose={() => setDepositOpen(false)} />}
+            {withdrawOpen && (
+                <WithdrawModal max={maxWithdraw} unpaid={bal?.unpaidUsage ?? 0} running={(bal?.hourlyBurnRate ?? 0) > 0} sym={sym} onClose={() => setWithdrawOpen(false)} />
+            )}
         </div>
     );
 }
