@@ -1,0 +1,32 @@
+using System.Diagnostics;
+
+namespace DeCloud.Scenarios;
+
+/// <summary>
+/// The sim nodes, called as their operator does with the decloud CLI. The agent serves
+/// that API to its own machine only, so each call is made inside the node's container.
+/// </summary>
+public static class SimNodes
+{
+    public static readonly string[] Containers =
+        (Environment.GetEnvironmentVariable("DECLOUD_NODE_CONTAINERS") ?? "decloud-dev-node-1-1,decloud-dev-node-2-1")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    /// <summary>One call to a node's agent (SimHost local-call): the answer, or null if it was not a 2xx.</summary>
+    public static async Task<string?> CallAsync(string container, string method, string path)
+    {
+        var psi = new ProcessStartInfo("docker")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var arg in new[] { "exec", container, "dotnet", "DeCloud.NodeAgent.SimHost.dll", "local-call", method, path })
+            psi.ArgumentList.Add(arg);
+        using var process = Process.Start(psi)!;
+        var errors = process.StandardError.ReadToEndAsync();
+        var output = await process.StandardOutput.ReadToEndAsync();
+        await errors;
+        await process.WaitForExitAsync();
+        return process.ExitCode == 0 ? output : null;
+    }
+}
