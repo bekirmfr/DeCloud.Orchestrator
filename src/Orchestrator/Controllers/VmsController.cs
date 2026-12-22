@@ -566,7 +566,9 @@ public class VmsController : ControllerBase
 
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
             HttpContext.RequestServices.GetRequiredService<Orchestrator.Services.NodeAgentKeys>().Apply(request.Headers, node);
-            var response = await _httpClient.SendAsync(request, cts.Token);
+            using var agentClient = HttpContext.RequestServices
+                .GetRequiredService<Orchestrator.Services.NodeAgentTls>().Client(node, _httpClient.Timeout);
+            var response = await agentClient.SendAsync(request, cts.Token);
             var body = await response.Content.ReadAsStringAsync(cts.Token);
 
             // The node returns DiagnosticsResult JSON whether the log is
@@ -649,9 +651,9 @@ public class VmsController : ControllerBase
         var port = node.AgentPort > 0 ? node.AgentPort : 5100;
 
         if (node.CgnatInfo != null && !string.IsNullOrEmpty(node.CgnatInfo.TunnelIp))
-            return $"http://{node.CgnatInfo.TunnelIp}:{port}";
+            return Orchestrator.Services.NodeAgentTls.BaseUrl(node, node.CgnatInfo.TunnelIp, port);
 
-        return $"http://{node.PublicIp}:{port}";
+        return Orchestrator.Services.NodeAgentTls.BaseUrl(node, node.PublicIp, port);
     }
 
     /// <summary>

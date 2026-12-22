@@ -150,7 +150,7 @@ public class WebSocketProxyMiddleware
         }
 
         var queryString = string.Join("&", queryParams.Select(kv => $"{kv.Key}={Uri.EscapeDataString(kv.Value)}"));
-        var upstreamUrl = $"ws://{nodeHost}:{nodePort}/api/vms/{vmId}/{nodeEndpoint}?{queryString}";
+        var upstreamUrl = $"{Orchestrator.Services.NodeAgentTls.BaseUrl(node, nodeHost, nodePort, webSocket: true)}/api/vms/{vmId}/{nodeEndpoint}?{queryString}";
 
         _logger.LogInformation(
             "Proxying {Endpoint}: {VmId} → {Upstream} ({RoutingInfo})",
@@ -173,6 +173,7 @@ public class WebSocketProxyMiddleware
             // Configure connection with longer timeout for CGNAT routes
             upstreamWebSocket.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
             context.RequestServices.GetRequiredService<Orchestrator.Services.NodeAgentKeys>().Apply(upstreamWebSocket.Options, node);
+            Orchestrator.Services.NodeAgentTls.Apply(upstreamWebSocket.Options, node);
             var connectionTimeout = CancellationTokenSource.CreateLinkedTokenSource(
                 context.RequestAborted,
                 new CancellationTokenSource(TimeSpan.FromSeconds(60)).Token);

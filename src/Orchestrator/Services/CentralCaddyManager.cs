@@ -392,7 +392,7 @@ public class CentralCaddyManager : ICentralCaddyManager
         }
 
         var atId = $"vm-{route.VmId}";
-        return await UpsertRouteByIdAsync(atId, BuildRouteConfig(route, await AgentKeyAsync(route.NodeId)), ct);
+        return await UpsertRouteByIdAsync(atId, BuildRouteConfig(route, Upstream(route, await _dataStore.GetNodeAsync(route.NodeId))), ct);
     }
 
     public Task<bool> RemoveVmRouteAsync(string vmId, CancellationToken ct = default)
@@ -405,7 +405,7 @@ public class CentralCaddyManager : ICentralCaddyManager
     {
         var atId = $"cd-{customDomain.Id}";
         return await UpsertRouteByIdAsync(
-            atId, BuildCustomDomainRouteConfig(customDomain, vmRoute, await AgentKeyAsync(vmRoute.NodeId)), ct);
+            atId, BuildCustomDomainRouteConfig(customDomain, vmRoute, Upstream(vmRoute, await _dataStore.GetNodeAsync(vmRoute.NodeId))), ct);
     }
 
     public Task<bool> RemoveCustomDomainRouteAsync(string customDomainId, CancellationToken ct = default)
@@ -428,13 +428,13 @@ public class CentralCaddyManager : ICentralCaddyManager
         // VmPrivateIp is metadata only — BuildRouteConfig routes to NodePublicIp:5100
         // and rewrites to /api/vms/{vmId}/proxy/http/{port}. Filtering on VmPrivateIp
         // silently drops migrated VMs whose private IP hasn't been updated on the new node.
-        var agentKeys = new Dictionary<string, string?>();
+        var nodes = new Dictionary<string, Node?>();
         foreach (var nodeId in vmRoutes.Select(r => r.NodeId).Distinct())
-            agentKeys[nodeId] = await AgentKeyAsync(nodeId);
+            nodes[nodeId] = await _dataStore.GetNodeAsync(nodeId);
 
         var caddyVmRoutes = vmRoutes
             .Where(r => !string.IsNullOrEmpty(r.NodePublicIp))
-            .Select(r => BuildRouteConfig(r, agentKeys[r.NodeId]))
+            .Select(r => BuildRouteConfig(r, Upstream(r, nodes[r.NodeId])))
             .ToList();
 
         // Build custom domain routes — each custom domain maps to a VM's existing route info
@@ -443,7 +443,7 @@ public class CentralCaddyManager : ICentralCaddyManager
         {
             if (vmRouteLookup.TryGetValue(cd.VmId, out var vmRoute))
             {
-                caddyVmRoutes.Add(BuildCustomDomainRouteConfig(cd, vmRoute, agentKeys[vmRoute.NodeId]));
+                caddyVmRoutes.Add(BuildCustomDomainRouteConfig(cd, vmRoute, Upstream(vmRoute, nodes[vmRoute.NodeId])));
             }
         }
 
@@ -660,7 +660,7 @@ public class CentralCaddyManager : ICentralCaddyManager
     /// <summary>
     /// Build route configuration for a single VM
     /// </summary>
-    private object BuildRouteConfig(CentralIngressRoute route, string? agentKey)
+    private object BuildRouteConfig(CentralIngressRoute route, AgentUpstream upstream)
     {
         var subdomain = route.Subdomain.EndsWith($".{_options.BaseDomain}")
             ? route.Subdomain
@@ -685,13 +685,13 @@ public class CentralCaddyManager : ICentralCaddyManager
                 handler = "reverse_proxy",
                 upstreams = new[]
                 {
-                    new { dial = $"{route.NodePublicIp}:5100" }
+                    new { dial = upstream.Dial }
                 },
                 headers = new
                 {
                     request = new
                     {
-                        set = WithAgentKey(agentKey, new Dictionary<string, string[]>
+                        set = WithAgentKey(upstream.Key, new Dictionary<string, string[]>
                         {
                             ["Host"] = new[] { "{http.request.host}" },
                             ["X-Forwarded-For"] = new[] { "{http.request.remote.host}" },
@@ -701,15 +701,7 @@ public class CentralCaddyManager : ICentralCaddyManager
                         })
                     }
                 },
-                transport = new
-                {
-                    protocol = "http",
-                    read_buffer_size = 16384,
-                    versions = new[] { "1.1" },
-                    dial_timeout = "10s",
-                    response_header_timeout = "600s",
-                    read_timeout = "600s"
-                },
+                transport = upstream.Transport,
                 flush_interval = -1
             }
             },
@@ -720,7 +712,7 @@ public class CentralCaddyManager : ICentralCaddyManager
     /// <summary>
     /// Build route configuration for a custom domain pointing to a VM
     /// </summary>
-    private object BuildCustomDomainRouteConfig(CustomDomain customDomain, CentralIngressRoute vmRoute, string? agentKey)
+    private object BuildCustomDomainRouteConfig(CustomDomain customDomain, CentralIngressRoute vmRoute, AgentUpstream upstream)
     {
         return new Dictionary<string, object>
         {
@@ -741,13 +733,13 @@ public class CentralCaddyManager : ICentralCaddyManager
                 handler = "reverse_proxy",
                 upstreams = new[]
                 {
-                    new { dial = $"{vmRoute.NodePublicIp}:5100" }
+                    new { dial = upstream.Dial }
                 },
                 headers = new
                 {
                     request = new
                     {
-                        set = WithAgentKey(agentKey, new Dictionary<string, string[]>
+                        set = WithAgentKey(upstream.Key, new Dictionary<string, string[]>
                         {
                             ["Host"] = new[] { "{http.request.host}" },
                             ["X-Forwarded-For"] = new[] { "{http.request.remote.host}" },
@@ -757,15 +749,7 @@ public class CentralCaddyManager : ICentralCaddyManager
                         })
                     }
                 },
-                transport = new
-                {
-                    protocol = "http",
-                    read_buffer_size = 16384,
-                    versions = new[] { "1.1" },
-                    dial_timeout = "10s",
-                    response_header_timeout = "600s",
-                    read_timeout = "600s"
-                },
+                transport = upstream.Transport,
                 flush_interval = -1
             }
             },
@@ -776,9 +760,41 @@ public class CentralCaddyManager : ICentralCaddyManager
     /// <summary>
     /// Build catch-all route for unmatched subdomains
     /// </summary>
-    /// <summary>The hosting node's agent key (null for an unknown node).</summary>
-    private async Task<string?> AgentKeyAsync(string nodeId) =>
-        _agentKeys.For(await _dataStore.GetNodeAsync(nodeId));
+    /// <summary>Where and how Caddy reaches the agent hosting a route's VM.</summary>
+    private sealed record AgentUpstream(string Dial, Dictionary<string, object> Transport, string? Key);
+
+    /// <summary>
+    /// The agent upstream for a route. A node that reported its HTTPS certificate
+    /// is reached over HTTPS, and Caddy trusts exactly that certificate (it is its
+    /// own CA here, so nothing else verifies). Older agents: plain HTTP on 5100.
+    /// The routes are rebuilt when a node's certificate or key changes.
+    /// </summary>
+    private AgentUpstream Upstream(CentralIngressRoute route, Node? node)
+    {
+        var transport = new Dictionary<string, object>
+        {
+            ["protocol"] = "http",
+            ["read_buffer_size"] = 16384,
+            ["versions"] = new[] { "1.1" },
+            ["dial_timeout"] = "10s",
+            ["response_header_timeout"] = "600s",
+            ["read_timeout"] = "600s"
+        };
+
+        if (!NodeAgentTls.UsesTls(node))
+            return new AgentUpstream($"{route.NodePublicIp}:5100", transport, _agentKeys.For(node));
+
+        transport["tls"] = new Dictionary<string, object>
+        {
+            ["ca"] = new Dictionary<string, object>
+            {
+                ["provider"] = "inline",
+                ["trusted_ca_certs"] = new[] { node!.AgentTlsCertificate! }
+            },
+            ["server_name"] = NodeAgentTls.ServerName
+        };
+        return new AgentUpstream($"{route.NodePublicIp}:{node.AgentTlsPort}", transport, _agentKeys.For(node));
+    }
 
     /// <summary>
     /// Adds the hosting node's agent key to the headers Caddy sets, so the node

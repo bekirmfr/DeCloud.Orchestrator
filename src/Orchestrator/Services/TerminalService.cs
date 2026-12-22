@@ -46,6 +46,7 @@ public class TerminalService : ITerminalService
     private static readonly ConcurrentDictionary<string, TerminalSessionInfo> ActiveSessions = new();
 
     private readonly NodeAgentKeys _agentKeys;
+    private readonly NodeAgentTls _agentTls;
 
     public TerminalService(
         DataStore dataStore,
@@ -53,9 +54,11 @@ public class TerminalService : ITerminalService
         INodeService nodeService,
         HttpClient httpClient,
         ILogger<TerminalService> logger,
-        NodeAgentKeys agentKeys)
+        NodeAgentKeys agentKeys,
+        NodeAgentTls agentTls)
     {
         _agentKeys = agentKeys;
+        _agentTls = agentTls;
         _dataStore = dataStore;
         _vmService = vmService;
         _nodeService = nodeService;
@@ -129,7 +132,8 @@ public class TerminalService : ITerminalService
                 Content = JsonContent.Create(setupRequest)
             };
             _agentKeys.Apply(setup.Headers, node);
-            var response = await _httpClient.SendAsync(setup);
+            using var agentClient = _agentTls.Client(node, _httpClient.Timeout);
+            var response = await agentClient.SendAsync(setup);
             var content = await response.Content.ReadAsStringAsync();
 
             if (!response.IsSuccessStatusCode)
@@ -244,7 +248,8 @@ public class TerminalService : ITerminalService
 
             using var remove = new HttpRequestMessage(HttpMethod.Delete, removeUrl);
             _agentKeys.Apply(remove.Headers, node);
-            await _httpClient.SendAsync(remove);
+            using var agentClient = _agentTls.Client(node, _httpClient.Timeout);
+            await agentClient.SendAsync(remove);
         }
         catch (Exception ex)
         {
@@ -258,7 +263,7 @@ public class TerminalService : ITerminalService
     {
         var port = node.AgentPort > 0 ? node.AgentPort : 5100;
         var ip = node.PublicIp;
-        return $"http://{ip}:{port}";
+        return NodeAgentTls.BaseUrl(node, ip, port);
     }
 
     private string BuildWebSocketUrl(Node node, string vmId, string vmIp, string username)
