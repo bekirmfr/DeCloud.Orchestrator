@@ -52,6 +52,7 @@ public sealed class LostVmTests
         });
         Assert.Equal((int)VmStatus.Error, vm.GetProperty("status").GetInt32());
         Assert.NotEqual(JsonValueKind.Null, vm.GetProperty("nodeReportedMissingAt").ValueKind);
+        Assert.False(vm.GetProperty("isRecovering").GetBoolean()); // no copy, so nothing to rebuild it from
         var markedAt = LatestMessageTime(vm);
 
         // Over more than one auto-resume cycle (30 s), nothing tries to start it again.

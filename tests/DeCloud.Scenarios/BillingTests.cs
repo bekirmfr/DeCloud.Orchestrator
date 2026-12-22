@@ -121,8 +121,10 @@ public sealed class BillingTests
             (stopAt = UnpaidStopAt((await tenant.GetVmAsync(vmId)).GetProperty("vm"))) != null);
         await tenant.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.Zero);
 
-        // Stopped, but not before the time that was promised.
-        var stopped = await tenant.WaitForVmAsync(vmId, VmStatus.Stopped, TimeSpan.FromMinutes(1));
+        // Stopped, but not before the time that was promised. After it, the node picks up
+        // the stop with one heartbeat (every 20 s) and reports the VM shut off with a later one.
+        var stopped = await tenant.WaitForVmAsync(
+            vmId, VmStatus.Stopped, stopAt!.Value - DateTime.UtcNow + TimeSpan.FromMinutes(1));
         Assert.True(stopped.GetProperty("stoppedAt").GetDateTime() >= stopAt, "stopped before the deadline");
 
         // Auto-resume looks every 30 s for VMs that should be running: not this one.

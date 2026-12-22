@@ -47,6 +47,13 @@ describe("vmStatusBadge — tones for names AND numeric ordinals", () => {
   it("numeric 11 (Error) → error", () => {
     expect(vmStatusBadge(11).tone).toBe("error");
   });
+  it("Error while the VM is rebuilt from its copy → yellow 'Recovering'", () => {
+    expect(vmStatusBadge("Error", true)).toEqual({ label: "Recovering", tone: "transitional" });
+    expect(vmStatusBadge(11, true)).toEqual({ label: "Recovering", tone: "transitional" });
+  });
+  it("isRecovering changes nothing for a VM that is not in Error", () => {
+    expect(vmStatusBadge("Running", true)).toEqual({ label: "Running", tone: "active" });
+  });
   it("unknown status falls back to inert (never crashes)", () => {
     expect(vmStatusBadge("Wat" as VmStatus).tone).toBe("inert");
   });

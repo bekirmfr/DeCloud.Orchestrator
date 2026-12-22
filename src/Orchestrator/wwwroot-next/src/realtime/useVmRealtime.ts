@@ -39,6 +39,9 @@ export function useVmRealtime(vmId: string) {
     const onStatus = (e: VmStatusChanged) => {
       if (e.vmId !== vmId) return;
       patchVm((vm) => ({ ...vm, status: normalizeStatus(e.status), statusMessage: e.message ?? vm.statusMessage }));
+      // The event carries only the status. Reload the rest: a rebuilt VM has a new
+      // node, address and start time.
+      qc.invalidateQueries({ queryKey: key });
     };
     const onMetrics = (e: VmMetricsUpdated) => {
       if (e.vmId !== vmId) return;
@@ -49,6 +52,7 @@ export function useVmRealtime(vmId: string) {
     const onAccess = (e: VmAccessInfoUpdated) => {
       if (e.vmId !== vmId) return;
       patchVm((vm) => ({ ...vm, accessInfo: e.accessInfo ?? vm.accessInfo }));
+      qc.invalidateQueries({ queryKey: key }); // the private IP is not in the event
     };
     const onServices = (e: VmServicesUpdated) => {
       if (e.vmId !== vmId) return;

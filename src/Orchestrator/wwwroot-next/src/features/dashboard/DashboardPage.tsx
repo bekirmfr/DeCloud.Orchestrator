@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import type { ReactNode } from "react";
 import { useAuth } from "../../auth/AuthProvider";
-import { useVms, type VmSummary } from "../vms/useVms";
+import { useVms } from "../vms/useVms";
 import { vmStatusBadge, normalizeStatus, unpaidStopTime, type BadgeTone } from "../vms/vmStatus";
 import { useBalance, runwayDays, formatRunway, LOW_RUNWAY_DAYS } from "../billing/useBalance";
 import { useMyNodes, useAllNodes, useMyNodeEarnings } from "../nodes/useNodes";
@@ -23,8 +23,8 @@ import type { AppError } from "../../api/errors";
 const DOT: Record<BadgeTone, string> = { active: "ok", transitional: "warn", inert: "idle", error: "err" };
 const gib = (b: number) => Math.round(b / 1024 ** 3);
 
-function StatusDot({ status }: { status: VmSummary["status"] }) {
-    return <span aria-hidden className={`status-dot ${DOT[vmStatusBadge(status).tone]}`} style={{ marginTop: 1 }} />;
+function StatusDot({ tone }: { tone: BadgeTone }) {
+    return <span aria-hidden className={`status-dot ${DOT[tone]}`} style={{ marginTop: 1 }} />;
 }
 
 function CardHead({ title, cap, action }: { title: string; cap?: string; action?: ReactNode }) {
@@ -91,7 +91,7 @@ export function DashboardPage() {
             </div>
 
             {/* Primary row: workloads (wide) + balance (narrow); stacks on mobile. */}
-            <div style={{ display: "grid", gridTemplateColumns: mobile ? "1fr" : "1.7fr 1fr", gap: "var(--space-4)", alignItems: "start" }}>
+            <div style={{ display: "grid", gridTemplateColumns: mobile ? "minmax(0, 1fr)" : "1.7fr 1fr", gap: "var(--space-4)", alignItems: "start" }}>
                 {/* ── Running workloads ─────────────────────────────────────────── */}
                 <section className="card">
                     <CardHead title="Running Virtual Machines" cap={vms ? `${active.length} of ${vms.totalCount}` : undefined} />
@@ -108,14 +108,14 @@ export function DashboardPage() {
                     {active.map((vm) => {
                         const host = vm.nodeId ? nodeById.get(vm.nodeId) : undefined;
                         const locality = host ? [host.locality?.region, host.name].filter(Boolean).join(" · ") : null;
-                        const badge = vmStatusBadge(vm.status);
+                        const badge = vmStatusBadge(vm.status, vm.isRecovering);
                         const gpuOn = enumNum(vm.spec.gpuMode, 0) !== 0;
                         const tier = gpuOn ? "GPU" : (QUALITY_TIERS.find(([n]) => n === enumNum(vm.spec.qualityTier, 0))?.[1] ?? null);
                         const rate = vm.hourlyRateCrypto;
                         return (
                             <div key={vm.id} style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", padding: "14px 18px", borderBottom: "1px solid var(--border-subtle)" }}>
                                 <div style={{ display: "flex", alignItems: "flex-start", gap: 10, minWidth: 0, flex: "1 1 200px" }}>
-                                    <StatusDot status={vm.status} />
+                                    <StatusDot tone={badge.tone} />
                                     <div style={{ minWidth: 0 }}>
                                         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                                             <Link to={`/vms/${vm.id}`} style={{ color: "var(--text-accent)", fontWeight: "var(--fw-medium)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{vm.name}</Link>
@@ -189,7 +189,7 @@ export function DashboardPage() {
             </div>
 
             {/* Secondary row: nodes + templates summaries; stacks on mobile. */}
-            <div style={{ display: "grid", gridTemplateColumns: mobile ? "1fr" : "1fr 1fr", gap: "var(--space-4)" }}>
+            <div style={{ display: "grid", gridTemplateColumns: mobile ? "minmax(0, 1fr)" : "1fr 1fr", gap: "var(--space-4)" }}>
                 <SummaryCard
                     title="My Nodes" count={nodeCount} noun={nodeCount === 1 ? "node" : "nodes"}
                     to="/nodes?tab=mine" linkLabel="Manage nodes →"
