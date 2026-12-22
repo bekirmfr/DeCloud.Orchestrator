@@ -1430,74 +1430,115 @@ public class DataStore
                 }
             }
 
+            var allCreated = true;
             foreach (var indexModel in indexModels)
             {
-                var indexName = indexModel.Options?.Name;
-                if (string.IsNullOrEmpty(indexName))
+                // One index failing must not leave the ones after it uncreated.
+                try
                 {
-                    // MongoDB will auto-generate name, just create it
-                    _logger.LogWarning("Index model for {Collection} has no explicit name, using auto-generated name",
-                        collectionName);
-                    await collection.Indexes.CreateOneAsync(indexModel);
-                    continue;
-                }
-
-                // Check if index exists
-                if (existingIndexes.TryGetValue(indexName, out var existingIndex))
-                {
-                    // Compare index properties
-                    var needsRecreation = false;
-
-                    // Check if unique constraint matches
-                    var requestedUnique = indexModel.Options?.Unique ?? false;
-                    var existingUnique = existingIndex.Contains("unique") && existingIndex["unique"].AsBoolean;
-
-                    if (requestedUnique != existingUnique)
+                    var indexName = indexModel.Options?.Name;
+                    if (string.IsNullOrEmpty(indexName))
                     {
-                        _logger.LogInformation(
-                            "Index '{IndexName}' on {Collection} has different unique constraint (existing: {Existing}, requested: {Requested})",
-                            indexName, collectionName, existingUnique, requestedUnique);
-                        needsRecreation = true;
-                    }
-
-                    // Check if sparse constraint matches
-                    var requestedSparse = indexModel.Options?.Sparse ?? false;
-                    var existingSparse = existingIndex.Contains("sparse") && existingIndex["sparse"].AsBoolean;
-
-                    if (requestedSparse != existingSparse)
-                    {
-                        _logger.LogInformation(
-                            "Index '{IndexName}' on {Collection} has different sparse constraint (existing: {Existing}, requested: {Requested})",
-                            indexName, collectionName, existingSparse, requestedSparse);
-                        needsRecreation = true;
-                    }
-
-                    // If properties differ, drop and recreate
-                    if (needsRecreation)
-                    {
-                        _logger.LogInformation("Dropping index '{IndexName}' on {Collection} to recreate with new properties",
-                            indexName, collectionName);
-                        await collection.Indexes.DropOneAsync(indexName);
+                        // MongoDB will auto-generate name, just create it
+                        _logger.LogWarning("Index model for {Collection} has no explicit name, using auto-generated name",
+                            collectionName);
                         await collection.Indexes.CreateOneAsync(indexModel);
-                        _logger.LogInformation("✓ Recreated index '{IndexName}' on {Collection}",
-                            indexName, collectionName);
+                        continue;
+                    }
+
+                    // Check if index exists
+                    if (existingIndexes.TryGetValue(indexName, out var existingIndex))
+                    {
+                        // Compare index properties
+                        var needsRecreation = false;
+
+                        // Check if unique constraint matches
+                        var requestedUnique = indexModel.Options?.Unique ?? false;
+                        var existingUnique = existingIndex.Contains("unique") && existingIndex["unique"].AsBoolean;
+
+                        if (requestedUnique != existingUnique)
+                        {
+                            _logger.LogInformation(
+                                "Index '{IndexName}' on {Collection} has different unique constraint (existing: {Existing}, requested: {Requested})",
+                                indexName, collectionName, existingUnique, requestedUnique);
+                            needsRecreation = true;
+                        }
+
+                        // Check if sparse constraint matches
+                        var requestedSparse = indexModel.Options?.Sparse ?? false;
+                        var existingSparse = existingIndex.Contains("sparse") && existingIndex["sparse"].AsBoolean;
+
+                        if (requestedSparse != existingSparse)
+                        {
+                            _logger.LogInformation(
+                                "Index '{IndexName}' on {Collection} has different sparse constraint (existing: {Existing}, requested: {Requested})",
+                                indexName, collectionName, existingSparse, requestedSparse);
+                            needsRecreation = true;
+                        }
+
+                        // If properties differ, drop and recreate
+                        if (needsRecreation)
+                        {
+                            _logger.LogInformation("Dropping index '{IndexName}' on {Collection} to recreate with new properties",
+                                indexName, collectionName);
+                            await collection.Indexes.DropOneAsync(indexName);
+                            await collection.Indexes.CreateOneAsync(indexModel);
+                            _logger.LogInformation("✓ Recreated index '{IndexName}' on {Collection}",
+                                indexName, collectionName);
+                        }
+                        else
+                        {
+                            _logger.LogDebug("Index '{IndexName}' on {Collection} already exists with correct properties",
+                                indexName, collectionName);
+                        }
                     }
                     else
                     {
-                        _logger.LogDebug("Index '{IndexName}' on {Collection} already exists with correct properties",
+                        // The same keys may already be indexed under another name (an older,
+                        // auto-named index such as "SettledOnChain_1_CreatedAt_-1"). MongoDB
+                        // refuses a second index on the same keys. If that one has the same
+                        // unique/sparse settings it serves the same queries, so keep it;
+                        // otherwise replace it, as for a same-named index above.
+                        var keys = indexModel.Keys.Render(
+                            collection.DocumentSerializer, collection.Settings.SerializerRegistry);
+                        var sameKeys = existingIndexes.FirstOrDefault(e => e.Value["key"].Equals(keys));
+                        if (sameKeys.Key != null)
+                        {
+                            var other = sameKeys.Value;
+                            var sameOptions =
+                                (indexModel.Options?.Unique ?? false) ==
+                                    (other.Contains("unique") && other["unique"].AsBoolean) &&
+                                (indexModel.Options?.Sparse ?? false) ==
+                                    (other.Contains("sparse") && other["sparse"].AsBoolean);
+                            if (sameOptions)
+                            {
+                                _logger.LogInformation(
+                                    "Index '{IndexName}' on {Collection}: the same keys are already indexed as '{Existing}' — keeping that one",
+                                    indexName, collectionName, sameKeys.Key);
+                                continue;
+                            }
+
+                            _logger.LogInformation(
+                                "Dropping index '{Existing}' on {Collection}: same keys as '{IndexName}' but different options",
+                                sameKeys.Key, collectionName, indexName);
+                            await collection.Indexes.DropOneAsync(sameKeys.Key);
+                        }
+
+                        // Index doesn't exist, create it
+                        await collection.Indexes.CreateOneAsync(indexModel);
+                        _logger.LogInformation("✓ Created new index '{IndexName}' on {Collection}",
                             indexName, collectionName);
                     }
                 }
-                else
+                catch (Exception ex)
                 {
-                    // Index doesn't exist, create it
-                    await collection.Indexes.CreateOneAsync(indexModel);
-                    _logger.LogInformation("✓ Created new index '{IndexName}' on {Collection}",
-                        indexName, collectionName);
+                  allCreated = false;
+                  _logger.LogError(ex, "Failed to create index '{IndexName}' for collection {Collection}",
+                      indexModel.Options?.Name, collectionName);
                 }
             }
 
-            return true;
+            return allCreated;
         }
         catch (Exception ex)
         {
