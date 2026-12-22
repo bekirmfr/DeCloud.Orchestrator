@@ -22,7 +22,7 @@ export const infoCard: CSSProperties = { background: "var(--surface-2)", borderR
 const infoRow: CSSProperties = { display: "flex", justifyContent: "space-between", alignItems: "center", gap: "var(--space-3)", fontSize: "var(--text-sm)" };
 const infoLabel: CSSProperties = { color: "var(--text-tertiary)" };
 const pill: CSSProperties = { fontFamily: "var(--font-mono)", color: "var(--accent)", background: "rgba(0,0,0,0.28)", padding: "3px 8px", borderRadius: "var(--radius-sm)", fontSize: "var(--text-sm)" };
-const inputStyle: CSSProperties = { width: "100%", boxSizing: "border-box", padding: "var(--space-3)", fontSize: "var(--text-lg)", fontFamily: "var(--font-mono)", background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: "var(--radius)", color: "var(--text-primary)" };
+export const inputStyle: CSSProperties = { width: "100%", boxSizing: "border-box", padding: "var(--space-3)", fontSize: "var(--text-lg)", fontFamily: "var(--font-mono)", background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: "var(--radius)", color: "var(--text-primary)" };
 export const bigBtn: CSSProperties = { width: "100%", padding: "12px", fontSize: "var(--text-md)", fontWeight: 600 };
 
 export function ModalHeader({ icon, title, onClose, busy }: { icon: string; title: string; onClose: () => void; busy?: boolean }) {
