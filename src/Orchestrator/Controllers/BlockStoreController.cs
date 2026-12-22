@@ -1,4 +1,5 @@
 using DeCloud.Shared.Enums;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Orchestrator.Models;
 using Orchestrator.Persistence;
@@ -9,9 +10,10 @@ namespace Orchestrator.Controllers;
 /// <summary>
 /// REST API for block store VMs to register, announce blocks, and query the network.
 ///
-/// Authentication: HMAC-SHA256(authToken, nodeId:vmId) via X-BlockStore-Token header.
-/// The authToken is generated at deploy time and stored on the node's BlockStore obligation.
-/// This is the same pattern as DhtController.
+/// Authentication, block store VMs (join, announce): HMAC-SHA256(authToken, nodeId:vmId)
+/// via X-BlockStore-Token header. The authToken is generated at deploy time and stored on
+/// the node's BlockStore obligation. This is the same pattern as DhtController.
+/// Authentication, node agents (manifest): the node's bearer token.
 ///
 /// Endpoints:
 ///   POST /api/blockstore/join      — register peer ID, get bootstrap peers (REAL)
@@ -360,8 +362,11 @@ public class BlockStoreController : ControllerBase
     /// <summary>
     /// Register an updated VM overlay manifest from a lazysync cycle.
     /// Phase A: stores in-memory. Phase D: persists to MongoDB, triggers audit loop.
+    /// Recovery and replication billing both rely on the manifest, so only the VM's
+    /// current host may write it. The sender is taken from its token, never from the body.
     /// </summary>
     [HttpPost("manifest")]
+    [Authorize(Roles = "node")]
     public async Task<IActionResult> RegisterManifest(
         [FromBody] BlockStoreManifestRequest request)
     {
@@ -374,11 +379,12 @@ public class BlockStoreController : ControllerBase
         var authorityVm = await _dataStore.GetVmAsync(request.VmId);
         if (authorityVm == null)
             return NotFound(new { error = "VM not found" });
-        if (authorityVm.NodeId != request.NodeId)
+        var senderNodeId = User.FindFirst("node_id")?.Value;
+        if (string.IsNullOrEmpty(senderNodeId) || authorityVm.NodeId != senderNodeId)
         {
             _logger.LogWarning(
                 "Rejecting manifest for VM {VmId} from node {Sender} — authorized node is {Owner}",
-                request.VmId, request.NodeId, authorityVm.NodeId);
+                request.VmId, senderNodeId, authorityVm.NodeId);
             return StatusCode(403, new { error = "Not the authorized host for this VM" });
         }
 

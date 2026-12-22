@@ -282,7 +282,8 @@ GET /api/blockstore/locate/{cid}
 
 POST /api/blockstore/manifest
   Request:  { vmId, nodeId, rootCid, version, changedBlockCids: ["bafk..."], totalBytes }
-  Auth:     Internal (nodeId must match vm.NodeId — see Section 7 for fencing)
+  Auth:     Node bearer token; its node must be vm.NodeId (see Section 7 for fencing).
+            The nodeId in the body is not trusted.
   Response: { success, manifestVersion }
   Purpose:  Register an updated VM manifest from a lazysync cycle.
             Orchestrator records the new version. No replication plan is
