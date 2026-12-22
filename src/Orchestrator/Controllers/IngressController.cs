@@ -516,10 +516,10 @@ public class IngressController : ControllerBase
 
     private HttpClient CreateNodeClient(Node node)
     {
-        var client = _httpClientFactory.CreateClient();
+        var client = HttpContext.RequestServices.GetRequiredService<Orchestrator.Services.NodeAgentTls>()
+            .Client(node, TimeSpan.FromSeconds(30));
         var port = node.AgentPort > 0 ? node.AgentPort : 5100;
-        client.BaseAddress = new Uri($"http://{node.PublicIp}:{port}");
-        client.Timeout = TimeSpan.FromSeconds(30);
+        client.BaseAddress = new Uri(Orchestrator.Services.NodeAgentTls.BaseUrl(node, node.PublicIp, port));
         HttpContext.RequestServices.GetRequiredService<Orchestrator.Services.NodeAgentKeys>()
             .Apply(client.DefaultRequestHeaders, node);
         return client;

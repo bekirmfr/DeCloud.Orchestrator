@@ -38,14 +38,17 @@ public class NodeCommandService : INodeCommandService
     private long _queueFallbacks = 0;
 
     private readonly NodeAgentKeys _agentKeys;
+    private readonly NodeAgentTls _agentTls;
 
     public NodeCommandService(
         DataStore dataStore,
         HttpClient httpClient,
         ILogger<NodeCommandService> logger,
-        NodeAgentKeys agentKeys)
+        NodeAgentKeys agentKeys,
+        NodeAgentTls agentTls)
     {
         _agentKeys = agentKeys;
+        _agentTls = agentTls;
         _dataStore = dataStore;
         _httpClient = httpClient;
         _logger = logger;
@@ -196,7 +199,7 @@ public class NodeCommandService : INodeCommandService
             }
 
             var targetPort = node.AgentPort > 0 ? node.AgentPort : 7000;
-            var pushUrl = $"http://{targetHost}:{targetPort}/api/commands/receive";
+            var pushUrl = $"{NodeAgentTls.BaseUrl(node, targetHost, targetPort)}/api/commands/receive";
 
             _logger.LogDebug(
                 "Push URL for node {NodeId}: {Url} ({Method})",
@@ -211,7 +214,8 @@ public class NodeCommandService : INodeCommandService
                 Content = JsonContent.Create(command)
             };
             _agentKeys.Apply(request.Headers, node);
-            var response = await _httpClient.SendAsync(request, cts.Token);
+            using var agentClient = _agentTls.Client(node, _httpClient.Timeout);
+            var response = await agentClient.SendAsync(request, cts.Token);
 
             if (response.IsSuccessStatusCode)
             {

@@ -103,7 +103,7 @@ public class SubdomainProxyMiddleware
         var nodePort = 5100;
         var targetPath = $"/api/vms/{route.VmId}/proxy/http/{route.TargetPort}{path}";
         var queryString = context.Request.QueryString.Value ?? "";
-        var targetUrl = $"http://{route.NodePublicIp}:{nodePort}{targetPath}{queryString}";
+        var targetUrl = $"{Orchestrator.Services.NodeAgentTls.BaseUrl(RouteNode(context, route), route.NodePublicIp, nodePort)}{targetPath}{queryString}";
 
         _logger.LogInformation(
             "Proxying {Method} {Subdomain}{Path} → {NodeIp} → {VmIp}:{Port}",
@@ -133,8 +133,8 @@ public class SubdomainProxyMiddleware
     {
         try
         {
-            var client = _httpClientFactory.CreateClient("SubdomainProxy");
-            client.Timeout = TimeSpan.FromSeconds(60);
+            using var client = context.RequestServices.GetRequiredService<Orchestrator.Services.NodeAgentTls>()
+                .Client(RouteNode(context, route), TimeSpan.FromSeconds(60));
 
             // Build request
             var request = new HttpRequestMessage
@@ -249,7 +249,7 @@ public class SubdomainProxyMiddleware
             var nodePort = 5100;
             var wsPath = $"/internal/proxy/{route.VmId}/ws{path}";
             var queryString = context.Request.QueryString.Value ?? "";
-            var targetUrl = $"ws://{route.NodePublicIp}:{nodePort}{wsPath}{queryString}";
+            var targetUrl = $"{Orchestrator.Services.NodeAgentTls.BaseUrl(RouteNode(context, route), route.NodePublicIp, nodePort, webSocket: true)}{wsPath}{queryString}";
 
             _logger.LogInformation("Proxying WebSocket to VM {VmId}: {Url}", route.VmId, targetUrl);
 
@@ -261,6 +261,7 @@ public class SubdomainProxyMiddleware
             nodeWs.Options.SetRequestHeader("X-DeCloud-VM-Id", route.VmId);
             nodeWs.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
             AgentKeys(context).Apply(nodeWs.Options, RouteNode(context, route));
+            Orchestrator.Services.NodeAgentTls.Apply(nodeWs.Options, RouteNode(context, route));
 
             var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             await nodeWs.ConnectAsync(new Uri(targetUrl), cts.Token);

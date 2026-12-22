@@ -44,6 +44,7 @@ public class NodeService : INodeService
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _registrationLocks = new();
 
     private readonly NodeAgentKeys _agentKeys;
+    private readonly NodeAgentTls _agentTls;
 
     public NodeService(
         DataStore dataStore,
@@ -61,9 +62,11 @@ public class NodeService : INodeService
         IOptions<PricingConfig> pricingConfig,
         IVmNotificationService notifications,
         ObligationStateGenerator stateGenerator,
-        NodeAgentKeys agentKeys)
+        NodeAgentKeys agentKeys,
+        NodeAgentTls agentTls)
     {
         _agentKeys = agentKeys;
+        _agentTls = agentTls;
         _dataStore = dataStore;
         _configService = configService;
         _constraintEvaluator = constraintEvaluator;
@@ -491,6 +494,10 @@ public class NodeService : INodeService
             DhtInfo = existingNode?.DhtInfo,
             RelayInfo = existingNode?.RelayInfo,
             CgnatInfo = existingNode?.CgnatInfo,
+            // Keep the pinned certificate: the agent reports it again in its next
+            // heartbeat, and until then the orchestrator must not fall back to HTTP.
+            AgentTlsPort = existingNode?.AgentTlsPort,
+            AgentTlsCertificate = existingNode?.AgentTlsCertificate,
             // Hash the region exactly as the agent hashes it in every heartbeat
             // (its configured value, "default" when unset). Mapping "default" to
             // "unknown" here made every node without an explicit region fail
@@ -1278,6 +1285,29 @@ public class NodeService : INodeService
             node.AgentVersion = heartbeat.AgentVersion;
         }
 
+        // The agent's HTTPS port and certificate. The heartbeat is signed in with
+        // the node's token, so this is the node's own word; pin what it says.
+        // Never cleared: an agent that stops reporting one keeps its pin, and
+        // calls fail rather than fall back to plain HTTP.
+        var agentTlsChanged = false;
+        var reportedCertificate = NodeAgentTls.Normalize(heartbeat.AgentTlsCertificate);
+        if (heartbeat.AgentTlsPort is > 0 and <= 65535 && reportedCertificate != null &&
+            (heartbeat.AgentTlsPort != node.AgentTlsPort || reportedCertificate != node.AgentTlsCertificate))
+        {
+            _logger.LogInformation(
+                "Node {NodeId} agent HTTPS: port {Port}, certificate {Thumbprint}",
+                nodeId, heartbeat.AgentTlsPort,
+                Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                    Convert.FromBase64String(reportedCertificate))));
+            node.AgentTlsPort = heartbeat.AgentTlsPort;
+            node.AgentTlsCertificate = reportedCertificate;
+            agentTlsChanged = true;
+        }
+        else if (heartbeat.AgentTlsCertificate != null && reportedCertificate == null)
+        {
+            _logger.LogWarning("Node {NodeId} reported an unreadable agent certificate; ignored", nodeId);
+        }
+
         // Persist the reported hash so login can gate on it
         if (!string.IsNullOrEmpty(heartbeat.SettingsHash))
         {
@@ -1405,6 +1435,20 @@ public class NodeService : INodeService
         }
 
         await _dataStore.SaveNodeAsync(node);
+
+        // Caddy forwards tenant web traffic to the agent; rebuild its routes so
+        // they use the new HTTPS port and certificate.
+        if (agentTlsChanged)
+        {
+            try
+            {
+                await _ingressService.ReloadAllAsync(ct);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Ingress reload after agent certificate change of {NodeId} failed", nodeId);
+            }
+        }
 
         // Update node reputation metrics (uptime tracking)
         // Note: We use IServiceProvider to avoid circular dependency
@@ -3216,7 +3260,7 @@ public class NodeService : INodeService
                 };
             }
 
-            var url = $"http://{node.PublicIp}:{node.AgentPort}/api/ssh/sign-certificate";
+            var url = $"{NodeAgentTls.BaseUrl(node, node.PublicIp, node.AgentPort)}/api/ssh/sign-certificate";
 
             _logger.LogInformation(
                 "Requesting certificate signing from node {NodeId} at {Url}",
@@ -3229,7 +3273,8 @@ public class NodeService : INodeService
             };
             _agentKeys.Apply(httpRequest.Headers, node);
 
-            var httpResponse = await _httpClient.SendAsync(httpRequest, ct);
+            using var agentClient = _agentTls.Client(node, _httpClient.Timeout);
+            var httpResponse = await agentClient.SendAsync(httpRequest, ct);
 
             if (!httpResponse.IsSuccessStatusCode)
             {
@@ -3294,7 +3339,7 @@ public class NodeService : INodeService
                 return false;
             }
 
-            var url = $"http://{node.PublicIp}:{node.AgentPort}/api/vms/{vmId}/ssh/inject-key";
+            var url = $"{NodeAgentTls.BaseUrl(node, node.PublicIp, node.AgentPort)}/api/vms/{vmId}/ssh/inject-key";
 
             _logger.LogInformation(
                 "Injecting SSH key into VM {VmId} on node {NodeId}",
@@ -3314,7 +3359,8 @@ public class NodeService : INodeService
             };
             _agentKeys.Apply(httpRequest.Headers, node);
 
-            var httpResponse = await _httpClient.SendAsync(httpRequest, ct);
+            using var agentClient = _agentTls.Client(node, _httpClient.Timeout);
+            var httpResponse = await agentClient.SendAsync(httpRequest, ct);
 
             if (!httpResponse.IsSuccessStatusCode)
             {

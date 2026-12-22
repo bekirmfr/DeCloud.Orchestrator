@@ -381,7 +381,8 @@ public class LazysyncManager : BackgroundService
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(10));
 
-            var response = await _httpClient.SendAsync(request, cts.Token);
+            using var agentClient = _serviceProvider.GetRequiredService<NodeAgentTls>().Client(node, _httpClient.Timeout);
+            var response = await agentClient.SendAsync(request, cts.Token);
 
             if (response.IsSuccessStatusCode)
                 _logger.LogDebug(
@@ -408,9 +409,9 @@ public class LazysyncManager : BackgroundService
 
         // CGNAT nodes: route via WireGuard tunnel IP
         if (node.CgnatInfo != null && !string.IsNullOrEmpty(node.CgnatInfo.TunnelIp))
-            return $"http://{node.CgnatInfo.TunnelIp}:{port}";
+            return NodeAgentTls.BaseUrl(node, node.CgnatInfo.TunnelIp, port);
 
-        return $"http://{node.PublicIp}:{port}";
+        return NodeAgentTls.BaseUrl(node, node.PublicIp, port);
     }
 
     private async Task TriggerReseedAsync(

@@ -69,6 +69,14 @@ public class Node
     public string PublicIp { get; set; } = string.Empty;
     public int AgentPort { get; set; } = 5050;
 
+    /// <summary>
+    /// The agent's HTTPS port and self-signed certificate (base64 DER), from its
+    /// heartbeats. When set, every call to the agent goes over HTTPS and accepts
+    /// only this certificate (see NodeAgentTls). Null for agents without HTTPS.
+    /// </summary>
+    public int? AgentTlsPort { get; set; }
+    public string? AgentTlsCertificate { get; set; }
+
     // Resources
     public HardwareInventory HardwareInventory { get; set; } = new();
     /// <summary>
