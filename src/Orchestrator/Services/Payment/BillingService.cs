@@ -113,8 +113,9 @@ public class BillingService : BackgroundService
     /// </summary>
     public async Task EnqueueAllRunningVmsAsync()
     {
+        // Stopping VMs still run until the node reports them shut off.
         var runningVms = _dataStore.GetActiveVMs()
-            .Where(vm => vm.Status == VmStatus.Running)
+            .Where(vm => vm.Status is VmStatus.Running or VmStatus.Stopping)
             .ToList();
 
         foreach (var vm in runningVms)
@@ -179,8 +180,9 @@ public class BillingService : BackgroundService
             return;
         }
 
-        // Skip non-running VMs (unless it's a stop event - bill final usage)
-        if (vm.Status != VmStatus.Running && evt.Trigger != BillingTrigger.VmStop)
+        // Skip VMs that don't run (unless it's a stop event - bill final usage).
+        // A Stopping VM still runs: the guest may take a while to shut down, or ignore it.
+        if (vm.Status is not (VmStatus.Running or VmStatus.Stopping) && evt.Trigger != BillingTrigger.VmStop)
         {
             return;
         }
@@ -486,9 +488,9 @@ public class BillingService : BackgroundService
 
         if (DateTime.UtcNow < stopAt) return;
 
-        // Ask the guest to shut down first. If it was stopped after the deadline and
-        // still runs, it ignored that: cut the power.
-        var action = vm.StoppedAt > stopAt ? VmAction.ForceStop : VmAction.Stop;
+        // Ask the guest to shut down first. If it is still Stopping a billing cycle
+        // later, it ignored that: cut the power.
+        var action = vm.Status == VmStatus.Stopping ? VmAction.ForceStop : VmAction.Stop;
         _logger.LogWarning("VM {VmId}: unpaid past {StopAt:u}: {Action}", vm.Id, stopAt, action);
         vm.PushMessage("Stopped because your balance ran out. The disk is kept: deposit funds to start it again.",
             VmMessageLevel.Warning, "billing");
