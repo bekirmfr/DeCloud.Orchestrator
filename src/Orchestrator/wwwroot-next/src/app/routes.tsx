@@ -4,6 +4,7 @@ import { StatusGate } from "./StatusGate";
 import { useAuth } from "../auth/AuthProvider";
 import { canAccessAdmin } from "./guards";
 import { RouteError } from "./RouteError";
+import { TermsProvider } from "../features/terms/TermsProvider";
 import { SshKeysPage } from "../features/ssh-keys/SshKeysPage";
 import { DashboardPage } from "../features/dashboard/DashboardPage";
 import { WalletPage } from "../features/billing/WalletPage";
@@ -38,7 +39,9 @@ import { SettingsPage } from "../features/settings/SettingsPage";
 function ShellRoot() {
   return (
     <StatusGate>
-      <AppShell />
+      <TermsProvider>
+        <AppShell />
+      </TermsProvider>
     </StatusGate>
   );
 }
