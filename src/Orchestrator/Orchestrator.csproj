@@ -84,10 +84,13 @@
 	     Defined before the target so MSBuild can evaluate them at target-input time.
 	     Deliberately does NOT include dist/** (circular) or node_modules/**. -->
 	<ItemGroup>
-		<FrontendSource Include="$(FrontendDir)/src/**/*.js" />
+		<FrontendSource Include="$(FrontendDir)/src/**/*" />
 		<FrontendSource Include="$(FrontendDir)/public/**" />
 		<FrontendSource Include="$(FrontendDir)/index.html" />
-		<FrontendSource Include="$(FrontendDir)/styles.css" />
+		<FrontendSource Include="$(FrontendDir)/sign.html" />
+		<FrontendSource Include="$(FrontendDir)/design-tokens.css" />
+		<!-- The landing page uses the app's colours and type. -->
+		<FrontendSource Include="$(FrontendNextDir)/src/styles/design-tokens.css" />
 		<FrontendSource Include="$(FrontendDir)/package-lock.json" />
 	</ItemGroup>
 
@@ -107,11 +110,11 @@
 	<!-- TARGET: Install Frontend Dependencies          -->
 	<!-- ============================================== -->
 	<Target Name="RestoreFrontend" BeforeTargets="BuildFrontend" Condition="'$(BuildFrontend)' == 'true'" Inputs="$(FrontendDir)/package-lock.json" Outputs="$(FrontendDir)/node_modules/.package-lock.json">
-		<Message Importance="high" Text="Installing legacy app dependencies (lockfile changed)..." />
+		<Message Importance="high" Text="Installing public pages dependencies (lockfile changed)..." />
 		<Exec Command="npm ci" WorkingDirectory="$(FrontendDir)" />
 	</Target>
 	<Target Name="BuildFrontend" BeforeTargets="Build" Condition="'$(BuildFrontend)' == 'true'" Inputs="$(FrontendDir)/package.json;$(FrontendDir)/vite.config.js;@(FrontendSource)" Outputs="$(FrontendDir)/dist/index.html">
-		<Message Importance="high" Text="Building frontend..." />
+		<Message Importance="high" Text="Building public pages (landing, sign, report, terms)..." />
 		<Exec Command="npm run build" WorkingDirectory="$(FrontendDir)" IgnoreExitCode="false" />
 		<Error Condition="!Exists('$(FrontendDir)/dist/index.html')" Text="❌ Frontend build failed: dist/index.html not found." />
 		<Message Importance="high" Text="✓ Frontend built successfully: wwwroot/dist/" />

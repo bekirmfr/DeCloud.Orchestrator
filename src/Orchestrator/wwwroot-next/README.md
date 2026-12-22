@@ -1,8 +1,7 @@
 # DeCloud — new app (`wwwroot-next`)
 
-The React/TypeScript app that replaces the legacy vanilla app, page by page
-(frontend remake, Option A). Served under **`/app`**; the legacy app keeps
-serving `/` until cutover. See `FRONTEND_REMAKE_DESIGN.md` and
+The React/TypeScript app, served under **`/app`**. The public pages at `/`
+(landing, node authorization, abuse report, terms) are in `../wwwroot`. See `FRONTEND_REMAKE_DESIGN.md` and
 `FRONTEND_REMAKE_IMPLEMENTATION.md` for the full plan.
 
 ## Where this goes
@@ -18,7 +17,7 @@ It builds into `../wwwroot/dist-app`, which `Program.cs` serves at `/app`.
 ## Develop
 - Backend: run the .NET app (`:5050`) as usual.
 - Frontend: `npm run dev` → Vite on **`:3001`**, proxying `/api`, `/hub`, `/ws`
-  to `:5050`. The legacy app's Vite (`:3000`) is untouched.
+  to `:5050`. The public pages have their own Vite (`:3000`, in `../wwwroot`).
 - Open `http://localhost:3001/app/`.
 
 ## Build (what Release does)

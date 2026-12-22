@@ -14,10 +14,10 @@
     "start": "npm run dev:full"
   },
   "dependencies": {
-    "@phosphor-icons/webcomponents": "^2.1.5",
+    "@fontsource-variable/inter": "^5.1.0",
+    "@fontsource-variable/space-grotesk": "^5.1.0",
     "@reown/appkit": "^1.5.2",
     "@reown/appkit-adapter-ethers": "^1.5.2",
-    "@reown/appkit-siwe": "^1.8.17",
     "ethers": "^6.13.0"
   },
   "devDependencies": {

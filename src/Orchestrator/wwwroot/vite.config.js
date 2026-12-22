@@ -34,8 +34,7 @@ export default defineConfig({
                 manualChunks: {
                     // Vendor chunk for dependencies
                     'vendor-ethers': ['ethers'],
-                    'vendor-appkit': ['@reown/appkit', '@reown/appkit-adapter-ethers'],
-                    'vendor-icons': ['@phosphor-icons/webcomponents']
+                    'vendor-appkit': ['@reown/appkit', '@reown/appkit-adapter-ethers']
                 }
             }
         },
@@ -105,8 +104,7 @@ export default defineConfig({
         include: [
             'ethers',
             '@reown/appkit',
-            '@reown/appkit-adapter-ethers',
-            '@phosphor-icons/webcomponents'
+            '@reown/appkit-adapter-ethers'
         ]
     },
 
@@ -120,6 +118,6 @@ export default defineConfig({
     // these files automatically through the multi-page input configuration.
     // Vite will:
     // 1. Process sign.html and bundle sign.js
-    // 2. Process index.html and bundle app.js
+    // 2. Process index.html (the landing page) and bundle its styles
     // 3. Output both to dist/ with correct asset references
 });

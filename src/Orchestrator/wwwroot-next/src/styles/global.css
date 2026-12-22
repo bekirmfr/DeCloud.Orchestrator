@@ -397,3 +397,12 @@ h3 { font-size: var(--text-lg);  font-weight: var(--fw-medium); }
 }
 .btn-ink:hover { opacity: 0.9; }
 .btn-ink:disabled { opacity: 0.55; cursor: default; }
+
+/* ---- Sign-in screens (src/app/gates) ---- */
+.gate { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-6); padding: var(--space-6) var(--space-4); }
+.gate-brand { display: flex; align-items: center; gap: var(--space-3); color: var(--text-primary); text-decoration: none; font-family: var(--font-display); font-weight: var(--fw-semibold); font-size: var(--text-lg); }
+.gate-card { width: 100%; max-width: 420px; padding: var(--space-8) var(--space-6); display: flex; flex-direction: column; gap: var(--space-4); }
+.gate-card h1 { margin: 0; font-family: var(--font-display); font-size: var(--text-2xl); font-weight: var(--fw-semibold); line-height: var(--lh-snug); }
+.gate-card p { margin: 0; color: var(--text-secondary); }
+.gate-links { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2) var(--space-5); font-size: var(--text-sm); }
+.gate-links a { color: var(--text-secondary); }

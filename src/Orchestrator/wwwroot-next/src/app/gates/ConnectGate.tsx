@@ -1,15 +1,18 @@
 import { useAuth } from "../../auth/AuthProvider";
+import { GateScreen } from "./GateScreen";
 
 // Full-screen gate: no wallet connected.
 export function ConnectGate() {
   const { connect } = useAuth();
   return (
-    <div className="gate">
-      {/* TODO: Meridian-styled full-screen surface (mesh + headline). */}
-      <h1 style={{ fontFamily: "var(--font-display)" }}>Connect your wallet</h1>
+    <GateScreen title="Sign in with your wallet">
+      <p>
+        Your wallet is your account. After you connect it, you sign a message to prove it is yours. Signing in costs
+        nothing and moves no money.
+      </p>
       <button className="btn-primary" onClick={() => void connect()}>
-        Connect
+        Connect wallet
       </button>
-    </div>
+    </GateScreen>
   );
 }

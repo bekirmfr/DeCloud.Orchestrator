@@ -763,8 +763,8 @@ else
     // Serve Vite production build from wwwroot/dist/
 
     var distPath = Path.Combine(app.Environment.ContentRootPath, "wwwroot", "dist");
-    // New React app (frontend migration, Option A) — Vite build in wwwroot/dist-app,
-    // built with base '/app/'. Served alongside the legacy app under /app.
+    // The app: Vite build of wwwroot-next in wwwroot/dist-app, base '/app/'.
+    // dist/ holds the public pages (landing, sign, report, terms).
     var distAppPath = Path.Combine(app.Environment.ContentRootPath, "wwwroot", "dist-app");
 
     Log.Information("╔══════════════════════════════════════════════════════════╗");
@@ -832,11 +832,11 @@ else
         Log.Warning("  → Frontend will not be available until built");
     }
 
-    // ── New React app (/app) — served alongside the legacy app (Option A) ──
+    // ── The app (/app) ──
     // Vite build in wwwroot/dist-app (base '/app/'). Static assets resolve here;
     // non-file /app/* client routes fall through to the SPA fallback below, which
-    // returns dist-app/index.html. Independent of dist/: either app may exist on
-    // its own. In Development this block does not run — the new app's Vite dev
+    // returns dist-app/index.html. Independent of dist/: either may exist on
+    // its own. In Development this block does not run — the app's Vite dev
     // server serves /app (no .NET change needed for dev).
     if (Directory.Exists(distAppPath))
     {
@@ -846,7 +846,7 @@ else
             RequestPath = "/app",
             OnPrepareResponse = ctx =>
             {
-                // Same cache policy as the legacy build: hashed assets + fonts
+                // Same cache policy as the public pages: hashed assets + fonts
                 // immutable for a year; everything else (index.html) no-cache.
                 var file = ctx.File.Name;
                 if (file.Contains("-") && (file.EndsWith(".js") || file.EndsWith(".css")))
@@ -873,11 +873,11 @@ else
             }
         });
 
-        Log.Information("  ✓ New app configured: Serving /app from wwwroot/dist-app/");
+        Log.Information("  ✓ App configured: Serving /app from wwwroot/dist-app/");
     }
     else
     {
-        Log.Information("  ⓘ New app (/app) not built yet (wwwroot/dist-app/ absent) — expected until the migration build runs.");
+        Log.Information("  ⓘ App (/app) not built yet (wwwroot/dist-app/ absent)");
     }
 
     Log.Information("  Application:   {Url}", app.Urls.FirstOrDefault() ?? "http://localhost:5050");
@@ -938,10 +938,9 @@ if (!app.Environment.IsDevelopment())
             return;
         }
 
-        // Frontend migration (Option A): /app/* client routes belong to the new
-        // React app (wwwroot/dist-app); every other non-API route is the legacy
-        // app (wwwroot/dist). Static assets for both are served above; this only
-        // handles non-file client routes. MapFallback is terminal, so this single
+        // /app/* client routes belong to the app (wwwroot/dist-app); every other
+        // non-API route gets the landing page (wwwroot/dist). Static assets for both
+        // are served above; this only handles non-file client routes. MapFallback is terminal, so this single
         // delegate must cover both — do not add a second fallback.
         var appDistDir = context.Request.Path.StartsWithSegments("/app") ? "dist-app" : "dist";
         var indexPath = Path.Combine(
