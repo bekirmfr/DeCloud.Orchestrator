@@ -221,6 +221,14 @@ public class VirtualMachine
     public int? CurrentManifestBlockCount { get; set; }
 
     /// <summary>
+    /// The nodes that hold this VM's confirmed blocks, each with its part of what
+    /// replication costs (all parts add up to about 1). Measured at every check, on the
+    /// blocks checked then. Null when <see cref="CurrentManifestBlockCount"/> is, and
+    /// for VMs last checked before this was recorded.
+    /// </summary>
+    public Dictionary<string, decimal>? ReplicaShares { get; set; }
+
+    /// <summary>
     /// Block size in KB for this VM's manifest type.
     /// Set from ManifestRecord.BlockSizeKb on first lazysync cycle. Informational:
     /// the node reports it, so billing uses the fixed 1 MB instead.

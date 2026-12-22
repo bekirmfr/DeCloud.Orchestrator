@@ -106,9 +106,12 @@ public sealed class SettlementTests
         {
             await Stack.Eventually("a settlement waiting to be mined", SettleTimeout, async () =>
             {
-                if (await IsSettlementWaitingAsync(tenant)) return true;
-                // Let anybody else's settlement through: only one is sent at a time.
-                await _stack.AnvilAsync("evm_mine");
+                var waiting = await _stack.AnvilAsync("txpool_content");
+                if (Mentions(waiting, tenant)) return true;
+                // Let anybody else's settlement through: only one is sent at a time. Mining
+                // an empty queue could take in this tenant's, sent just after the look above.
+                if (waiting.Contains(_stack.EscrowAddress[2..], StringComparison.OrdinalIgnoreCase))
+                    await _stack.AnvilAsync("evm_mine");
                 return false;
             });
             await tenant.SendWithdrawAllAsync();
@@ -206,12 +209,9 @@ public sealed class SettlementTests
     private static void AssertPaid(decimal charged, decimal paid, int transactions) =>
         Assert.InRange(charged - paid, 0m, 0.000002m * transactions);
 
-    private async Task<bool> IsSettlementWaitingAsync(Tenant tenant)
-    {
-        // Addresses appear in a transaction's input data as bare lowercase hex.
-        return (await _stack.AnvilAsync("txpool_content")).Contains(
-            tenant.Address[2..].ToLowerInvariant(), StringComparison.Ordinal);
-    }
+    // Addresses appear in a transaction's input data as bare lowercase hex.
+    private static bool Mentions(string transactions, Tenant tenant) =>
+        transactions.Contains(tenant.Address[2..].ToLowerInvariant(), StringComparison.Ordinal);
 
     private async Task<string> PublishTemplateAsync(Tenant author, decimal price)
     {

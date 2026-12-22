@@ -38,6 +38,18 @@ public interface ISettlementService
         DateTime periodEnd);
 
     /// <summary>
+    /// Record a charge for keeping copies of a VM's disk, owed to the operator of
+    /// the node that holds them.
+    /// </summary>
+    Task<bool> RecordStorageRewardAsync(
+        string userId,
+        string vmId,
+        string nodeId,
+        decimal amount,
+        DateTime periodStart,
+        DateTime periodEnd);
+
+    /// <summary>
     /// Record the one-time fee for deploying a paid template, owed to the
     /// template author's revenue wallet.
     /// </summary>
