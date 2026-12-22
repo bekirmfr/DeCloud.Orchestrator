@@ -2,8 +2,8 @@
 <!--
   tos.html — the public Terms of Service page.
 
-  Target: src/Orchestrator/wwwroot/public/tos.html  →  https://<host>/tos.html
-  (public/ — Vite copies it verbatim into dist/, which is what Program.cs serves.)
+  Target: src/Orchestrator/wwwroot/tos.html  →  https://<host>/tos.html
+  (an entry in vite.config.js, built into dist/, which is what Program.cs serves.)
 
   Why this exists: until now the only humans who could READ DeCloud's terms in a
   readable form were node operators, in a terminal. The login page said "you agree
@@ -12,7 +12,7 @@
   agreement — for users, for the DMCA designated-agent filing, and for counsel.
 
   Standalone and public, like sign.html and report.html: no wallet, no login, no
-  build step. Fetches GET /api/tos ([AllowAnonymous]) and renders it.
+  app code. Shared look: src/public.css. Fetches GET /api/tos ([AllowAnonymous]) and renders it.
 
   The signature element is the hash check. TosService binds every acceptance to
   the SHA-256 of the document's exact bytes, so this page recomputes that hash in
@@ -27,75 +27,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Terms of Service — DeCloud</title>
     <meta name="description" content="DeCloud Terms of Service. Every acceptance is a wallet signature over this document's exact bytes.">
+    <meta name="color-scheme" content="light dark">
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/src/public.css">
     <style>
-        :root {
-            --accent: #10b981;
-            --accent-dim: rgba(16,185,129,.12);
-            --accent-bd: rgba(16,185,129,.3);
-            --danger: #ef4444;
-            --danger-dim: rgba(239,68,68,.12);
-            --danger-bd: rgba(239,68,68,.35);
-            --warn: #f59e0b;
-            --warn-dim: rgba(245,158,11,.1);
-            --warn-bd: rgba(245,158,11,.3);
-            --bg: #0d1017;
-            --surface-1: #13161f;
-            --surface-2: #1a1d26;
-            --text: #f0f2f5;
-            --text-2: #9ca3af;
-            --text-muted: #6b7280;
-            --border: #2a2d36;
-            --radius: 10px;
-            --radius-sm: 6px;
-            --sans: 'Outfit',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
-            --mono: 'JetBrains Mono','SF Mono',Consolas,monospace;
-        }
-
-        *, *::before, *::after {
-            box-sizing: border-box;
-            margin: 0;
-            padding: 0
-        }
-
-        body {
-            font-family: var(--sans);
-            background: var(--bg);
-            color: var(--text);
-            line-height: 1.7;
-            -webkit-font-smoothing: antialiased;
-            padding: 0 1.25rem 5rem
-        }
-
-        a {
-            color: var(--accent)
-        }
-
-            a:hover {
-                text-decoration: underline
-            }
-
-        :focus-visible {
-            outline: 2px solid var(--accent);
-            outline-offset: 2px;
-            border-radius: 3px
-        }
-
-        .wrap {
+        main {
             max-width: 720px;
-            margin: 0 auto
+            margin: 0 auto;
+            padding: 0 16px 56px
         }
 
-        header {
+        .page-head {
             padding: 2.5rem 0 1.5rem
-        }
-
-        .brand {
-            font-size: .7rem;
-            letter-spacing: 1.4px;
-            text-transform: uppercase;
-            color: var(--text-muted);
-            font-weight: 600;
-            margin-bottom: .6rem
         }
 
         h1.page {
@@ -107,7 +50,7 @@
         /* Identity block — the hash is what a wallet actually signs, so it leads. */
         .ident {
             border: 1px solid var(--border);
-            background: var(--surface-1);
+            background: var(--surface-2);
             border-radius: var(--radius);
             padding: 1.1rem 1.25rem;
             margin: 1.5rem 0 2rem
@@ -126,19 +69,19 @@
             }
 
         .ident-k {
-            font-size: .7rem;
+            font-size: .75rem;
             text-transform: uppercase;
             letter-spacing: .8px;
-            color: var(--text-muted);
+            color: var(--text-secondary);
             font-weight: 600;
             min-width: 66px
         }
 
         .ident-v {
-            font-family: var(--mono);
+            font-family: var(--font-mono);
             font-size: .82rem;
             word-break: break-all;
-            color: var(--text)
+            color: var(--text-primary)
         }
 
         .chk {
@@ -149,30 +92,30 @@
             font-weight: 600;
             padding: .15rem .5rem;
             border-radius: 4px;
-            font-family: var(--sans)
+            font-family: var(--font-body)
         }
 
             .chk.ok {
-                background: var(--accent-dim);
-                color: var(--accent);
-                border: 1px solid var(--accent-bd)
+                background: var(--success-soft);
+                color: var(--success);
+                border: 1px solid var(--success)
             }
 
             .chk.bad {
-                background: var(--danger-dim);
+                background: var(--danger-soft);
                 color: var(--danger);
-                border: 1px solid var(--danger-bd)
+                border: 1px solid var(--danger)
             }
 
             .chk.wait {
-                background: var(--surface-2);
-                color: var(--text-muted);
+                background: var(--surface-1);
+                color: var(--text-secondary);
                 border: 1px solid var(--border)
             }
 
         .ident-note {
             font-size: .78rem;
-            color: var(--text-muted);
+            color: var(--text-secondary);
             margin-top: .75rem;
             padding-top: .75rem;
             border-top: 1px solid var(--border)
@@ -180,8 +123,8 @@
 
         .alarm {
             display: none;
-            border: 1px solid var(--danger-bd);
-            background: var(--danger-dim);
+            border: 1px solid var(--danger);
+            background: var(--danger-soft);
             border-radius: var(--radius);
             padding: 1rem 1.25rem;
             margin-bottom: 1.5rem;
@@ -208,7 +151,7 @@
             font-size: 1.1rem;
             font-weight: 600;
             margin: 2rem 0 .6rem;
-            color: var(--text)
+            color: var(--text-primary)
         }
 
         .doc h3 {
@@ -219,25 +162,25 @@
 
         .doc p {
             margin-bottom: 1rem;
-            color: var(--text-2)
+            color: var(--text-secondary)
         }
 
         .doc strong {
-            color: var(--text);
+            color: var(--text-primary);
             font-weight: 600
         }
 
         .doc em {
-            color: var(--text-2)
+            color: var(--text-secondary)
         }
 
         .doc code {
-            font-family: var(--mono);
+            font-family: var(--font-mono);
             font-size: .85em;
-            background: var(--surface-2);
+            background: var(--surface-1);
             padding: .1rem .35rem;
             border-radius: 4px;
-            color: var(--text)
+            color: var(--text-primary)
         }
 
         .doc hr {
@@ -247,8 +190,8 @@
         }
 
         .doc blockquote {
-            border-left: 3px solid var(--warn);
-            background: var(--warn-dim);
+            border-left: 3px solid var(--warning);
+            background: var(--warning-soft);
             padding: .9rem 1.1rem;
             margin: 1.25rem 0;
             border-radius: 0 var(--radius-sm) var(--radius-sm) 0
@@ -256,7 +199,7 @@
 
             .doc blockquote p {
                 margin-bottom: .5rem;
-                color: var(--text-2)
+                color: var(--text-secondary)
             }
 
                 .doc blockquote p:last-child {
@@ -264,12 +207,12 @@
                 }
 
             .doc blockquote strong {
-                color: var(--warn)
+                color: var(--warning)
             }
 
         .doc ul {
             margin: 0 0 1rem 1.25rem;
-            color: var(--text-2)
+            color: var(--text-secondary)
         }
 
         .doc li {
@@ -279,7 +222,7 @@
         .state {
             padding: 3rem 0;
             text-align: center;
-            color: var(--text-muted);
+            color: var(--text-secondary);
             font-size: .9rem
         }
 
@@ -287,15 +230,15 @@
                 color: var(--danger)
             }
 
-        footer {
+        .page-foot {
             margin-top: 3rem;
             padding-top: 1.5rem;
             border-top: 1px solid var(--border);
             font-size: .8rem;
-            color: var(--text-muted)
+            color: var(--text-secondary)
         }
 
-            footer p {
+            .page-foot p {
                 margin-bottom: .5rem
             }
 
@@ -308,10 +251,16 @@
     </style>
 </head>
 <body>
-    <div class="wrap">
+    <header class="top">
+        <div class="wrap">
+            <a class="brand" href="/"><span class="dot" aria-hidden="true"></span>DeCloud</a>
+            <a class="btn" href="/app">Open the app</a>
+        </div>
+    </header>
 
-        <header>
-            <div class="brand">DeCloud</div>
+    <main>
+
+        <header class="page-head">
             <h1 class="page">Terms of Service</h1>
         </header>
 
@@ -337,14 +286,14 @@
         <div class="state" id="state">Loading the terms…</div>
         <article class="doc" id="doc"></article>
 
-        <footer>
+        <footer class="page-foot">
             <p><a href="/">DeCloud</a> · <a href="/report.html">Report abuse</a></p>
             <p>
                 The current terms are also served as JSON at <a href="/api/tos"><code>/api/tos</code></a>,
                 and shown in full by <code>decloud register</code> before a node operator signs.
             </p>
         </footer>
-    </div>
+    </main>
 
     <script>
         (function () {
@@ -374,7 +323,7 @@
                 function flushPara() { if (para.length) { out.push('<p>' + inline(para.join(' ')) + '</p>'); para = []; } }
                 function flushQuote() {
                     if (quote.length) {
-                        out.push('<blockquote>' + quote.map(function (q) { return '<p>' + inline(q) + '</p>'; }).join('') + '</blockquote>');
+                        out.push('<blockquote>' + quote.join(' ').split(/ {2,}/).map(function (q) { return '<p>' + inline(q) + '</p>'; }).join('') + '</blockquote>');
                         quote = [];
                     }
                 }
