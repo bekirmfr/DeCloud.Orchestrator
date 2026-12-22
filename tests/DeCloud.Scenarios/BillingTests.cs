@@ -50,35 +50,59 @@ public sealed class BillingTests
     }
 
     [Fact]
-    public async Task Replication_is_billed_for_the_confirmed_blocks_only()
+    public async Task Copies_are_billed_as_confirmed_and_pay_the_node_that_holds_them()
     {
-        const int copies = 3;
-        // Some 30 s after a replicated VM is ready, its simulated node reports 101 blocks,
-        // of which two are the same, so 100 are stored (Sim:VmDiskBlocks). 1 MB each, at
-        // Pricing:DefaultReplicationPerMbPerHour in appsettings.json.
-        const decimal perHour = 100 * copies * 0.000001m;
+        // There are two nodes, so one copy: on the node that does not run the VM.
+        const int copies = 1;
+        // Some 30 s after a replicated VM is ready, its simulated node reports 2001 blocks,
+        // of which two are the same, so 2000 are stored (Sim:VmDiskBlocks in dev/compose.yml).
+        // 1 MB each, at Pricing:DefaultReplicationPerMbPerHour in appsettings.json.
+        const decimal perHour = 2000 * copies * 0.000001m;
 
         var tenant = await Tenant.ReadyWithDepositAsync(_stack, 25m);
         // Big enough that a charge is made on every billing cycle.
         var vmId = await tenant.CreateVmAsync(cpuCores: 4, memoryGb: 4, replicationFactor: copies);
-        await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
+        var vm = await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
 
-        List<JsonElement> usage = new();
-        await Stack.Eventually("a charge for replication", TimeSpan.FromMinutes(3), async () =>
-        {
-            usage = await tenant.GetUsageAsync(vmId);
-            return usage.Any(u => Replication(u) > 0m);
-        });
+        static bool IsReward(JsonElement charge) => charge.GetProperty("kind").GetString() == "StorageReward";
+        static bool IsSettled(JsonElement charge) => charge.GetProperty("settled").GetBoolean();
+        static decimal Cost(JsonElement charge) => charge.GetProperty("cost").GetDecimal();
+
+        await Stack.Eventually("a storage reward to be settled", TimeSpan.FromMinutes(3), async () =>
+            (await tenant.GetUsageAsync(vmId)).Any(u => IsReward(u) && IsSettled(u)));
         await tenant.DeleteVmAsync(vmId);
 
-        Assert.All(usage, AssertComputeChargeAddsUp);
+        List<JsonElement> usage = new();
+        await Stack.Eventually("every charge to be settled", TimeSpan.FromMinutes(2), async () =>
+            (usage = await tenant.GetUsageAsync(vmId)).All(IsSettled));
+        var rewards = usage.Where(IsReward).ToList();
+        var compute = usage.Where(u => !IsReward(u)).ToList();
+
+        // Running the VM and keeping its copies are separate charges.
+        Assert.All(compute, AssertComputeChargeAddsUp);
+        Assert.All(compute, u => Assert.Equal(0m, Replication(u)));
+
         // Nothing until the copies were confirmed, then exactly what is stored.
-        Assert.Equal(0m, Replication(usage[^1])); // newest first
-        Assert.All(usage.Where(u => Replication(u) > 0m), u =>
+        Assert.False(IsReward(usage[^1])); // newest first
+        Assert.All(rewards, u =>
         {
             var hours = (decimal)TimeSpan.Parse(u.GetProperty("duration").GetString()!).TotalHours;
-            Assert.Equal(perHour * hours, Replication(u), precision: 10);
+            Assert.Equal(perHour * hours, Cost(u), precision: 8);
+            Assert.Equal(Cost(u), Replication(u));
         });
+
+        // On the chain: the host was paid for running the VM, the other node for the copies.
+        var hostWallet = await tenant.GetNodeWalletAsync(vm.GetProperty("nodeId").GetString()!);
+        var paid = await _stack.GetPaymentsAsync(tenant.Address);
+        Assert.Equal(2, paid.Count);
+        var holder = paid.Keys.Single(w => !w.Equals(hostWallet, StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(CutPerSettlement(compute), paid[paid.Keys.Single(w => w != holder)]);
+        Assert.Equal(CutPerSettlement(rewards), paid[holder]);
+
+        // One line per settlement and payee, cut to USDC's 6 decimals.
+        static decimal CutPerSettlement(IEnumerable<JsonElement> charges) => charges
+            .GroupBy(u => u.GetProperty("settlementTxHash").GetString())
+            .Sum(g => Math.Round(g.Sum(Cost), 6, MidpointRounding.ToZero));
     }
 
     private static decimal Replication(JsonElement charge) =>

@@ -43,7 +43,7 @@ public sealed class NodeTokenTests
     /// <summary>
     /// The block list of a VM is used to recover it and to bill its copies, so only the
     /// node that hosts the VM may write it. That the host itself is accepted is covered by
-    /// BillingTests.Replication_is_billed_for_the_confirmed_blocks_only.
+    /// BillingTests.Copies_are_billed_as_confirmed_and_pay_the_node_that_holds_them.
     /// </summary>
     [Fact]
     public async Task Only_the_host_of_a_vm_can_report_its_blocks()

@@ -50,7 +50,7 @@ from DeCloud.Builds on GitHub, verified as in production, so `up` needs internet
 
 Simulated: VMs (they "boot" in a few seconds and report ready), node hardware, and all
 host networking. Simulated nodes take the DHT and BlockStore obligations; Relay needs a
-real VM. They report made-up disk blocks and copies, so confirming and billing replication
+real VM. They report made-up disk blocks and name each other as the holders of the copies, so confirming and billing replication
 can be tested, but no block is stored or moved. See
 `tests/DeCloud.NodeAgent.SimHost/README.md` in the NodeAgent repository.
 

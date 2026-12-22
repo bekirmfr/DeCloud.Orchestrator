@@ -76,6 +76,31 @@ public class SettlementService : ISettlementService
     }
 
     /// <inheritdoc />
+    public Task<bool> RecordStorageRewardAsync(
+        string userId,
+        string vmId,
+        string nodeId,
+        decimal amount,
+        DateTime periodStart,
+        DateTime periodEnd) =>
+        SaveChargeAsync(new UsageRecord
+        {
+            Kind = UsageKind.StorageReward,
+            UserId = userId,
+            VmId = vmId,
+            NodeId = nodeId,
+            PeriodStart = periodStart,
+            PeriodEnd = periodEnd,
+            TotalCost = amount,
+            CpuCost = 0m,
+            MemoryCost = 0m,
+            StorageCost = 0m,
+            BandwidthCost = 0m,
+            GpuCost = 0m,
+            ReplicationCost = amount
+        });
+
+    /// <inheritdoc />
     public Task<bool> RecordTemplateFeeAsync(
         string userId,
         string vmId,
@@ -136,14 +161,15 @@ public class SettlementService : ISettlementService
     {
         var owed = await _ledger.GetOwedAsync();
 
-        // A charge is owed to the operator of the node that ran the VM, or to
-        // the wallet named on it (a template's author).
+        // A charge is owed to the operator of the node on it (which ran the VM or
+        // holds its copies), or to the wallet named on it (a template's author).
+        static bool IsOwedToNode(UsageRecord c) => c.Kind is UsageKind.Compute or UsageKind.StorageReward;
         var nodeWallets = new Dictionary<string, string?>();
-        foreach (var nodeId in owed.Where(c => c.Kind == UsageKind.Compute).Select(c => c.NodeId).Distinct())
+        foreach (var nodeId in owed.Where(IsOwedToNode).Select(c => c.NodeId).Distinct())
             nodeWallets[nodeId] = await PayableWalletAsync((await _dataStore.GetNodeAsync(nodeId))?.WalletAddress, $"node {nodeId}");
 
         var authorWallets = new Dictionary<string, string?>();
-        foreach (var wallet in owed.Where(c => c.Kind != UsageKind.Compute).Select(c => c.PayeeWallet ?? "").Distinct())
+        foreach (var wallet in owed.Where(c => !IsOwedToNode(c)).Select(c => c.PayeeWallet ?? "").Distinct())
             authorWallets[wallet] = await PayableWalletAsync(wallet, "template author");
 
         var batches = new List<SettlementBatch>();
@@ -151,7 +177,7 @@ public class SettlementService : ISettlementService
         foreach (var ofUser in owed.GroupBy(c => c.UserId))
         {
             var payable = ofUser
-                .Select(c => (Charge: c, Payee: c.Kind == UsageKind.Compute ? nodeWallets[c.NodeId] : authorWallets[c.PayeeWallet ?? ""]))
+                .Select(c => (Charge: c, Payee: IsOwedToNode(c) ? nodeWallets[c.NodeId] : authorWallets[c.PayeeWallet ?? ""]))
                 .Where(x => x.Payee != null)
                 .ToList();
             if (payable.Count == 0) continue;
