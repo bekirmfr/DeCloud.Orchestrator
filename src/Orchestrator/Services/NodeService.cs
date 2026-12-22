@@ -1490,8 +1490,7 @@ public class NodeService : INodeService
                     // Adopt VmId into the obligation if not yet stamped.
                     // Relay is stamped via its callback; DHT and BlockStore
                     // have no callback so the heartbeat is the adoption path.
-                    // Only promote to Active when ObligationHealth confirms Healthy —
-                    // avoids stamping Active on a VM that is still starting up.
+                    // Only adopt when ObligationHealth confirms Healthy (see below).
                     VmRole? reportedRole = Enum.TryParse<VmRole>(reported.Role, out var r) ? r : null;
                     var role = reportedRole switch
                     {
@@ -1506,21 +1505,23 @@ public class NodeService : INodeService
                         var obligation = node.SystemVmObligations
                             .FirstOrDefault(o => o.Role == role && string.IsNullOrEmpty(o.VmId));
 
-                        if (obligation is not null)
+                        // Stamp VmId and Active together, only once Healthy. A VM is
+                        // usually still starting when first reported; stamping VmId then
+                        // took the obligation out of this lookup for good (it matches only
+                        // unstamped ones), so it never became Active through the heartbeat.
+                        // Left unstamped, the next heartbeat simply checks again.
+                        var roleName = role.ToString()!.ToLowerInvariant();
+                        if (obligation is not null &&
+                            heartbeat.ObligationHealth?.TryGetValue(roleName, out var health) == true &&
+                            health == "Healthy")
                         {
                             obligation.VmId = reported.VmId;
-
-                            var roleName = role.ToString()!.ToLowerInvariant();
-                            if (heartbeat.ObligationHealth?.TryGetValue(roleName, out var health) == true
-                                && health == "Healthy")
-                            {
-                                obligation.Status = SystemVmStatus.Active;
-                                obligation.ActiveAt ??= DateTime.UtcNow;
-                            }
+                            obligation.Status = SystemVmStatus.Active;
+                            obligation.ActiveAt ??= DateTime.UtcNow;
 
                             obligationAdopted = true;
                             _logger.LogInformation(
-                                "Adopted {Role} VM {VmId} into obligation via heartbeat on node {NodeId}",
+                                "Adopted healthy {Role} VM {VmId} into obligation via heartbeat on node {NodeId}",
                                 role, reported.VmId, nodeId);
                         }
                     }
