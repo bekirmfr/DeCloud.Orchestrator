@@ -1,0 +1,70 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using DeCloud.Shared.Enums;
+using Xunit;
+
+namespace DeCloud.Scenarios;
+
+/// <summary>Copies of a VM's disk on other nodes, which a lost VM is rebuilt from.</summary>
+[Collection(StackCollection.Name)]
+public sealed class ReplicationTests
+{
+    private readonly Stack _stack;
+    public ReplicationTests(Stack stack) => _stack = stack;
+
+    [Fact]
+    public async Task A_new_block_store_on_the_vms_own_node_does_not_cost_it_its_confirmed_copy()
+    {
+        var tenant = await Tenant.ReadyWithDepositAsync(_stack, 25m);
+        var vmId = await tenant.CreateVmAsync(cpuCores: 1, memoryGb: 1, replicationFactor: 1);
+        await tenant.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.FromMinutes(3));
+        using var http = _stack.NewClient();
+        await Stack.Eventually("the copy to be confirmed", TimeSpan.FromMinutes(3), IsConfirmedAsync);
+
+        // The block store next to the VM is lost. The node sets up a new, empty one,
+        // which signs in to the orchestrator. The copy on the other node is untouched.
+        var host = "";
+        foreach (var container in SimNodes.Containers)
+            if (await SimNodes.CallAsync(container, "GET", $"/api/vms/{vmId}") != null) host = container;
+        Assert.NotEqual("", host);
+        var oldStore = await BlockStoreIdAsync(host);
+        Assert.NotNull(oldStore);
+        Assert.NotNull(await SimNodes.CallAsync(host, "DELETE", $"/api/vms/{oldStore}"));
+
+        // The orchestrator looks for copies every 10 s here, so a dropped confirmation comes
+        // back soon. Watch without a break until the new store has been running for a while
+        // (it signs in within seconds).
+        using var stop = new CancellationTokenSource();
+        var watch = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                Assert.True(await IsConfirmedAsync(), "the confirmed copy was dropped");
+                await Task.Delay(50);
+            }
+        });
+        await Stack.Eventually("the node to run a new block store", TimeSpan.FromMinutes(4), async () =>
+            watch.IsCompleted || (await BlockStoreIdAsync(host) is { } id && id != oldStore));
+        await Task.WhenAny(watch, Task.Delay(TimeSpan.FromSeconds(20)));
+        stop.Cancel();
+        await watch;
+
+        await tenant.DeleteVmAsync(vmId);
+
+        async Task<bool> IsConfirmedAsync() =>
+            (await http.GetFromJsonAsync<JsonElement>($"/api/blockstore/audit/{vmId}"))
+                .GetProperty("chunksWithSufficientProviders").GetInt32() > 0;
+    }
+
+    /// <summary>The running block store VM of a node, or null while it has none.</summary>
+    private static async Task<string?> BlockStoreIdAsync(string container)
+    {
+        var vms = await SimNodes.CallAsync(container, "GET", "/api/vms");
+        Assert.NotNull(vms);
+        return JsonDocument.Parse(vms).RootElement.EnumerateArray()
+            .Where(v => v.GetProperty("spec").GetProperty("role").GetString() == nameof(VmRole.BlockStore) &&
+                        v.GetProperty("status").GetInt32() == (int)VmStatus.Running)
+            .Select(v => v.GetProperty("vmId").GetString())
+            .FirstOrDefault();
+    }
+}

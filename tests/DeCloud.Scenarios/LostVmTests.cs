@@ -14,13 +14,6 @@ public sealed class LostVmTests
     private const string LazysyncLost = "Lost"; // LazysyncStatus, served by name
     private static readonly TimeSpan VmTimeout = TimeSpan.FromMinutes(3);
 
-    // The sim nodes' containers. The VM API is the operator-side API the node CLI
-    // uses on the node itself; here it plays "the VM vanished". The agent serves it
-    // to its own machine only, so the call is made inside the container.
-    private static readonly string[] NodeContainers =
-        (Environment.GetEnvironmentVariable("DECLOUD_NODE_CONTAINERS") ?? "decloud-dev-node-1-1,decloud-dev-node-2-1")
-        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
     private readonly Stack _stack;
     public LostVmTests(Stack stack) => _stack = stack;
 
@@ -33,10 +26,10 @@ public sealed class LostVmTests
 
         // The VM disappears from its node behind the orchestrator's back.
         var deletedOn = 0;
-        foreach (var container in NodeContainers)
+        foreach (var container in SimNodes.Containers)
         {
-            if (await LocalCallAsync(container, "GET", $"/api/vms/{vmId}") != 0) continue; // not on this node
-            Assert.True(await LocalCallAsync(container, "DELETE", $"/api/vms/{vmId}") == 0, $"delete on {container}");
+            if (await SimNodes.CallAsync(container, "GET", $"/api/vms/{vmId}") == null) continue; // not on this node
+            Assert.True(await SimNodes.CallAsync(container, "DELETE", $"/api/vms/{vmId}") != null, $"delete on {container}");
             deletedOn++;
         }
         Assert.Equal(1, deletedOn);
@@ -77,24 +70,4 @@ public sealed class LostVmTests
           .Select(m => m.GetProperty("timestamp").GetDateTime())
           .DefaultIfEmpty(DateTime.MinValue)
           .Max();
-
-    /// <summary>
-    /// One call to a sim node's agent from inside its container (SimHost local-call,
-    /// the stand-in for the decloud CLI). Returns its exit code: 0 for a 2xx answer.
-    /// </summary>
-    private static async Task<int> LocalCallAsync(string container, string method, string path)
-    {
-        var psi = new System.Diagnostics.ProcessStartInfo("docker")
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        foreach (var arg in new[] { "exec", container, "dotnet", "DeCloud.NodeAgent.SimHost.dll", "local-call", method, path })
-            psi.ArgumentList.Add(arg);
-        using var process = System.Diagnostics.Process.Start(psi)!;
-        await process.StandardOutput.ReadToEndAsync();
-        await process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        return process.ExitCode;
-    }
 }
