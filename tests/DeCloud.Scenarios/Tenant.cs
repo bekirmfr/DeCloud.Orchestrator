@@ -195,6 +195,12 @@ public sealed class Tenant
         return created.GetProperty("data").GetProperty("vmId").GetString()!;
     }
 
+    public async Task<HttpResponseMessage> TryStartVmAsync(string vmId)
+    {
+        using var api = Api();
+        return await api.PostAsJsonAsync($"/api/vms/{vmId}/action", new { action = 0 }); // VmAction.Start
+    }
+
     public async Task<JsonElement> GetVmAsync(string vmId)
     {
         using var api = Api();

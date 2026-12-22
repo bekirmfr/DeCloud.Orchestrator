@@ -19,4 +19,7 @@ public sealed class BillingOptions
     /// A VM stop always charges whatever is open.
     /// </summary>
     public TimeSpan MinimumPeriod { get; set; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>How long a VM keeps running, unpaid, after its owner's balance ran out.</summary>
+    public TimeSpan UnpaidGracePeriod { get; set; } = TimeSpan.FromHours(24);
 }

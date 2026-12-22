@@ -107,6 +107,56 @@ public sealed class BillingTests
             .Sum(g => Math.Round(g.Sum(Cost), 6, MidpointRounding.ToZero));
     }
 
+    [Fact]
+    public async Task A_vm_nobody_pays_for_is_stopped_after_a_warning_and_starts_again_after_a_deposit()
+    {
+        var tenant = await Tenant.ReadyWithDepositAsync(_stack, 25m);
+        var vmId = await tenant.CreateVmAsync(cpuCores: 4, memoryGb: 4);
+        await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
+        await tenant.SendWithdrawAllAsync();
+
+        // The warning: the VM still runs, and says until when.
+        DateTime? stopAt = null;
+        await Stack.Eventually("the unpaid warning", TimeSpan.FromMinutes(1), async () =>
+            (stopAt = UnpaidStopAt((await tenant.GetVmAsync(vmId)).GetProperty("vm"))) != null);
+        await tenant.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.Zero);
+
+        // Stopped, but not before the time that was promised.
+        var stopped = await tenant.WaitForVmAsync(vmId, VmStatus.Stopped, TimeSpan.FromMinutes(1));
+        Assert.True(stopped.GetProperty("stoppedAt").GetDateTime() >= stopAt, "stopped before the deadline");
+
+        // Auto-resume looks every 30 s for VMs that should be running: not this one.
+        await Task.Delay(TimeSpan.FromSeconds(45));
+        await tenant.WaitForVmAsync(vmId, VmStatus.Stopped, TimeSpan.Zero);
+
+        // No start without money.
+        var refused = await tenant.TryStartVmAsync(vmId);
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains("INSUFFICIENT_BALANCE", await refused.Content.ReadAsStringAsync());
+
+        // After a deposit it starts, stays, and is paid for again; the unpaid time is not billed.
+        await tenant.DepositAsync(5m);
+        await Stack.Eventually("the deposit", TimeSpan.FromSeconds(30), async () => await tenant.GetBalanceAsync() > 4m);
+        var restartedAt = DateTime.UtcNow;
+        await Tenant.ReadAsync(await tenant.TryStartVmAsync(vmId), "start VM");
+        await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
+        await Stack.Eventually("a charge after the restart", TimeSpan.FromMinutes(1), async () =>
+            (await tenant.GetUsageAsync(vmId)).Any(u => u.GetProperty("createdAt").GetDateTime() > restartedAt));
+        Assert.Null(UnpaidStopAt((await tenant.GetVmAsync(vmId)).GetProperty("vm")));
+
+        var billed = (await tenant.GetUsageAsync(vmId))
+            .Where(u => u.GetProperty("createdAt").GetDateTime() > stopAt)
+            .Aggregate(TimeSpan.Zero, (sum, u) => sum + TimeSpan.Parse(u.GetProperty("duration").GetString()!));
+        Assert.True(billed <= DateTime.UtcNow - restartedAt, $"billed {billed} for time nobody should pay for");
+
+        await tenant.DeleteVmAsync(vmId);
+
+        static DateTime? UnpaidStopAt(JsonElement vm) =>
+            vm.GetProperty("billingInfo").TryGetProperty("unpaidStopAt", out var at) && at.ValueKind == JsonValueKind.String
+                ? at.GetDateTime()
+                : null;
+    }
+
     private static decimal Replication(JsonElement charge) =>
         charge.GetProperty("split").GetProperty("replication").GetDecimal();
 

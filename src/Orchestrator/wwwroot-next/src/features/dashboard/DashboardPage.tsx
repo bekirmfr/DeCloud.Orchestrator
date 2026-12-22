@@ -2,7 +2,7 @@ import { Link } from "react-router-dom";
 import type { ReactNode } from "react";
 import { useAuth } from "../../auth/AuthProvider";
 import { useVms, type VmSummary } from "../vms/useVms";
-import { vmStatusBadge, normalizeStatus, type BadgeTone } from "../vms/vmStatus";
+import { vmStatusBadge, normalizeStatus, unpaidStopTime, type BadgeTone } from "../vms/vmStatus";
 import { useBalance, runwayDays, formatRunway, LOW_RUNWAY_DAYS } from "../billing/useBalance";
 import { useMyNodes, useAllNodes, useMyNodeEarnings } from "../nodes/useNodes";
 import { useMyTemplates, statusNum, useMyTemplateEarnings } from "../templates/useTemplates";
@@ -123,6 +123,11 @@ export function DashboardPage() {
                                             {badge.tone !== "active" && <span style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>{badge.label}</span>}
                                             {vm.complianceHold && <span style={{ fontSize: "var(--text-xs)", color: "var(--warning)" }}>held</span>}
                                         </div>
+                                        {unpaidStopTime(vm.status, vm.unpaidStopAt) && (
+                                            <div style={{ fontSize: "var(--text-xs)", color: "var(--warning)", marginTop: 1 }}>
+                                                Balance ran out, stops {unpaidStopTime(vm.status, vm.unpaidStopAt)}
+                                            </div>
+                                        )}
                                         {locality && <div style={{ fontSize: "var(--text-xs)", color: "var(--text-tertiary)", marginTop: 1 }}>{locality}</div>}
                                     </div>
                                 </div>
@@ -177,7 +182,7 @@ export function DashboardPage() {
 
                     {lowRunway && (
                         <div role="alert" style={{ padding: "12px 18px", borderTop: "1px solid var(--border-subtle)", background: "var(--warning-soft)", color: "var(--warning)", fontSize: "var(--text-sm)" }}>
-                            Your workloads will stop when the balance runs out. <Link to="/wallet" style={{ color: "inherit", textDecoration: "underline" }}>Add funds</Link>.
+                            Your workloads will be stopped if the balance runs out. <Link to="/wallet" style={{ color: "inherit", textDecoration: "underline" }}>Add funds</Link>.
                         </div>
                     )}
                 </section>

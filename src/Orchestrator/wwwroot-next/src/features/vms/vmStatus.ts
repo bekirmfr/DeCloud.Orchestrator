@@ -59,6 +59,17 @@ export function vmActionOrdinal(action: VmAction): number {
   return ACTION_ORDINAL[action];
 }
 
+/** The balance ran out: when this running VM will be stopped, in local time. Null = it won't be. */
+export function unpaidStopTime(status: VmStatus | number, unpaidStopAt?: string | null): string | null {
+  if (!unpaidStopAt || normalizeStatus(status) !== "Running") return null;
+  return new Date(unpaidStopAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** This stopped VM was stopped because the balance ran out, not by its owner. */
+export function wasStoppedUnpaid(status: VmStatus | number, stoppedAt?: string | null, unpaidStopAt?: string | null): boolean {
+  return normalizeStatus(status) === "Stopped" && !!stoppedAt && !!unpaidStopAt && new Date(stoppedAt) >= new Date(unpaidStopAt);
+}
+
 export type BadgeTone = "active" | "transitional" | "inert" | "error";
 
 /** Map a status (name OR numeric ordinal) to a display label + tone. */

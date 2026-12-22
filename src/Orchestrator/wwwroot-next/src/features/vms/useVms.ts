@@ -30,6 +30,7 @@ export interface VmSummary {
   templateId?: string | null;
   complianceHold: boolean;
   hourlyRateCrypto?: number;   // per-VM burn (0 until a node is scheduled)
+  unpaidStopAt?: string | null; // when it will be stopped because the balance ran out
 }
 
 export interface PagedResult<T> {
@@ -85,6 +86,7 @@ export interface VmDetail {
   updatedAt?: string;
   startedAt?: string | null;
   stoppedAt?: string | null;
+  billingInfo?: { unpaidStopAt?: string | null } | null;
 }
 
 // GET /api/vms/{id} → HostNodeSummary: only what a tenant may see about the host.
