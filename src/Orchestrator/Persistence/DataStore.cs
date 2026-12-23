@@ -1342,7 +1342,7 @@ public class DataStore
                 {
                     ["amd64"] = new(
                         "https://github.com/bekirmfr/DeCloud.Builds/releases/download/images%2Fv1.0.0/system-vm-amd64.qcow2",
-                        "TO_BE_FILLED_FROM_THE_RELEASE"),
+                        "758ad94ed3af950a5aa868bf973b5b02fa12496697ef9ca501bb0b648f15828b"),
                 },
             },
             new VmImage

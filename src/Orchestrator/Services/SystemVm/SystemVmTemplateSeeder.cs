@@ -44,7 +44,7 @@ public sealed partial class SystemVmTemplateSeeder
     /// Everything else — SHA256, size, URL — is resolved from the
     /// cosign-verified manifest at seed time.
     /// </summary>
-    private const string BinaryReleaseTag = "binaries/v1.1.8";
+    private const string BinaryReleaseTag = "binaries/v1.1.9";
 
     /// <summary>
     /// Git ref (branch, tag, or commit SHA) used to fetch cloud-init YAML files
@@ -523,12 +523,12 @@ public sealed partial class SystemVmTemplateSeeder
     /// subnet, not a peer in the inter-system-VM mesh — it runs
     /// wg-quick@wg-relay-server, not wg-quick@wg-mesh, and does not need the
     /// mesh watchdog units in base-system-mesh.yaml.
-    /// DHT and BlockStore are mesh participants and compose against base-system-mesh.yaml.
+    /// BlockStore is a mesh participant and composes against base-system-mesh.yaml.
+    /// The DHT has no layers; see <see cref="DhtSettings"/>.
     /// </summary>
     private static string BaseUrlFor(string role) => role switch
     {
         "relay" => BaseSystemUrl,
-        "dht" => BaseSystemMeshUrl,
         "blockstore" => BaseSystemMeshUrl,
         _ => throw new InvalidOperationException(
             $"SystemVmTemplateSeeder: unknown system VM role '{role}' — " +
