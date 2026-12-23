@@ -13,6 +13,7 @@ export interface VmSpec {
   virtualCpuCores: number;
   memoryBytes: number;
   diskBytes: number;
+  replicationFactor?: number;     // copies of the disk kept on other nodes (0 = none)
   gpuMode?: string | number;      // GpuMode enum (0 = None) — already serialized in `spec`
   qualityTier?: string | number;  // QualityTier enum — already serialized in `spec`
 }
@@ -70,6 +71,14 @@ export interface VmServiceModel {
   statusMessage?: string | null;
 }
 
+// How far copying the newest version of the disk has come (null once it is complete).
+export interface VmCopyProgress {
+  copied: number;
+  total: number;
+  blocksPerMinute?: number | null; // null: nothing to compare with yet
+  checkedAt: string;
+}
+
 export interface VmDetail {
   id: string;
   name: string;
@@ -89,6 +98,9 @@ export interface VmDetail {
   startedAt?: string | null;
   stoppedAt?: string | null;
   billingInfo?: { unpaidStopAt?: string | null } | null;
+  copyProgress?: VmCopyProgress | null;
+  lastLazysyncAt?: string | null;            // when a full copy was last found
+  currentManifestBlockCount?: number | null; // blocks of that copy; null = there is none
 }
 
 // GET /api/vms/{id} → HostNodeSummary: only what a tenant may see about the host.
@@ -109,6 +121,8 @@ export function useVm(api: Api, id: string) {
     queryKey: ["vm", id],
     queryFn: () => api<VmDetailResponse>(`/api/vms/${id}`),
     enabled: !!id,
+    // The copies are counted every few minutes, and no event announces the result.
+    refetchInterval: (query) => (query.state.data?.vm.spec.replicationFactor ? 60_000 : false),
   });
 }
 

@@ -242,6 +242,12 @@ public class VirtualMachine
     public DateTime? LastLazysyncAt { get; set; }
 
     /// <summary>
+    /// How far copying the newest version of this VM's disk has come, for display only.
+    /// Null while that version is fully copied, and before the first check.
+    /// </summary>
+    public CopyProgress? CopyProgress { get; set; }
+
+    /// <summary>
     /// Current lazysync / migration status for this VM.
     /// Drives source-offline alerting and dashboard display.
     /// </summary>
@@ -576,6 +582,48 @@ public enum SubdomainTier
     /// Claimed via separate upgrade flow on VM dashboard.
     /// </summary>
     Premium
+}
+
+/// <summary>What LazysyncManager found when it last counted the copies of a VM's blocks.</summary>
+public sealed class CopyProgress
+{
+    /// <summary>Different blocks that are on enough other nodes.</summary>
+    public int Copied { get; init; }
+
+    /// <summary>Different blocks the version consists of.</summary>
+    public int Total { get; init; }
+
+    /// <summary>
+    /// Moving average over the checks so far, where newer ones count more (see <see cref="HalfLife"/>).
+    /// Null if the check before can't be compared with this one; the average then starts again.
+    /// </summary>
+    public double? BlocksPerMinute { get; init; }
+
+    /// <summary>How many block stores were counted. A silent one hides the copies it holds.</summary>
+    public int StoresCounted { get; init; }
+
+    public DateTime CheckedAt { get; init; }
+
+    /// <summary>A reading this old counts half. One check apart, so the newest check makes up half the average.</summary>
+    private static readonly TimeSpan HalfLife = TimeSpan.FromMinutes(5);
+
+    public static CopyProgress Measure(CopyProgress? previous, int copied, int total, int storesCounted, DateTime now)
+    {
+        double? speed = null;
+        if (previous?.StoresCounted == storesCounted && now > previous.CheckedAt)
+        {
+            var elapsed = now - previous.CheckedAt;
+            var latest = Math.Max(0, (copied - previous.Copied) / elapsed.TotalMinutes);
+            var olderWeight = Math.Pow(0.5, elapsed / HalfLife);
+            speed = previous.BlocksPerMinute is { } average
+                ? average * olderWeight + latest * (1 - olderWeight)
+                : latest;
+        }
+        return new CopyProgress
+        {
+            Copied = copied, Total = total, BlocksPerMinute = speed, StoresCounted = storesCounted, CheckedAt = now
+        };
+    }
 }
 
 /// <summary>

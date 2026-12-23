@@ -61,7 +61,18 @@ public sealed class ReplicationTests
 
         await Stack.Eventually("the lost copy to be noticed", TimeSpan.FromMinutes(4),
             async () => !await IsConfirmedAsync(vmId));
+
+        // Until the new copy is complete, the owner sees how far it is.
+        var progress = await CopyProgressAsync();
+        Assert.NotNull(progress);
+        Assert.InRange(progress.Value.GetProperty("copied").GetInt32(), 0, progress.Value.GetProperty("total").GetInt32() - 1);
+
         await Stack.Eventually("the new copy to be confirmed", TimeSpan.FromMinutes(4), () => IsConfirmedAsync(vmId));
+        await Stack.Eventually("the progress to end with it", TimeSpan.FromMinutes(1),
+            async () => await CopyProgressAsync() == null);
+
+        async Task<JsonElement?> CopyProgressAsync() =>
+            (await tenant.GetVmAsync(vmId)).GetProperty("vm").TryGetProperty("copyProgress", out var found) ? found : null;
 
         await tenant.DeleteVmAsync(vmId);
     }
