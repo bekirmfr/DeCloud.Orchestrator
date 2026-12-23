@@ -496,7 +496,7 @@ public class BlockStoreInfo
     /// <summary>Localhost HTTP API port for node agent → block store VM queries.</summary>
     public int ApiPort { get; set; } = 5090;
 
-    /// <summary>Allocated storage (5% of node total) in bytes.</summary>
+    /// <summary>Storage the block store offers, in bytes.</summary>
     public long CapacityBytes { get; set; }
 
     /// <summary>Currently used storage in bytes (reported via /announce).</summary>

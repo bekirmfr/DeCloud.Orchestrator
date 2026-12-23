@@ -1609,7 +1609,10 @@ public class NodeService : INodeService
                 invalidVmIds = invalid;
         }
 
-        if (obligationAdopted)
+        // The operator may have changed the node's allocation since the last heartbeat.
+        var quotaChanged = ObligationStateGenerator.RefreshStorageQuota(node);
+
+        if (obligationAdopted || quotaChanged)
             await _dataStore.SaveNodeAsync(node);
 
         var obligationStatesPending = DetectStaleObligationStates(node, heartbeat.ObligationStateVersions);

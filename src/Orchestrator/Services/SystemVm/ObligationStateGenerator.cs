@@ -1,8 +1,10 @@
+using DeCloud.Shared.Json;
 using DeCloud.Shared.Models;
 using NSec.Cryptography;
 using Orchestrator.Models;
 using System.Numerics;
 using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace Orchestrator.Services.SystemVm;
 
@@ -326,18 +328,34 @@ public class ObligationStateGenerator
     // ----------------------------------------------------------------
 
     /// <summary>
-    /// Calculate the block store storage quota for a node (5 % of total disk).
-    /// Minimum 10 GB, maximum 500 GB.
+    /// What a node's block store has to offer: 5% of the storage the operator allocated
+    /// to DeCloud, but at least 10 GB.
     /// </summary>
-    private static long CalculateStorageQuota(Node node)
+    private static long CalculateStorageQuota(Node node) => Math.Max(
+        BlockStoreVmSpec.MinStorageBytes,
+        (long)(node.AllocatedResources.StorageBytes * BlockStoreVmSpec.StorageDutyFraction));
+
+    /// <summary>
+    /// Bring the storage quota in line with the node's current allocation. The identity
+    /// stays the same, only the version goes up, so the node fetches the state again.
+    /// Returns true if it changed; the caller saves the node.
+    /// </summary>
+    public static bool RefreshStorageQuota(Node node)
     {
-        const long MinBytes  = 10L  * 1024 * 1024 * 1024; //  10 GB
-        const long MaxBytes  = 500L * 1024 * 1024 * 1024; // 500 GB
-        const double Ratio   = 0.05;
+        var obligation = node.SystemVmObligations.FirstOrDefault(o => o.Role == SystemVmRole.BlockStore);
+        if (string.IsNullOrEmpty(obligation?.StateJson) || node.AllocatedResources.StorageBytes <= 0)
+            return false;
 
-        var totalDisk = node.HardwareInventory?.Storage?.Sum(s => s.TotalBytes) ?? 0L;
-        var quota     = (long)(totalDisk * Ratio);
+        var state = JsonSerializer.Deserialize<BlockStoreObligationState>(obligation.StateJson, JsonOptions.Wire)!;
+        var quota = CalculateStorageQuota(node);
+        if (state.StorageQuotaBytes == quota)
+            return false;
 
-        return Math.Clamp(quota, MinBytes, MaxBytes);
+        state.StorageQuotaBytes = quota;
+        state.Version = obligation.StateVersion + 1;
+        state.UpdatedAt = DateTime.UtcNow;
+        obligation.StateJson = JsonSerializer.Serialize(state, JsonOptions.Wire);
+        obligation.StateVersion = state.Version;
+        return true;
     }
 }
