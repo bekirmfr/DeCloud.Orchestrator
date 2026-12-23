@@ -47,7 +47,6 @@ wait_for() {
 node_entry() { curl -fsS "$ORCH_URL/api/nodes/search" 2>/dev/null | sed 's/},{/},\n{/g' | grep "\"operatorName\":\"$NODE_NAME\""; }
 registered() { node_entry >/dev/null; }
 ready() { node_entry | grep -q '"schedulingReady":true'; }
-dht_running() { on_node virsh list --name 2>/dev/null | grep -q '^dht-'; }
 systemd_up() { on_node systemctl is-active --quiet libvirtd 2>/dev/null; }
 
 cmd_logs() {
@@ -154,13 +153,13 @@ workloads."
         http://127.0.0.1:5100/api/orchestrator/evaluate >/dev/null \
         || die "evaluate failed"
 
-    say "Waiting for the DHT system VM to boot in real KVM"
-    wait_for 900 "a running DHT VM on the lab node" dht_running
-    say "Waiting for the orchestrator to list the lab node as ready"
-    wait_for 600 "the lab node to become scheduling-ready" ready
+    # Ready means every system VM the node owes (DHT, and BlockStore on a
+    # big disk) is running in real KVM and its services answer.
+    say "Waiting for the system VMs to boot in real KVM and the node to become ready"
+    wait_for 1500 "the lab node to become scheduling-ready" ready
 
     on_node virsh list
-    say "GO: a real node in a container ran its DHT system VM and became ready"
+    say "GO: a real node in a container ran its system VMs and became ready"
 }
 
 case "${1:-up}" in
