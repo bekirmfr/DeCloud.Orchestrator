@@ -199,7 +199,9 @@ Timestamp: $ts")"
 }
 has_balance() { api GET /api/payment/balance 2>/dev/null | jq -e '.balance >= 25' >/dev/null; }
 
-node_id() { node_entry "$1" | jq -r '.nodeId'; }
+node_id() {
+    curl -fsS "$ORCH_URL/api/nodes/search" | jq -er --arg n "$1" '.data[] | select(.operatorName == $n) | .nodeId'
+}
 # vm_is <id> <status number> (3 Running, 9 Deleted, see VmStatus); stops at Error (11).
 vm_is() {
     local st; st="$(api GET "/api/vms/$1" | jq -r '.vm.status')" || return 1
