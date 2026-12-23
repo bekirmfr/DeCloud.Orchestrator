@@ -368,9 +368,9 @@ public class LazysyncManager : BackgroundService
     private async Task TriggerReseedAsync(
         ManifestRecord manifest, DataStore dataStore, CancellationToken ct)
     {
-        // Reset manifest so the audit loop re-confirms from scratch once
-        // the daemon has re-pushed all blocks after the reseed.
-        manifest.Version = 0;
+        // The audit loop confirms again once the daemon has pushed all blocks again. The
+        // version stays: it only ever goes up, and block stores go by it to tell which
+        // blocks are outdated. The daemon continues from it.
         manifest.ConfirmedVersion = 0;
         manifest.ConfirmedRootCid = null;
         manifest.ConfirmedChunkMap = [];
