@@ -5,10 +5,10 @@
 # Unlike the simulated node, nothing is faked: the agent creates real VMs
 # with libvirt. It runs as a privileged container with /dev/kvm and systemd
 # as PID 1, because the agent and libvirt expect a systemd machine. Used by
-# dev/lab/spike.sh on a machine (or CI runner) that has /dev/kvm.
+# dev/lab/lab.sh on a machine (or CI runner) that has /dev/kvm.
 #
 # The image holds no keys: the operator key, machine id, SSH CA and the
-# signed node declaration are created fresh by spike.sh on every run.
+# signed node declaration are created fresh by lab.sh on every run.
 #
 # Build from the NodeAgent repo root, with Shared as a named context:
 #   docker build -f ../DeCloud.Orchestrator/dev/lab/node.Dockerfile \
@@ -30,13 +30,14 @@ ENV DEBIAN_FRONTEND=noninteractive container=docker
 # The packages install.sh installs on a real node (install_libvirt,
 # install_wireguard, base dependencies), plus systemd to run them. With
 # --no-install-recommends, qemu needs its spice modules named (the qxl video
-# card the agent asks for).
+# card the agent asks for). systemd-resolved, which every Ubuntu server has,
+# gives wg-quick its resolvconf: the relay tunnel config carries a DNS line.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       systemd systemd-sysv dbus ca-certificates curl wget jq iproute2 iptables \
       qemu-kvm qemu-system-modules-spice libvirt-daemon-system libvirt-clients bridge-utils virtinst \
       cloud-image-utils genisoimage qemu-utils libguestfs-tools openssh-client \
       openssh-server sysbench wireguard-tools conntrack dnsmasq-base \
-      aspnetcore-runtime-8.0 libicu74 \
+      aspnetcore-runtime-8.0 libicu74 systemd-resolved \
     && rm -rf /var/lib/apt/lists/* \
     && rm -f /etc/machine-id /var/lib/dbus/machine-id \
     # Installed without a running systemd, the package enables every libvirtd
@@ -46,9 +47,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=build /publish /opt/decloud/publish
 # The files install.sh writes (create_configuration, create_systemd_service),
-# for a node whose orchestrator is the lab's (10.20.250.10:5000).
+# for a node whose orchestrator is the lab's (198.51.100.10:5000).
 COPY --from=lab decloud-node-agent.service /etc/systemd/system/
 COPY --from=lab node-appsettings.json /opt/decloud/publish/appsettings.Production.json
+# The relay NAT helper install_relay_nat_support copies in: the agent calls it
+# to forward the relay VM's WireGuard port (UDP 51820) from the node's address.
+COPY --chmod=755 decloud-relay-nat /usr/local/bin/decloud-relay-nat
 RUN mkdir -p /etc/decloud /var/lib/decloud/vms /var/log/decloud
 
 STOPSIGNAL SIGRTMIN+3
