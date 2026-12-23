@@ -593,7 +593,10 @@ public sealed class CopyProgress
     /// <summary>Different blocks the version consists of.</summary>
     public int Total { get; init; }
 
-    /// <summary>Since the check before. Null if that one can't be compared with this one.</summary>
+    /// <summary>
+    /// Moving average over the checks so far, where newer ones count more (see <see cref="HalfLife"/>).
+    /// Null if the check before can't be compared with this one; the average then starts again.
+    /// </summary>
     public double? BlocksPerMinute { get; init; }
 
     /// <summary>How many block stores were counted. A silent one hides the copies it holds.</summary>
@@ -601,11 +604,21 @@ public sealed class CopyProgress
 
     public DateTime CheckedAt { get; init; }
 
+    /// <summary>A reading this old counts half. One check apart, so the newest check makes up half the average.</summary>
+    private static readonly TimeSpan HalfLife = TimeSpan.FromMinutes(5);
+
     public static CopyProgress Measure(CopyProgress? previous, int copied, int total, int storesCounted, DateTime now)
     {
-        double? speed = previous?.StoresCounted == storesCounted && now > previous.CheckedAt
-            ? Math.Max(0, (copied - previous.Copied) / (now - previous.CheckedAt).TotalMinutes)
-            : null;
+        double? speed = null;
+        if (previous?.StoresCounted == storesCounted && now > previous.CheckedAt)
+        {
+            var elapsed = now - previous.CheckedAt;
+            var latest = Math.Max(0, (copied - previous.Copied) / elapsed.TotalMinutes);
+            var olderWeight = Math.Pow(0.5, elapsed / HalfLife);
+            speed = previous.BlocksPerMinute is { } average
+                ? average * olderWeight + latest * (1 - olderWeight)
+                : latest;
+        }
         return new CopyProgress
         {
             Copied = copied, Total = total, BlocksPerMinute = speed, StoresCounted = storesCounted, CheckedAt = now

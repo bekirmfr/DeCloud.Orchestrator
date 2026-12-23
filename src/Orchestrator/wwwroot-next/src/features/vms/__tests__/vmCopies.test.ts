@@ -34,6 +34,7 @@ describe("copySummary", () => {
   it("invents no time without a speed", () => {
     expect(copySummary(vm({ copyProgress: progress(550, null) }))!.copying).toMatchObject({ speed: "measuring…", timeLeft: "measuring…" });
     expect(copySummary(vm({ copyProgress: progress(550, 0) }))!.copying?.timeLeft).toMatch(/^unknown/);
+    expect(copySummary(vm({ copyProgress: progress(550, 0.4) }))!.copying).toMatchObject({ speed: "0 blocks/min", timeLeft: expect.stringMatching(/^unknown/) });
   });
 
   it("shows no progress for a VM that is down", () => {

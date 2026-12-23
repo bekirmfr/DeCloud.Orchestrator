@@ -35,7 +35,8 @@ export function copySummary(
 
 function timeLeft(blocks: number, perMinute?: number | null): string {
   if (perMinute == null) return "measuring…";
-  if (perMinute <= 0) return "unknown, nothing copied since the last check";
+  // The average only creeps towards 0 when copying stops; below this the speed shows as 0.
+  if (perMinute < 0.5) return "unknown, almost nothing copied lately";
   const minutes = Math.max(1, Math.ceil(blocks / perMinute));
   if (minutes < 60) return `about ${minutes} min`;
   const hours = Math.round(minutes / 6) / 10;
