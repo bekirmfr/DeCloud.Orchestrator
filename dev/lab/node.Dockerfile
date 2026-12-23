@@ -36,7 +36,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       openssh-server sysbench wireguard-tools conntrack dnsmasq-base \
       aspnetcore-runtime-8.0 \
     && rm -rf /var/lib/apt/lists/* \
-    && rm -f /etc/machine-id /var/lib/dbus/machine-id
+    && rm -f /etc/machine-id /var/lib/dbus/machine-id \
+    # Installed without a running systemd, the package enables every libvirtd
+    # socket, including TLS and TCP, and libvirtd then refuses to start
+    # without TLS certificates. A real node has neither socket on.
+    && systemctl mask libvirtd-tls.socket libvirtd-tcp.socket
 
 COPY --from=build /publish /opt/decloud/publish
 # The files install.sh writes (create_configuration, create_systemd_service),
