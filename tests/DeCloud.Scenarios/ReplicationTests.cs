@@ -18,18 +18,12 @@ public sealed class ReplicationTests
         var tenant = await Tenant.ReadyWithDepositAsync(_stack, 25m);
         var vmId = await tenant.CreateVmAsync(cpuCores: 1, memoryGb: 1, replicationFactor: 1);
         await tenant.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.FromMinutes(3));
-        using var http = _stack.NewClient();
-        await Stack.Eventually("the copy to be confirmed", TimeSpan.FromMinutes(3), IsConfirmedAsync);
+        await Stack.Eventually("the copy to be confirmed", TimeSpan.FromMinutes(3), () => IsConfirmedAsync(vmId));
 
         // The block store next to the VM is lost. The node sets up a new, empty one,
         // which signs in to the orchestrator. The copy on the other node is untouched.
-        var host = "";
-        foreach (var container in SimNodes.Containers)
-            if (await SimNodes.CallAsync(container, "GET", $"/api/vms/{vmId}") != null) host = container;
-        Assert.NotEqual("", host);
-        var oldStore = await BlockStoreIdAsync(host);
-        Assert.NotNull(oldStore);
-        Assert.NotNull(await SimNodes.CallAsync(host, "DELETE", $"/api/vms/{oldStore}"));
+        var host = await HostOfAsync(vmId);
+        var oldStore = await LoseBlockStoreAsync(host);
 
         // The orchestrator looks for copies every 10 s here, so a dropped confirmation comes
         // back soon. Watch without a break until the new store has been running for a while
@@ -39,7 +33,7 @@ public sealed class ReplicationTests
         {
             while (!stop.IsCancellationRequested)
             {
-                Assert.True(await IsConfirmedAsync(), "the confirmed copy was dropped");
+                Assert.True(await IsConfirmedAsync(vmId), "the confirmed copy was dropped");
                 await Task.Delay(50);
             }
         });
@@ -50,10 +44,50 @@ public sealed class ReplicationTests
         await watch;
 
         await tenant.DeleteVmAsync(vmId);
+    }
 
-        async Task<bool> IsConfirmedAsync() =>
-            (await http.GetFromJsonAsync<JsonElement>($"/api/blockstore/audit/{vmId}"))
-                .GetProperty("chunksWithSufficientProviders").GetInt32() > 0;
+    [Fact]
+    public async Task A_copy_lost_with_its_block_store_is_no_longer_confirmed()
+    {
+        var tenant = await Tenant.ReadyWithDepositAsync(_stack, 25m);
+        var vmId = await tenant.CreateVmAsync(cpuCores: 1, memoryGb: 1, replicationFactor: 1);
+        await tenant.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.FromMinutes(3));
+        await Stack.Eventually("the copy to be confirmed", TimeSpan.FromMinutes(3), () => IsConfirmedAsync(vmId));
+
+        // The block store with the only copy is replaced by an empty one. The DHT still
+        // names it as a holder of every block.
+        var host = await HostOfAsync(vmId);
+        await LoseBlockStoreAsync(SimNodes.Containers.Single(c => c != host));
+
+        await Stack.Eventually("the lost copy to be noticed", TimeSpan.FromMinutes(4),
+            async () => !await IsConfirmedAsync(vmId));
+        await Stack.Eventually("the new copy to be confirmed", TimeSpan.FromMinutes(4), () => IsConfirmedAsync(vmId));
+
+        await tenant.DeleteVmAsync(vmId);
+    }
+
+    private async Task<bool> IsConfirmedAsync(string vmId)
+    {
+        using var http = _stack.NewClient();
+        return (await http.GetFromJsonAsync<JsonElement>($"/api/blockstore/audit/{vmId}"))
+            .GetProperty("chunksWithSufficientProviders").GetInt32() > 0;
+    }
+
+    /// <summary>The container of the node that runs this VM.</summary>
+    private static async Task<string> HostOfAsync(string vmId)
+    {
+        foreach (var container in SimNodes.Containers)
+            if (await SimNodes.CallAsync(container, "GET", $"/api/vms/{vmId}") != null) return container;
+        throw new InvalidOperationException($"No node runs VM {vmId}");
+    }
+
+    /// <summary>Removes the block store VM of a node, which then sets up a new, empty one. Returns the old one's id.</summary>
+    private static async Task<string> LoseBlockStoreAsync(string container)
+    {
+        var id = await BlockStoreIdAsync(container);
+        Assert.NotNull(id);
+        Assert.NotNull(await SimNodes.CallAsync(container, "DELETE", $"/api/vms/{id}"));
+        return id;
     }
 
     /// <summary>The running block store VM of a node, or null while it has none.</summary>

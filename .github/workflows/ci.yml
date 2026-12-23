@@ -22,3 +22,4 @@ jobs:
     uses: ./.github/workflows/stack-tests.yml
     with:
       orchestrator_ref: ${{ github.sha }}
+      nodeagent_ref: 31c581a70e0c69fa9892b377608f351c654becc0
