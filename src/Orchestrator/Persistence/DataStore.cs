@@ -1245,10 +1245,9 @@ public class DataStore
         // per-arch (URL, SHA256) under ByArchitecture. Both are consulted
         // by the same lookup path; they cannot diverge.
         //
-        // System VMs (Relay, DHT, BlockStore) all use "debian-12" — the
-        // role-specific identity lives in the cloud-init template, not in
-        // the image. SystemVmRoleMap.ToBaseImageId returns "debian-12"
-        // for all three roles.
+        // Relay and BlockStore use "debian-12"; the DHT uses our own small
+        // image, "system-vm-…". What makes a VM a DHT or a BlockStore is in
+        // its template, not in the image (SystemVmRoleMap.ToBaseImageId).
         //
         // SHA256 ROLLOUT: hashes are empty in the initial seed; the node
         // computes on first download and reports back via heartbeat
@@ -1308,7 +1307,7 @@ public class DataStore
             {
                 Id = "debian-12",
                 Name = "Debian 12 (Bookworm)",
-                Description = "Debian Bookworm — Stable Release. Also the base for system VMs (Relay, DHT, BlockStore).",
+                Description = "Debian Bookworm — Stable Release. Also the base for system VMs (Relay, BlockStore).",
                 OsFamily = "linux",
                 OsName = "debian",
                 Version = "12",
@@ -1323,6 +1322,27 @@ public class DataStore
                     ["arm64"] = new(
                         "https://cloud.debian.org/images/cloud/bookworm/20260518-2482/debian-12-generic-arm64-20260518-2482.qcow2",
                         ""),
+                },
+            },
+            // From DeCloud.Builds (system-vms/image), built and tested by its
+            // system-vm-image workflow. The version is in the ID because saved
+            // images are not updated from this list: a new release is a new ID.
+            new VmImage
+            {
+                Id = "system-vm-1.0.0",
+                Name = "DeCloud System VM",
+                Description = "Small Linux for system VMs that run a single program (DHT)",
+                OsFamily = "linux",
+                OsName = "decloud",
+                Version = "1.0.0",
+                SizeGb = 2,
+                IsPublic = false,
+                CreatedAt = DateTime.UtcNow,
+                ByArchitecture = new()
+                {
+                    ["amd64"] = new(
+                        "https://github.com/bekirmfr/DeCloud.Builds/releases/download/images%2Fv1.0.0/system-vm-amd64.qcow2",
+                        "TO_BE_FILLED_FROM_THE_RELEASE"),
                 },
             },
             new VmImage
