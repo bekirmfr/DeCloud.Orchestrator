@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bekirmfr/DeCloud.NodeAgent
-          ref: ${{ inputs.nodeagent_ref || 'claude/nat-uses-public-ip' }}
+          ref: ${{ inputs.nodeagent_ref }}
           path: DeCloud.NodeAgent
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
