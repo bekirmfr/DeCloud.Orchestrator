@@ -30,13 +30,14 @@ ENV DEBIAN_FRONTEND=noninteractive container=docker
 # The packages install.sh installs on a real node (install_libvirt,
 # install_wireguard, base dependencies), plus systemd to run them. With
 # --no-install-recommends, qemu needs its spice modules named (the qxl video
-# card the agent asks for).
+# card the agent asks for). systemd-resolved, which every Ubuntu server has,
+# gives wg-quick its resolvconf: the relay tunnel config carries a DNS line.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       systemd systemd-sysv dbus ca-certificates curl wget jq iproute2 iptables \
       qemu-kvm qemu-system-modules-spice libvirt-daemon-system libvirt-clients bridge-utils virtinst \
       cloud-image-utils genisoimage qemu-utils libguestfs-tools openssh-client \
       openssh-server sysbench wireguard-tools conntrack dnsmasq-base \
-      aspnetcore-runtime-8.0 libicu74 \
+      aspnetcore-runtime-8.0 libicu74 systemd-resolved \
     && rm -rf /var/lib/apt/lists/* \
     && rm -f /etc/machine-id /var/lib/dbus/machine-id \
     # Installed without a running systemd, the package enables every libvirtd
