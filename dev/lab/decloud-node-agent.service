@@ -13,6 +13,7 @@ Restart=always
 RestartSec=10
 Environment=ASPNETCORE_ENVIRONMENT=Production
 Environment=DOTNET_ENVIRONMENT=Production
-StandardOutput=journal
-StandardError=journal
+# To a file rather than the journal, so spike.sh logs can always show it.
+StandardOutput=append:/var/log/decloud/agent.log
+StandardError=append:/var/log/decloud/agent.log
 SyslogIdentifier=decloud-node-agent

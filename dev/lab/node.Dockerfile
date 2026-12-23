@@ -34,7 +34,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       qemu-kvm libvirt-daemon-system libvirt-clients bridge-utils virtinst \
       cloud-image-utils genisoimage qemu-utils libguestfs-tools openssh-client \
       openssh-server sysbench wireguard-tools conntrack dnsmasq-base \
-      aspnetcore-runtime-8.0 \
+      aspnetcore-runtime-8.0 libicu74 \
     && rm -rf /var/lib/apt/lists/* \
     && rm -f /etc/machine-id /var/lib/dbus/machine-id \
     # Installed without a running systemd, the package enables every libvirtd

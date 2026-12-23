@@ -52,7 +52,7 @@ systemd_up() { on_node systemctl is-active --quiet libvirtd 2>/dev/null; }
 cmd_logs() {
     on_node systemctl --no-pager status libvirtd decloud-node-agent || true
     on_node journalctl --no-pager -u 'libvirtd*' -u 'virtlogd*' -n 80 || true
-    on_node journalctl --no-pager -u decloud-node-agent -n 400 || true
+    on_node tail -n 400 /var/log/decloud/agent.log || true
     on_node virsh list --all || true
     on_node virsh net-list --all || true
     for vm in $(on_node virsh list --all --name 2>/dev/null); do
