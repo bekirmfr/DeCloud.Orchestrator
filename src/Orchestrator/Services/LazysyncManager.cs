@@ -4,27 +4,27 @@ using DeCloud.Shared.Json;
 using DeCloud.Shared.Models;
 using Orchestrator.Models;
 using Orchestrator.Persistence;
-using System.Collections.Concurrent;
 using System.Text.Json;
 
 namespace Orchestrator.Services;
 
 /// <summary>
-/// Background service that audits chunk replication for VM overlay manifests.
+/// Background service that checks which VM disks have full copies on other nodes.
 ///
-/// Cycle (every 5 minutes):
-///   1. Load manifests where Version > ConfirmedVersion (pending audit)
-///   2. For each manifest, call the hosting node's DHT VM /providers/{cid}
-///      for each changed block CID
-///   3. If all changed CIDs have ≥ ReplicationFactor providers:
-///      → advance ConfirmedVersion = Version, ConfirmedRootCid = RootCid
-///      → update VirtualMachine.CurrentManifestBlockCount for billing
-///   4. Log under-replicated CIDs for diagnostics (no active push —
-///      Kademlia re-publication handles recovery naturally)
+/// Every cycle, for each replicated VM: ask the block stores of all other nodes which of
+/// its blocks they hold (POST /blocks/has). Only a store knows what it holds: the DHT
+/// keeps naming a store for hours after its data is gone.
 ///
-/// DHT VM API is reachable at the WG tunnel IP via the orchestrator's
-/// wg-relay-client interface (10.20.0.1 → 10.20.1.x via relay).
-/// The DHT binary binds HTTP to 0.0.0.0 so the WG interface is covered.
+///   Every block of the current version on at least ReplicationFactor nodes
+///      -> that version is confirmed: a lost VM can be rebuilt from it, and its copies are billed.
+///   A block of the confirmed version on no other node any more
+///      -> the confirmation is withdrawn. The block stores copy the blocks again by themselves.
+///
+/// A store that gives no answer proves nothing: its copies count for no new confirmation, and
+/// a confirmation that rests on them stays.
+///
+/// The stores' HTTP API is reached at their mesh address through the orchestrator's
+/// wg-relay-client interface (10.20.0.1), as in VmSchedulerService's pre-flight check.
 /// </summary>
 public class LazysyncManager : BackgroundService
 {
@@ -32,17 +32,6 @@ public class LazysyncManager : BackgroundService
     private readonly ILogger<LazysyncManager> _logger;
     private readonly HttpClient _httpClient;
     private readonly LazysyncOptions _options;
-
-    // Audit every 5 minutes (LazysyncOptions). All unconfirmed CIDs are checked each cycle by a fixed
-    // worker pool (Parallel.ForEachAsync, MaxConcurrentProviderChecks wide). A provider
-    // check is a lightweight Kademlia FindProviders walk — the same class as the
-    // blockstore's reannounce, so the degree mirrors ReannounceWorkers (16) rather than
-    // the data-transfer fetch pool (4). Walks self-throttle under DHT stress because the
-    // HTTP call blocks. The audit loop processes manifests serially, so this degree is
-    // also the system-wide bound on concurrent DHT walks. MaxReVerifyPerCycle confirmed
-    // CIDs are spot-checked each cycle to catch a silently wiped/redeployed remote.
-    private const int MaxConcurrentProviderChecks = 16;
-    private const int MaxReVerifyPerCycle = 20;
 
     public LazysyncManager(
         IServiceProvider serviceProvider,
@@ -54,7 +43,7 @@ public class LazysyncManager : BackgroundService
         _serviceProvider = serviceProvider;
         _logger = logger;
         _httpClient = httpClientFactory.CreateClient("lazysync-audit");
-        _httpClient.Timeout = TimeSpan.FromSeconds(35); // > 30s DHT walk
+        _httpClient.Timeout = TimeSpan.FromSeconds(35); // a list of blocks over a slow home connection
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -83,266 +72,228 @@ public class LazysyncManager : BackgroundService
         _logger.LogInformation("LazysyncManager stopped");
     }
 
+    /// <summary>The block store of a node. Url is null when it can't be asked now.</summary>
+    private sealed record BlockStore(string NodeId, string? Url);
+
     private async Task RunAuditCycleAsync(CancellationToken ct)
     {
         using var scope = _serviceProvider.CreateScope();
         var dataStore = scope.ServiceProvider.GetRequiredService<DataStore>();
 
-        var pending = await dataStore.GetPendingAuditManifestsAsync(limit: 50);
-        if (pending.Count == 0)
+        var vmIds = await dataStore.GetReplicatedManifestVmIdsAsync();
+        if (vmIds.Count == 0) return;
+
+        _logger.LogInformation("LazysyncManager: auditing {Count} manifest(s)", vmIds.Count);
+
+        var stores = await FindBlockStoresAsync(dataStore, ct);
+        foreach (var vmId in vmIds)
         {
-            _logger.LogDebug("LazysyncManager: no pending manifests");
-            return;
-        }
-
-        _logger.LogInformation("LazysyncManager: auditing {Count} pending manifest(s)", pending.Count);
-
-        var peerOwners = await GetPeerOwnersAsync(dataStore);
-
-        foreach (var manifest in pending)
-        {
-            if (ct.IsCancellationRequested) break;
-            await AuditManifestAsync(manifest, peerOwners, dataStore, ct);
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                await AuditVmAsync(vmId, stores, dataStore, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                _logger.LogError(ex, "VM {VmId}: audit failed", vmId);
+            }
         }
     }
 
     /// <summary>
-    /// Which registered node each block store peer belongs to. The identity we issued
-    /// to a node comes first, so a node that reports another node's peer id does not
-    /// get that node's copies.
+    /// Every node that has, or should have, a block store. A store must answer with the
+    /// identity we issued to its node: the address comes from the node itself, and one that
+    /// names another node's store must not get that node's copies credited.
     /// </summary>
-    private static async Task<Dictionary<string, string>> GetPeerOwnersAsync(DataStore dataStore)
+    private async Task<List<BlockStore>> FindBlockStoresAsync(DataStore dataStore, CancellationToken ct)
     {
-        var nodes = await dataStore.GetAllNodesAsync();
-        var owners = new Dictionary<string, string>();
+        var nodes = (await dataStore.GetAllNodesAsync()).Where(n =>
+            n.BlockStoreInfo != null || n.SystemVmObligations.Any(o => o.Role == SystemVmRole.BlockStore));
 
-        foreach (var node in nodes)
+        return (await Task.WhenAll(nodes.Select(async node =>
         {
-            var issued = node.SystemVmObligations
-                .FirstOrDefault(o => o.Role == SystemVmRole.BlockStore)?.StateJson;
-            if (string.IsNullOrEmpty(issued)) continue;
-            var peerId = JsonSerializer.Deserialize<BlockStoreObligationState>(issued, JsonOptions.Wire)?.PeerId;
-            if (!string.IsNullOrEmpty(peerId)) owners.TryAdd(peerId, node.Id);
-        }
+            var info = node.BlockStoreInfo;
+            var peerId = IssuedPeerId(node) ?? info?.PeerId;
+            if (string.IsNullOrEmpty(info?.ListenAddress) || string.IsNullOrEmpty(peerId))
+                return new BlockStore(node.Id, null);
 
-        foreach (var node in nodes)
-            if (!string.IsNullOrEmpty(node.BlockStoreInfo?.PeerId))
-                owners.TryAdd(node.BlockStoreInfo.PeerId, node.Id);
+            var url = $"http://{info.ListenAddress.Split(':')[0]}:{(info.ApiPort > 0 ? info.ApiPort : 5090)}";
+            try
+            {
+                var health = await _httpClient.GetFromJsonAsync<JsonElement>($"{url}/health", ct);
+                if (health.GetProperty("peerId").GetString() == peerId)
+                    return new BlockStore(node.Id, url);
 
-        return owners;
+                _logger.LogWarning("Block store at {Url} is not the one of node {NodeId} — ignoring it", url, node.Id);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                _logger.LogWarning("Block store of node {NodeId} at {Url} did not answer: {Error}", node.Id, url, ex.Message);
+            }
+            return new BlockStore(node.Id, null);
+        }))).ToList();
     }
 
-    private async Task AuditManifestAsync(
-        ManifestRecord manifest, IReadOnlyDictionary<string, string> peerOwners, DataStore dataStore, CancellationToken ct)
+    private static string? IssuedPeerId(Node node)
     {
-        // Migration fetches the FULL ConfirmedChunkMap, so confirmation must verify the FULL
-        // current block set — not a sample of the recently-changed CumulativeBlockCids window.
-        // Auditing the capped (200) changed-CID pool let early-seeded, never-re-changed blocks
-        // (e.g. the offset-0 boot block) ride into a "confirmed" manifest with zero remote
-        // replicas. Content addressing means a confirmed CID stays confirmed across version
-        // bumps, so confirmation is tracked incrementally and ConfirmedVersion advances only
-        // when ConfirmedCids covers every CID in CurrentChunkMap.
-        var currentCids = manifest.CurrentChunkMap.Values
-            .Where(c => !string.IsNullOrEmpty(c))
-            .Distinct()
-            .ToList();
+        var state = node.SystemVmObligations.FirstOrDefault(o => o.Role == SystemVmRole.BlockStore)?.StateJson;
+        var peerId = string.IsNullOrEmpty(state)
+            ? null
+            : JsonSerializer.Deserialize<BlockStoreObligationState>(state, JsonOptions.Wire)?.PeerId;
+        return string.IsNullOrEmpty(peerId) ? null : peerId;
+    }
 
-        if (currentCids.Count == 0)
+    private async Task AuditVmAsync(string vmId, List<BlockStore> stores, DataStore dataStore, CancellationToken ct)
+    {
+        var manifest = await dataStore.GetManifestAsync(vmId);
+        var vm = await dataStore.GetVmAsync(vmId);
+        // Version 0: the node was asked to send all blocks again and has not reported yet.
+        if (manifest is not { Version: > 0 } || string.IsNullOrEmpty(vm?.NodeId)) return;
+
+        // A VM is rebuilt from ALL blocks of a version, so all of them are checked, each time.
+        var current = Blocks(manifest.CurrentChunkMap);
+        if (current.Count == 0) return;
+        var confirmed = manifest.ConfirmedVersion > 0 ? Blocks(manifest.ConfirmedChunkMap) : [];
+
+        // The store on the VM's own node goes down with it, so it is no copy.
+        var others = stores.Where(s => s.NodeId != vm.NodeId).ToList();
+        var asked = current.Union(confirmed).ToList();
+        var answers = await Task.WhenAll(others.Select(async store =>
+            (store.NodeId, Held: await AskForBlocksAsync(store, asked, vmId, ct))));
+        var silent = answers.Where(a => a.Held == null).Select(a => a.NodeId).ToList();
+
+        List<string> HoldersOf(string cid) =>
+            answers.Where(a => a.Held?.Contains(cid) == true).Select(a => a.NodeId).ToList();
+
+        // Per node: its part of the copies. A block on several nodes counts for an equal part at each.
+        var parts = new Dictionary<string, decimal>();
+        var covered = 0;
+        foreach (var holders in current.Select(HoldersOf).Where(h => h.Count >= manifest.ReplicationFactor))
         {
-            _logger.LogDebug(
-                "VM {VmId} v{Version}: empty chunk map — skipping",
-                manifest.VmId, manifest.Version);
+            covered++;
+            foreach (var nodeId in holders)
+                parts[nodeId] = parts.GetValueOrDefault(nodeId) + 1m / holders.Count;
+        }
+
+        if (covered == current.Count)
+        {
+            var shares = parts.ToDictionary(p => p.Key, p => Math.Round(p.Value / covered, 6));
+            await ConfirmAsync(manifest, current.Count, shares, dataStore, ct);
             return;
         }
 
-        var (dhtApiUrl, hostNodeId) = await ResolveDhtApiUrlAndHostAsync(manifest.VmId, dataStore);
-        if (dhtApiUrl == null)
-        {
-            _logger.LogWarning(
-                "VM {VmId}: no DHT VM API reachable — skipping audit",
-                manifest.VmId);
-            return;
-        }
+        _logger.LogInformation(
+            "VM {VmId} v{Version}: {Covered}/{Total} blocks ≥{N}x remote, {Silent} block store(s) silent — not yet migration-ready",
+            vmId, manifest.Version, covered, current.Count, manifest.ReplicationFactor, silent.Count);
 
-        // Drop confirmations for CIDs no longer in the map (block changed → new CID at offset).
-        manifest.ConfirmedCids.IntersectWith(currentCids);
-        manifest.LastAuditedAt = DateTime.UtcNow;
+        // Is the version confirmed earlier still there? A silent store that held a part of it may
+        // still do so; one that never did tells nothing, and must not hold up the answer.
+        if (confirmed.Count == 0 || silent.Any(id => vm.ReplicaShares?.ContainsKey(id) != false)) return;
+        // Only while the VM exists: one that waits to be rebuilt would be given up for good.
+        if (vm.Status is not (VmStatus.Running or VmStatus.Stopped)) return;
+        var lost = confirmed.Count(cid => HoldersOf(cid).Count == 0);
+        if (lost > 0)
+            await WithdrawConfirmationAsync(manifest, lost, confirmed.Count, dataStore, ct);
+    }
 
-        // Check ALL unconfirmed CIDs this cycle — no per-cycle cap — plus a random sample of
-        // confirmed ones so a silently wiped/redeployed remote is caught. The worker pool pulls
-        // a CID, runs the walk, pulls the next; degree is fixed at MaxConcurrentProviderChecks.
-        var unconfirmed = currentCids
-            .Where(c => !manifest.ConfirmedCids.Contains(c))
-            .ToList();
-        var reVerify = currentCids
-            .Where(manifest.ConfirmedCids.Contains)
-            .OrderBy(_ => Random.Shared.Next())
-            .Take(MaxReVerifyPerCycle)
-            .ToList();
-        var toCheck = unconfirmed.Concat(reVerify).ToList();
+    private static HashSet<string> Blocks(Dictionary<long, string>? chunkMap) =>
+        (chunkMap ?? []).Values.Where(c => !string.IsNullOrEmpty(c)).ToHashSet();
 
-        // Workers write results to a thread-safe sink; ConfirmedCids (a HashSet) is mutated
-        // serially afterwards, never from inside the pool.
-        var results = new ConcurrentBag<(string Cid, List<string> Holders, bool Failed)>();
+    /// <summary>Which of these blocks the store holds, or null if it gave no answer.</summary>
+    private async Task<HashSet<string>?> AskForBlocksAsync(
+        BlockStore store, List<string> cids, string vmId, CancellationToken ct)
+    {
+        if (store.Url == null) return null;
         try
         {
-            await Parallel.ForEachAsync(
-                toCheck,
-                new ParallelOptions
-                {
-                    MaxDegreeOfParallelism = MaxConcurrentProviderChecks,
-                    CancellationToken = ct
-                },
-                async (cid, token) =>
-                {
-                    try
-                    {
-                        // Count only registered nodes other than the host: the blockstore on
-                        // the hosting node provides zero node-failure resilience, and a peer
-                        // nobody registered can be neither relied on nor paid.
-                        var providers = await GetProvidersAsync(dhtApiUrl, cid, token);
-                        var holders = providers
-                            .Select(p => peerOwners.GetValueOrDefault(p))
-                            .OfType<string>()
-                            .Where(nodeId => nodeId != hostNodeId)
-                            .Distinct()
-                            .ToList();
-                        results.Add((cid, holders, false));
-                    }
-                    catch (OperationCanceledException) when (token.IsCancellationRequested)
-                    {
-                        throw; // cancel the batch; the outer catch saves and returns
-                    }
-                    catch (Exception ex)
-                    {
-                        // INDETERMINATE (host DHT FindProviders timing out) — NOT confirmed
-                        // under-replication. Do not erode an existing confirmation; a transient
-                        // DHT outage must not drain ConfirmedCids and trigger a spurious reseed.
-                        // Count it toward firing repair (re-announce helps exactly here).
-                        _logger.LogDebug(ex,
-                            "Provider check indeterminate for CID {Cid} (VM {VmId}) — will nudge repair",
-                            cid[..Math.Min(12, cid.Length)], manifest.VmId);
-                        results.Add((cid, [], true));
-                    }
-                });
+            using var response = await _httpClient.PostAsJsonAsync($"{store.Url}/blocks/has", new { cids }, ct);
+            response.EnsureSuccessStatusCode();
+            var answer = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+            return answer.GetProperty("present").EnumerateArray().Select(c => c.GetString()!).ToHashSet();
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            await dataStore.SaveManifestAsync(manifest);
-            return;
-        }
-
-        // Fold results into ConfirmedCids serially — HashSet is not thread-safe.
-        var underReplicated = new List<string>();
-        var checkFailures = 0;
-
-        // Per node: how many of the blocks checked now it holds. A block held by
-        // several nodes counts for an equal part at each of them.
-        var held = new Dictionary<string, decimal>();
-        var heldBlocks = 0;
-
-        foreach (var (cid, holders, failed) in results)
-        {
-            if (failed)
-                checkFailures++;
-            else if (holders.Count >= manifest.ReplicationFactor)
-            {
-                manifest.ConfirmedCids.Add(cid);
-                heldBlocks++;
-                foreach (var nodeId in holders)
-                    held[nodeId] = held.GetValueOrDefault(nodeId) + 1m / holders.Count;
-            }
-            else
-            {
-                manifest.ConfirmedCids.Remove(cid); // regression: was confirmed, now isn't
-                underReplicated.Add(cid);
-            }
-        }
-
-        // Total loss: previously confirmed, but the confirmed set has fully drained.
-        if (manifest.ConfirmedVersion > 0 && manifest.ConfirmedCids.Count == 0)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             _logger.LogWarning(
-                "VM {VmId}: confirmed set drained — total loss detected, triggering full reseed",
-                manifest.VmId);
-            await TriggerReseedAsync(manifest, dataStore, ct);
-            return;
+                "VM {VmId}: block store of node {NodeId} did not say which blocks it holds: {Error}",
+                vmId, store.NodeId, ex.Message);
+            return null;
         }
+    }
 
-        // Not yet fully replicated — persist progress, nudge repair, wait for next cycle.
-        if (!currentCids.All(manifest.ConfirmedCids.Contains))
+    /// <summary>Every block of <paramref name="checkedManifest"/>'s version has enough copies.</summary>
+    private async Task ConfirmAsync(
+        ManifestRecord checkedManifest, int blockCount, Dictionary<string, decimal> shares, DataStore dataStore, CancellationToken ct)
+    {
+        // The node may have reported a newer version while the stores were asked. Keep it.
+        var manifest = await dataStore.GetManifestAsync(checkedManifest.VmId);
+        if (manifest == null) return;
+
+        var isNew = manifest.ConfirmedVersion != checkedManifest.Version;
+        if (isNew)
         {
-            var confirmed = currentCids.Count(manifest.ConfirmedCids.Contains);
-            if (checkFailures > 0)
-                _logger.LogWarning(
-                    "VM {VmId}: {Failures}/{Checked} provider lookups failed this cycle — host DHT may be " +
-                    "unreachable or overloaded; confirmation will stall until it recovers",
-                    manifest.VmId, checkFailures, toCheck.Count);
-            _logger.LogInformation(
-                "VM {VmId} v{Version}: {Confirmed}/{Total} blocks ≥{N}x remote — not yet migration-ready",
-                manifest.VmId, manifest.Version, confirmed, currentCids.Count, manifest.ReplicationFactor);
-
+            manifest.ConfirmedVersion = checkedManifest.Version;
+            manifest.ConfirmedRootCid = checkedManifest.RootCid;
+            manifest.ConfirmedChunkMap = checkedManifest.CurrentChunkMap;
             await dataStore.SaveManifestAsync(manifest);
-
-            // Phase D: no orchestrator-side reseed on partial coverage. The blockstore
-            // mesh handles repair signaling reactively (Phase B GC eviction → needs-replica;
-            // Phase C presence-loss → needs-replica; Phase C survey → new-blocks). The
-            // orchestrator simply advances ConfirmedCids each cycle as the mesh
-            // re-publishes and other peers absorb the blocks. If the mesh has failed
-            // catastrophically (all replicas gone), the drain detection above triggers
-            // TriggerReseedAsync — the orchestrator's irreducible escape hatch.
-
-            return;
+            _logger.LogInformation(
+                "VM {VmId} ConfirmedVersion → {Version} ({Blocks} × {BlockSizeKb} KB, replication={Factor}x confirmed)",
+                manifest.VmId, manifest.ConfirmedVersion, blockCount, manifest.BlockSizeKb, manifest.ReplicationFactor);
         }
-
-        // Full coverage — every block in the current map has ≥RF remote providers.
-        // Defensive copy: ConfirmedChunkMap is a snapshot at the moment of confirmation
-        // and must not alias the live CurrentChunkMap. Currently CurrentChunkMap is
-        // only replaced (not mutated) by RegisterManifestAsync, so a shared reference
-        // would survive — but the snapshot semantics belong here, not as an invariant
-        // maintained in another file.
-        manifest.ConfirmedVersion = manifest.Version;
-        manifest.ConfirmedRootCid = manifest.RootCid;
-        manifest.ConfirmedChunkMap = new Dictionary<long, string>(manifest.CurrentChunkMap);
-        await dataStore.SaveManifestAsync(manifest);
 
         var vm = await dataStore.GetVmAsync(manifest.VmId);
+        if (vm == null) return;
 
-        // Fire-and-forget: push confirmed CID list to the hosting node's blockstore.
-        // The blockstore binary uses this list to prioritise eviction of already-safe
-        // blocks before falling back to LRU, freeing space for blocks still scattering.
-        // Non-fatal — if the push fails the binary falls back to pure LRU as before.
-        if (manifest.ConfirmedChunkMap.Count > 0)
+        // Replication is billed on what was just found, not on what the node reported.
+        // A VM that is being rebuilt keeps its status: the scheduler goes by it.
+        if (vm.Status is VmStatus.Running or VmStatus.Stopped)
         {
-            var hostNode = await dataStore.GetNodeAsync(vm?.NodeId ?? "");
-            if (hostNode != null)
-            {
-                _ = PushConfirmedBlocksAsync(
-                        hostNode, manifest.VmId,
-                        manifest.ConfirmedChunkMap.Values.ToList(),
-                        ct);
-            }
-        }
-
-        // Replication is billed on what was just confirmed: the checked blocks,
-        // not the count the node reported.
-        if (vm != null)
-        {
-            vm.CurrentManifestBlockCount = currentCids.Count;
-            // Who is paid for them. If every lookup failed this time, the last answer stands.
-            if (heldBlocks > 0)
-                vm.ReplicaShares = held.ToDictionary(h => h.Key, h => Math.Round(h.Value / heldBlocks, 6));
+            vm.CurrentManifestBlockCount = blockCount;
+            vm.ReplicaShares = shares;
             vm.CurrentManifestBlockSizeKb = manifest.BlockSizeKb;
             vm.LastLazysyncAt = DateTime.UtcNow;
             vm.LazysyncStatus = LazysyncStatus.Protected;
             await dataStore.SaveVmAsync(vm);
         }
 
-        _logger.LogInformation(
-            "VM {VmId} ConfirmedVersion → {Version} " +
-            "({Blocks} × {BlockSizeKb} KB, replication={Factor}x confirmed)",
-            manifest.VmId, manifest.ConfirmedVersion,
-            manifest.BlockCount, manifest.BlockSizeKb, manifest.ReplicationFactor);
+        // Fire-and-forget: tell the hosting node's block store which blocks are safe elsewhere,
+        // so it evicts those first when it runs out of space. Without it, it evicts the oldest.
+        if (isNew && await dataStore.GetNodeAsync(vm.NodeId ?? "") is { } hostNode)
+            _ = PushConfirmedBlocksAsync(hostNode, manifest.VmId, manifest.ConfirmedChunkMap.Values.ToList(), ct);
+    }
+
+    /// <summary>Blocks of the confirmed version are on no other node any more: no rebuild from it is possible.</summary>
+    private async Task WithdrawConfirmationAsync(
+        ManifestRecord checkedManifest, int lost, int total, DataStore dataStore, CancellationToken ct)
+    {
+        _logger.LogWarning(
+            "VM {VmId}: {Lost}/{Total} blocks of confirmed v{Version} are on no other node any more — confirmation withdrawn",
+            checkedManifest.VmId, lost, total, checkedManifest.ConfirmedVersion);
+
+        if (lost == total)
+        {
+            await TriggerReseedAsync(checkedManifest, dataStore, ct);
+            return;
+        }
+
+        var manifest = await dataStore.GetManifestAsync(checkedManifest.VmId);
+        if (manifest == null) return;
+        manifest.ConfirmedVersion = 0;
+        manifest.ConfirmedRootCid = null;
+        manifest.ConfirmedChunkMap = [];
+        await dataStore.SaveManifestAsync(manifest);
+        await MarkUnprotectedAsync(manifest.VmId, dataStore);
+    }
+
+    /// <summary>No full copy, so nothing to bill until there is one again.</summary>
+    private static async Task<VirtualMachine?> MarkUnprotectedAsync(string vmId, DataStore dataStore)
+    {
+        var vm = await dataStore.GetVmAsync(vmId);
+        if (vm == null) return null;
+        vm.LazysyncStatus = LazysyncStatus.Replicating;
+        vm.CurrentManifestBlockCount = null;
+        vm.ReplicaShares = null;
+        await dataStore.SaveVmAsync(vm);
+        return vm;
     }
 
     /// <summary>
@@ -422,20 +373,12 @@ public class LazysyncManager : BackgroundService
         manifest.Version = 0;
         manifest.ConfirmedVersion = 0;
         manifest.ConfirmedRootCid = null;
+        manifest.ConfirmedChunkMap = [];
         manifest.ChangedBlockCids.Clear();
         manifest.CumulativeBlockCids.Clear();
         await dataStore.SaveManifestAsync(manifest);
 
-        // Update VM status so the dashboard reflects recovery in progress
-        var vm = await dataStore.GetVmAsync(manifest.VmId);
-        if (vm != null)
-        {
-            vm.LazysyncStatus = LazysyncStatus.Replicating;
-            // No copies left, so nothing to bill until they are confirmed again.
-            vm.CurrentManifestBlockCount = null;
-            vm.ReplicaShares = null;
-            await dataStore.SaveVmAsync(vm);
-        }
+        var vm = await MarkUnprotectedAsync(manifest.VmId, dataStore);
 
         // Push ReseedVm command to the hosting NodeAgent.
         // NodeAgent deletes lazysync.json; LazysyncDaemon reseeds on next cycle.
@@ -471,44 +414,5 @@ public class LazysyncManager : BackgroundService
                 "VM {VmId}: failed to deliver ReseedVm to node {NodeId}",
                 manifest.VmId, vm.NodeId);
         }
-    }
-
-    private async Task<(string? dhtApiUrl, string? hostNodeId)> ResolveDhtApiUrlAndHostAsync(
-        string vmId, DataStore dataStore)
-    {
-        var vm = await dataStore.GetVmAsync(vmId);
-        if (vm == null || string.IsNullOrEmpty(vm.NodeId)) return (null, null);
-
-        var node = await dataStore.GetNodeAsync(vm.NodeId);
-        if (node?.DhtInfo == null || string.IsNullOrEmpty(node.DhtInfo.ListenAddress))
-            return (null, null);
-
-        var ip = node.DhtInfo.ListenAddress.Split(':')[0];
-        var port = 8080; // dht-dashboard.py proxy, binds 0.0.0.0, proxies /providers/*
-        var dhtApiUrl = $"http://{ip}:{port}";
-
-        return (dhtApiUrl, node.Id);
-    }
-
-    private async Task<List<string>> GetProvidersAsync(
-        string dhtApiUrl, string cid, CancellationToken ct)
-    {
-        var url = $"{dhtApiUrl}/providers/{Uri.EscapeDataString(cid)}";
-        using var response = await _httpClient.GetAsync(url, ct);
-        response.EnsureSuccessStatusCode();
-
-        var json = await response.Content.ReadFromJsonAsync<JsonElement>(
-            cancellationToken: ct);
-
-        if (json.TryGetProperty("providers", out var providersEl) &&
-            providersEl.ValueKind == JsonValueKind.Array)
-        {
-            return providersEl.EnumerateArray()
-                .Select(p => p.GetString() ?? string.Empty)
-                .Where(p => !string.IsNullOrEmpty(p))
-                .ToList();
-        }
-
-        return [];
     }
 }
