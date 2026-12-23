@@ -1,0 +1,18 @@
+# Same unit as install.sh's create_systemd_service, without auto-start:
+# dev/lab/spike.sh starts it once the node's identity files are in place.
+[Unit]
+Description=DeCloud Node Agent
+After=network.target libvirtd.service
+Wants=libvirtd.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/decloud/publish
+ExecStart=/usr/bin/dotnet /opt/decloud/publish/DeCloud.NodeAgent.dll
+Restart=always
+RestartSec=10
+Environment=ASPNETCORE_ENVIRONMENT=Production
+Environment=DOTNET_ENVIRONMENT=Production
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=decloud-node-agent
