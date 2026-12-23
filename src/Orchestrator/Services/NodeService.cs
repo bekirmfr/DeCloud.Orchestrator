@@ -2132,9 +2132,8 @@ public class NodeService : INodeService
                     //
                     // ConfirmedVersion was set pre-migration when blocks existed on the
                     // source node. The source node's blockstore was wiped on restart.
-                    // Since Version == ConfirmedVersion, LazysyncManager never re-audits.
-                    // Resetting to 0 re-enters the manifest into the pending audit queue
-                    // (GetPendingAuditManifestsAsync filters: Version > ConfirmedVersion).
+                    // LazysyncManager confirms it again once it finds every block on
+                    // enough nodes other than the new host.
                     var manifest = await _dataStore.GetManifestAsync(postMigration.Id);
                     if (manifest != null)
                     {

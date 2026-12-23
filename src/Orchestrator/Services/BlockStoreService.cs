@@ -92,8 +92,8 @@ public class ManifestRecord
     public DateTime RegisteredAt { get; set; } = DateTime.UtcNow;
 
     /// <summary>
-    /// Latest version where ALL chunks have ≥N providers in the DHT.
-    /// Advances via the background audit loop (Phase D). Never exceeds Version.
+    /// Latest version of which every block was found on at least ReplicationFactor other
+    /// nodes (LazysyncManager). 0 when there is none, or when its copies were lost.
     /// </summary>
     public int ConfirmedVersion { get; set; }
 
@@ -123,24 +123,8 @@ public class ManifestRecord
     /// <summary>Per-VM replication factor. 0 = ephemeral (no replication).</summary>
     public int ReplicationFactor { get; set; } = 3;
 
-    /// <summary>
-    /// CIDs from CurrentChunkMap verified to have ≥ReplicationFactor REMOTE providers.
-    /// Built incrementally by the audit loop. ConfirmedVersion advances only when this
-    /// set covers every CID in CurrentChunkMap. Pruned to the current map each cycle; a
-    /// CID dropped here on a failed re-check (wiped/rejoined peer) blocks confirmation
-    /// until it re-replicates. Serializes as a BSON array by default.
-    /// </summary>
-    public HashSet<string> ConfirmedCids { get; set; } = [];
-
     /// <summary>Throttle timestamp for repair re-announce (reseed re-pushes all blocks).</summary>
     public DateTime? LastReannounceAt { get; set; }
-
-    /// <summary>
-    /// When this manifest was last audited. Lets the audit loop re-verify confirmed-but-idle
-    /// manifests (Version == ConfirmedVersion) so a replica peer wiped while the VM is idle
-    /// is detected instead of trusted until the next write. Null = never audited.
-    /// </summary>
-    public DateTime? LastAuditedAt { get; set; }
 }
 
 /// <summary>
@@ -243,7 +227,7 @@ public class BlockStoreService : IBlockStoreService
 
     // Manifest registry — Phase D: persisted to MongoDB via DataStore.
     // In-memory fallback: if MongoDB is unavailable, manifests are held in this cache.
-    // LazysyncManager reads from DataStore.GetPendingAuditManifestsAsync() directly.
+    // LazysyncManager reads from the DataStore directly.
     private readonly ConcurrentDictionary<string, ManifestRecord> _manifestCache = new();
 
     public BlockStoreService(DataStore dataStore, ILogger<BlockStoreService> logger)
@@ -435,9 +419,8 @@ public class BlockStoreService : IBlockStoreService
     public async Task<ReplicationAudit> AuditManifestReplicationAsync(
         string vmId, CancellationToken ct = default)
     {
-        // Phase D stub — LazysyncManager calls DHT FindProviders for each chunk CID
-        // and calls this indirectly by updating ConfirmedVersion on the manifest.
-        // This endpoint returns the last known audit state from MongoDB.
+        // What LazysyncManager found last. No confirmed version (0) means no copies, also
+        // while Version is 0 because the VM's blocks are being sent again.
         var manifest = await _dataStore.GetManifestAsync(vmId)
             ?? _manifestCache.GetValueOrDefault(vmId);
 
@@ -446,11 +429,10 @@ public class BlockStoreService : IBlockStoreService
             VmId = vmId,
             Version = manifest?.Version ?? 0,
             TotalChunks = manifest?.BlockCount ?? 0,
-            ChunksWithSufficientProviders = manifest?.ConfirmedVersion == manifest?.Version
-                                            ? manifest?.BlockCount ?? 0
+            ChunksWithSufficientProviders = manifest is { ConfirmedVersion: > 0 } && manifest.ConfirmedVersion == manifest.Version
+                                            ? manifest.BlockCount
                                             : 0,
             UnderReplicatedChunks = [],
-            // Phase D: LazysyncManager populates UnderReplicatedChunks from DHT audit
         };
     }
 

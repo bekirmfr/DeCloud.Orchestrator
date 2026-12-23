@@ -1762,7 +1762,7 @@ escalating to `TriggerReseedAsync` when every replica is genuinely gone, and aut
 | Replica node offline | Presence heartbeat timeout (180 s) | Cached owner-index → `needs-replica` fanout | minutes |
 | Silent FlatFS wipe / TTL drift | Survey owner-index diff | Surveying peer publishes `new-blocks` directly | minutes |
 | TTL provider record expiry | `reannounceExistingBlocks` (every 10 min, existing) | Self via `dht.Provide` | minutes |
-| Catastrophic total loss (mesh fully failed) | Orchestrator sentinel audit | `TriggerReseedAsync` (irreducible escape hatch) | up to 6 h |
+| Catastrophic total loss (mesh fully failed) | Orchestrator audit | `TriggerReseedAsync` (irreducible escape hatch) | about 5 min |
 | Source node offline (migration) | Orchestrator heartbeat timeout | Authority transfer + pre-flight DHT check | minutes |
 
 Each failure class has exactly one primary handler. Pathways do not contend.
@@ -1846,7 +1846,15 @@ cooldown sync.Maps.
 #### Phase F-D: Orchestrator demotion
 
 With reactive (F-B) and proactive (F-C) repair active, `LazysyncManager` no longer needs to drive
-repair. Three changes implement the demotion:
+repair. Three changes implement the demotion.
+
+> **Changed 2026-12-23.** The audit no longer walks the DHT. Every 5 minutes it asks the block store of
+> each other node which of the VM's blocks it holds (`POST /blocks/has`, see Decision 21), for all
+> blocks of the current and the confirmed version. DHT records outlive the data: a replaced block store
+> keeps its peer ID, so it was still named as a holder after losing everything, and versions were
+> confirmed that nobody held. One request per store and VM is cheap enough that the slower cadences in
+> point 1 and the remembered `ConfirmedCids` are gone. A confirmation is now also withdrawn when a block
+> of the confirmed version is on no other node any more. Repair still belongs to the mesh.
 
 1. **Audit cadence split** (`DataStore.GetPendingAuditManifestsAsync`):
    - `Version > ConfirmedVersion`: always audit (the orchestrator is the sole writer of
@@ -3093,7 +3101,7 @@ See §6.1.8 for the full Phase J design and verification record.
 | False positive zombie detection | Low | High | Conservative approach: keep running if orchestrator unreachable; version tracking for edge cases |
 | Reconciliation delays | Low | Medium | Multiple reconciliation triggers (startup, heartbeat, reconnection); InvalidVmIds in heartbeat response for proactive notification |
 | Stale ConfirmedChunkMap at migration (6h sentinel window) | Low | Medium | Phase F migration pre-flight: DHT walk + direct blockstore `/blocks/has` check against target before authority transfer (Phase H); defers migration cycle if <90% of sampled CIDs have providers or raw presence is below threshold. Closes the gap created by the slower sentinel cadence |
-| Catastrophic mesh failure (all replicas of a CID gone simultaneously) | Very Low | High | Orchestrator sentinel audit (6h cadence) detects `ConfirmedCids.Count == 0` drain, triggers `TriggerReseedAsync` — irreducible escape hatch |
+| Catastrophic mesh failure (all replicas of a CID gone simultaneously) | Very Low | High | Orchestrator audit (5 min cadence) finds no block of the confirmed version on any other node, triggers `TriggerReseedAsync` — irreducible escape hatch |
 | Torn writes in captured overlay (file metadata committed, data extents not) | Low (post-G+H) | High | Phase G+H: `drive-backup sync=top` inside a guest-fsfreeze bracket. Freeze sub-second (QMP job-queue call only); guest unfrozen before data export; application-consistent for all planned migrations. Best-effort fallback (crash-consistent, pre-Phase-G behaviour) when guest agent is unreachable. See §6.1.4, §6.1.5 |
 | Guest left frozen by Phase G capture path | Very Low | High | Three independent safety layers: `finally`-block thaw, `CancellationToken.None` on thaw call so cancellation still thaws, libvirt's `fsfreeze-timeout` (auto-thaw if host fails to thaw within a bounded interval). No code path can leave a guest frozen indefinitely |
 | fsck corrupting crash-consistent overlay metadata (pre-H) | Closed | High | Phase H: `RunFsckOnOverlayAsync` removed. `fsck.ext4 -fy` applied crash-recovery heuristics that zeroed data blocks in crash-consistent overlays. Kernel ext4 journal replay at mount time is the correct mechanism — replays committed transactions without touching data blocks. See §6.1.5 H-2 |

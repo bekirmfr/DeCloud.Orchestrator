@@ -275,7 +275,7 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<SystemVmObligation
 // Background Services
 // =====================================================
 builder.Services.AddHostedService<AdminUserInitializer>(); // Must run first!
-// Lazysync replication audit — queries DHT /providers/{cid} each cycle
+// Lazysync replication audit — asks the block stores which blocks they hold
 builder.Services.AddOptions<LazysyncOptions>()
     .Bind(builder.Configuration.GetSection("Lazysync"))
     .Validate(o => o.AuditInterval > TimeSpan.Zero && o.StartupDelay >= TimeSpan.Zero,
