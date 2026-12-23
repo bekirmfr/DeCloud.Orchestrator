@@ -1,0 +1,33 @@
+{
+  "Logging": {
+    "LogLevel": {
+      "Default": "Information",
+      "Microsoft.AspNetCore": "Warning",
+      "System.Net.Http.HttpClient": "Warning",
+      "DeCloud": "Information",
+      "DeCloud.NodeAgent.Infrastructure.Services.SystemVm": "Debug"
+    }
+  },
+  "Urls": "http://0.0.0.0:5100",
+  "OrchestratorClient": {
+    "BaseUrl": "http://10.20.250.10:5000",
+    "Timeout": "00:00:30",
+    "CommandPollInterval": "00:00:05"
+  },
+  "WireGuard": {
+    "Interface": "wg0",
+    "ConfigPath": "/etc/wireguard/wg0.conf",
+    "ListenPort": 51821
+  },
+  "Libvirt": {
+    "Uri": "qemu:///system",
+    "VmStoragePath": "/var/lib/decloud/vms",
+    "ImageCachePath": "/var/lib/decloud/vms/images",
+    "VncPortStart": 5900,
+    "ReconcileOnStartup": true
+  },
+  "SshCa": {
+    "PrivateKeyPath": "/etc/ssh/decloud_ca",
+    "PublicKeyPath": "/etc/ssh/decloud_ca.pub"
+  }
+}
