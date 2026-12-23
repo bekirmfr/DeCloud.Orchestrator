@@ -5,10 +5,10 @@
 # Unlike the simulated node, nothing is faked: the agent creates real VMs
 # with libvirt. It runs as a privileged container with /dev/kvm and systemd
 # as PID 1, because the agent and libvirt expect a systemd machine. Used by
-# dev/lab/spike.sh on a machine (or CI runner) that has /dev/kvm.
+# dev/lab/lab.sh on a machine (or CI runner) that has /dev/kvm.
 #
 # The image holds no keys: the operator key, machine id, SSH CA and the
-# signed node declaration are created fresh by spike.sh on every run.
+# signed node declaration are created fresh by lab.sh on every run.
 #
 # Build from the NodeAgent repo root, with Shared as a named context:
 #   docker build -f ../DeCloud.Orchestrator/dev/lab/node.Dockerfile \
@@ -46,7 +46,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=build /publish /opt/decloud/publish
 # The files install.sh writes (create_configuration, create_systemd_service),
-# for a node whose orchestrator is the lab's (10.20.250.10:5000).
+# for a node whose orchestrator is the lab's (198.51.100.10:5000).
 COPY --from=lab decloud-node-agent.service /etc/systemd/system/
 COPY --from=lab node-appsettings.json /opt/decloud/publish/appsettings.Production.json
 RUN mkdir -p /etc/decloud /var/lib/decloud/vms /var/log/decloud

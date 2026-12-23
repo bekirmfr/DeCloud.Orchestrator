@@ -1,0 +1,25 @@
+# =============================================================================
+# Network lab overlay (TEST ONLY), used by dev/lab/lab.sh on top of
+# dev/compose.yml: the orchestrator also joins the lab internet, gets
+# WireGuard (NET_ADMIN, wireguard-tools) and tells VMs and nodes its lab
+# address. Everything else is the usual dev stack.
+# =============================================================================
+services:
+  orchestrator:
+    image: decloud-orchestrator-lab:dev
+    build:
+      context: ./lab   # paths resolve from dev/, the first compose file
+      dockerfile: orchestrator.Dockerfile
+    cap_add: [NET_ADMIN]
+    networks:
+      labnet:
+        ipv4_address: 198.51.100.10
+    environment:
+      OrchestratorClient__BaseUrl: http://198.51.100.10:5000
+
+networks:
+  # Created by lab.sh (a range reserved for examples, outside 10.20.0.0/16,
+  # where every relay gets a /24).
+  labnet:
+    name: decloud-lab-internet
+    external: true

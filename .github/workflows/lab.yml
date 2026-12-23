@@ -1,25 +1,30 @@
-# Lab spike: start the local stack, then add one real node (real NodeAgent,
-# libvirt and KVM in a privileged container, dev/lab/spike.sh) and wait for
-# its DHT system VM. Manual only: it answers whether the network lab
-# (relay node + CGNAT node) can run on a GitHub runner.
+# Network lab: start the local stack, then the lab (dev/lab/lab.sh): a public
+# node running a real relay VM, a NAT box imitating a carrier's CGNAT, and a
+# node behind it. Real NodeAgent, libvirt and KVM in privileged containers.
+# Manual only (about 1 to 2 hours): a check before a node release, not per PR.
 #
 # Like the stack tests, it uses only throwaway keys. No secrets.
 
-name: lab-spike
+name: network-lab
 
 on:
   workflow_dispatch:
+    inputs:
+      nodeagent_ref:
+        description: NodeAgent branch, tag or commit (empty = default branch)
+        type: string
+        default: ''
   push:
-    branches: [claude/network-lab-spike]
-    paths: [dev/lab/**, .github/workflows/lab-spike.yml]
+    branches: [claude/network-lab]
+    paths: [dev/lab/**, .github/workflows/lab.yml]
 
 permissions:
   contents: read
 
 jobs:
-  spike:
+  lab:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,6 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bekirmfr/DeCloud.NodeAgent
+          ref: ${{ inputs.nodeagent_ref || 'claude/nat-uses-public-ip' }}
           path: DeCloud.NodeAgent
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,32 +43,34 @@ jobs:
           persist-credentials: false
 
       # Standard Linux runners have KVM, but /dev/kvm is root-only until a
-      # udev rule opens it (GitHub's documented way to use it).
-      - name: Enable KVM
+      # udev rule opens it (GitHub's documented way to use it). WireGuard is
+      # in the runner's kernel; the orchestrator's tunnel needs it loaded.
+      - name: Enable KVM and WireGuard
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
             | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+          sudo modprobe wireguard
           ls -l /dev/kvm
           nproc; free -g; df -h /
 
       - name: Start the stack
         run: DeCloud.Orchestrator/dev/decloud-dev up
 
-      - name: Add a real node and wait for its DHT VM
-        run: DeCloud.Orchestrator/dev/lab/spike.sh
+      - name: Network lab
+        run: DeCloud.Orchestrator/dev/lab/lab.sh
 
-      - name: Lab node logs
+      - name: Lab logs
         if: always()
-        run: DeCloud.Orchestrator/dev/lab/spike.sh logs || true
+        run: DeCloud.Orchestrator/dev/lab/lab.sh logs || true
 
       - name: Orchestrator logs (on failure)
         if: failure()
-        run: DeCloud.Orchestrator/dev/decloud-dev logs orchestrator | tail -n 300 || true
+        run: docker logs decloud-dev-orchestrator-1 2>&1 | grep -v "Request starting\|Request finished\|Executing endpoint\|Executed endpoint\|Route matched\|Executing OkObjectResult\|Executed action\|responded 200" | tail -n 400 || true
 
       - name: Stop
         if: always()
         run: |
-          DeCloud.Orchestrator/dev/lab/spike.sh down || true
+          DeCloud.Orchestrator/dev/lab/lab.sh down || true
           DeCloud.Orchestrator/dev/decloud-dev down || true
