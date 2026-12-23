@@ -401,7 +401,13 @@ public class BlockStoreController : ControllerBase
             }
         }
 
-        return Ok(new { success = true, manifestVersion = manifest.Version });
+        // The block stores delete older blocks that the confirmed version doesn't use.
+        return Ok(new
+        {
+            success = true,
+            manifestVersion = manifest.Version,
+            confirmedVersion = manifest.ConfirmedVersion
+        });
     }
 
     // ════════════════════════════════════════════════════════════════════════
