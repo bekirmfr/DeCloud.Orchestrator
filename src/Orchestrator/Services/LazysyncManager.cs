@@ -186,11 +186,21 @@ public class LazysyncManager : BackgroundService
             "VM {VmId} v{Version}: {Covered}/{Total} blocks ≥{N}x remote, {Silent} block store(s) silent — not yet migration-ready",
             vmId, manifest.Version, covered, current.Count, manifest.ReplicationFactor, silent.Count);
 
-        // Is the version confirmed earlier still there? A silent store that held a part of it may
-        // still do so; one that never did tells nothing, and must not hold up the answer.
-        if (confirmed.Count == 0 || silent.Any(id => vm.ReplicaShares?.ContainsKey(id) != false)) return;
         // Only while the VM exists: one that waits to be rebuilt would be given up for good.
         if (vm.Status is not (VmStatus.Running or VmStatus.Stopped)) return;
+
+        if (confirmed.Count == 0)
+        {
+            // After a move, or a confirmation dropped by an earlier release, the VM can
+            // still name the holders of the copy it had. Nothing is confirmed, so nothing is billed.
+            if (vm.ReplicaShares != null || vm.CurrentManifestBlockCount != null)
+                await MarkUnprotectedAsync(vmId, dataStore);
+            return;
+        }
+
+        // Is the version confirmed earlier still there? A silent store that held a part of it may
+        // still do so; one that never did tells nothing, and must not hold up the answer.
+        if (silent.Any(id => vm.ReplicaShares?.ContainsKey(id) != false)) return;
         var lost = confirmed.Count(cid => HoldersOf(cid).Count == 0);
         if (lost > 0)
             await WithdrawConfirmationAsync(manifest, lost, confirmed.Count, dataStore, ct);
