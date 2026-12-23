@@ -39,7 +39,9 @@ ORCH=decloud-dev-orchestrator-1
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf 'lab: %s\n' "$*" >&2; exit 1; }
-cast() { docker run --rm --entrypoint cast decloud-devchain:dev "$@"; }
+# On the host network, to reach the dev chain at 127.0.0.1:8545 as the stack tests do.
+cast() { docker run --rm --network host --entrypoint cast decloud-devchain:dev "$@"; }
+RPC=http://127.0.0.1:8545
 lab_compose() {
     docker compose -f "$DEV/compose.yml" -f "$HERE/compose.lab.yml" \
         --env-file "$RUN_DIR/stack.env" "$@"
@@ -142,6 +144,76 @@ tunnel_ip_b() { docker exec "$NODE_B" ip -4 -o addr show wg-relay 2>/dev/null | 
 # A TCP connection to node B's agent HTTPS port (5443) within 5 seconds.
 agent_answers() { docker exec "$ORCH" timeout 5 bash -c "exec 3<>/dev/tcp/$1/5443" 2>/dev/null; }
 
+# --- A tenant, as tests/DeCloud.Scenarios/Tenant.cs does it: Sign-In With
+# Ethereum, ToS acceptance, test USDC into the real escrow contract.
+api() { # api <method> <path> [json]: the tenant's call, prints the "data" field
+    local out
+    out="$(curl -sS -X "$1" "$ORCH_URL$2" -H "Authorization: Bearer $TENANT_TOKEN" \
+        -H 'Content-Type: application/json' ${3:+-d "$3"})" || return 1
+    jq -e '.success' <<<"$out" >/dev/null 2>&1 || { echo "lab: $1 $2 answered: $out" >&2; return 1; }
+    jq '.data' <<<"$out"
+}
+
+new_tenant() {
+    local info chain_id nonce message signature tos version hash ts
+    TENANT_KEY="0x$(openssl rand -hex 32)"
+    (umask 077; echo "TENANT_PRIVATE_KEY=$TENANT_KEY" >> "$LAB_ENV")
+    TENANT="$(cast wallet address --private-key "$TENANT_KEY")"
+    info="$(curl -fsS "$ORCH_URL/api/payment/deposit-info" | jq '.data')"
+    chain_id="$(jq -r '.chainId' <<<"$info")"
+    nonce="$(curl -fsS "$ORCH_URL/api/auth/nonce" | jq -r '.data.nonce')"
+    message="${ORCH_URL#http://} wants you to sign in with your Ethereum account:
+$TENANT
+
+Sign in to DeCloud (network lab)
+
+URI: $ORCH_URL
+Version: 1
+Chain ID: $chain_id
+Nonce: $nonce
+Issued At: $(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
+    signature="$(cast wallet sign --private-key "$TENANT_KEY" "$message")"
+    TENANT_TOKEN="$(jq -n --arg w "$TENANT" --arg m "$message" --arg s "$signature" --argjson t "$(date +%s)" \
+            '{walletAddress:$w, message:$m, signature:$s, timestamp:$t}' \
+        | curl -fsS -X POST "$ORCH_URL/api/auth/wallet" -H 'Content-Type: application/json' -d @- \
+        | jq -r '.data.accessToken')"
+    [ -n "$TENANT_TOKEN" ] && [ "$TENANT_TOKEN" != null ] || die "tenant sign-in failed"
+
+    tos="$(api GET /api/tos)"; version="$(jq -r .version <<<"$tos")"; hash="$(jq -r .hash <<<"$tos")"; ts="$(date +%s)"
+    signature="$(cast wallet sign --private-key "$TENANT_KEY" "DeCloud Terms of Service Acceptance
+Wallet: $TENANT
+Version: $version
+Hash: $hash
+Timestamp: $ts")"
+    api POST /api/tos/accept "$(jq -n --arg v "$version" --arg h "$hash" --arg s "$signature" --argjson t "$ts" \
+        '{version:$v, hash:$h, timestamp:$t, signature:$s}')" >/dev/null || die "ToS acceptance failed"
+
+    # 25 test USDC (6 decimals), and gas money (anvil only).
+    local usdc escrow amount=25000000
+    usdc="$(jq -r '.usdcTokenAddress' <<<"$info")"; escrow="$(jq -r '.escrowContractAddress' <<<"$info")"
+    cast rpc --rpc-url "$RPC" anvil_setBalance "$TENANT" 0x3635c9adc5dea00000 >/dev/null
+    cast send -q --rpc-url "$RPC" --private-key "$TENANT_KEY" "$usdc" "faucet(address,uint256)" "$TENANT" "$amount"
+    cast send -q --rpc-url "$RPC" --private-key "$TENANT_KEY" "$usdc" "approve(address,uint256)" "$escrow" "$amount"
+    cast send -q --rpc-url "$RPC" --private-key "$TENANT_KEY" "$escrow" "deposit(uint256)" "$amount"
+    wait_for 60 "the deposit to show in the tenant balance" has_balance
+}
+has_balance() { api GET /api/payment/balance 2>/dev/null | jq -e '.balance >= 25' >/dev/null; }
+
+node_id() { node_entry "$1" | jq -r '.nodeId'; }
+# vm_is <id> <status number> (3 Running, 9 Deleted, see VmStatus); stops at Error (11).
+vm_is() {
+    local st; st="$(api GET "/api/vms/$1" | jq -r '.vm.status')" || return 1
+    [ "$st" != 11 ] || die "VM $1 went to Error"
+    [ "$st" = "$2" ]
+}
+vm_node() { api GET "/api/vms/$1" | jq -r '.vm.nodeId'; }
+node_status() { api GET "/api/nodes/$1" | jq -r '.status'; } # 0 Offline, 1 Online
+node_offline() { [ "$(node_status "$1")" = 0 ]; }
+pushed_commands() { docker exec "$NODE_B" grep -c 'Received pushed command' /var/log/decloud/agent.log || true; }
+pushed_more_than() { [ "$(pushed_commands)" -gt "$1" ]; }
+no_handshake() { ! handshake "$1" "$2"; }
+unreachable() { ! agent_answers "$1"; }
+
 cmd_logs() {
     for c in "$NODE_A" "$NODE_B"; do
         echo "=================== $c"
@@ -230,7 +302,41 @@ cmd_up() {
     say "Node B becomes ready (its system VMs, over the tunnel)"
     wait_for 3000 "lab-node-b to become ready" ready lab-node-b
 
-    say "GO: relay on node A, node B behind CGNAT reachable only through it (tunnel IP $tip)"
+
+    say "Check 5: a tenant VM runs on node B, created through the tunnel"
+    new_tenant
+    local b_id a_id vm before
+    b_id="$(node_id lab-node-b)"; a_id="$(node_id lab-node-a)"
+    before="$(pushed_commands)"
+    vm="$(api POST /api/vms "$(jq -n --arg n "$b_id" '{name:"lab-tenant-vm", nodeId:$n,
+        spec:{virtualCpuCores:1, memoryBytes:1073741824, diskBytes:10737418240, replicationFactor:0}}')" | jq -r .vmId)"
+    [ -n "$vm" ] && [ "$vm" != null ] || die "the tenant VM was not created"
+    wait_for 1500 "tenant VM $vm to run" vm_is "$vm" 3
+    [ "$(vm_node "$vm")" = "$b_id" ] || die "tenant VM $vm runs on $(vm_node "$vm"), not node B"
+    pushed_more_than "$before" || die "node B got no command pushed through the tunnel"
+    docker exec "$NODE_B" virsh domstate "$vm" | grep -q running || die "node B's libvirt does not run VM $vm"
+
+    say "Check 6: losing the relay (node A cut off from the lab internet)"
+    docker network disconnect "$NET_INTERNET" "$NODE_A"
+    wait_for 600 "node B's tunnel to lose its relay" no_handshake "$NODE_B" wg-relay
+    wait_for 60 "the orchestrator to lose node B's tunnel address" unreachable "$tip"
+    wait_for 900 "the orchestrator to see node A offline" node_offline "$a_id"
+    # Node B itself still reaches the orchestrator through the NAT box, so it
+    # stays online, and its VM stays where it is.
+    [ "$(node_status "$b_id")" = 1 ] || die "node B is not online during the relay outage"
+    vm_is "$vm" 3 || die "the tenant VM is not running during the relay outage"
+    [ "$(vm_node "$vm")" = "$b_id" ] || die "the tenant VM was moved during the relay outage"
+
+    say "Check 6: the relay comes back by itself"
+    docker network connect --ip 198.51.100.21 "$NET_INTERNET" "$NODE_A"
+    wait_for 900 "node B's tunnel to handshake again" handshake "$NODE_B" wg-relay
+    wait_for 300 "the orchestrator to reach node B at $tip again" agent_answers "$tip"
+    before="$(pushed_commands)"
+    api DELETE "/api/vms/$vm" >/dev/null || die "deleting the tenant VM failed"
+    wait_for 600 "tenant VM $vm to be deleted" vm_is "$vm" 9
+    pushed_more_than "$before" || die "after the outage, node B got no command pushed through the tunnel"
+
+    say "GO: relay on node A; node B behind CGNAT reachable only through it (tunnel IP $tip); a tenant VM ran there; the tunnel survived losing the relay"
 }
 
 case "${1:-up}" in
