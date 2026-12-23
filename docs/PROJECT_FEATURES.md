@@ -1039,7 +1039,7 @@ Also modified `wg-mesh-enroll.sh` to self-source the env file with `set -a` as b
 
 #### Overview
 
-Every eligible node (≥100 GB storage, ≥2 GB RAM) runs a Block Store VM as a network duty obligation, contributing 5% of total storage to a distributed content-addressed storage network.
+Every eligible node (≥100 GB storage, ≥2 GB RAM) runs a Block Store VM as a network duty obligation, contributing 5% of its allocated storage (at least 10 GB) to a distributed content-addressed storage network.
 
 **Two purposes:**
 1. **VM resilience** — overlay disks continuously replicated; failed VMs reconstructable on another node without data loss
@@ -1057,7 +1057,7 @@ Every eligible node (≥100 GB storage, ≥2 GB RAM) runs a Block Store VM as a 
 ```csharp
 VirtualCpuCores = 1
 MemoryBytes     = 512 MB
-DiskBytes       = 5% of node total storage (StorageDutyFraction = 0.05)
+DiskBytes       = 5% of allocated storage, at least 10 GB (StorageDutyFraction = 0.05)
 QualityTier     = Burstable
 ImageId         = "debian-12-blockstore"
 MinNodeStorageBytes = 100 GB  // eligibility threshold

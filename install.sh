@@ -1313,7 +1313,9 @@ build_orchestrator() {
         rm -rf bin/ obj/
         
         if [ -d "wwwroot" ]; then
-            rm -rf wwwroot/dist/
+            # Both: the publish lists files from the last build, then looks for them after
+            # Vite has rebuilt the folder with new names.
+            rm -rf wwwroot/dist/ wwwroot/dist-app/
             rm -rf wwwroot/node_modules/.vite/
         fi
         
