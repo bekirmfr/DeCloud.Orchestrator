@@ -8,6 +8,9 @@
 # Built by dev/lab/lab.sh on top of decloud-orchestrator:dev.
 # ============================================
 FROM decloud-orchestrator:dev
+# Root, as on the real server (install.sh runs the service as root): the
+# orchestrator calls wg and wg-quick itself to add relay peers.
+USER root
 RUN apt-get update && apt-get install -y --no-install-recommends wireguard-tools iproute2 \
     && rm -rf /var/lib/apt/lists/*
 COPY orchestrator-wg.sh /lab/orchestrator-wg.sh
