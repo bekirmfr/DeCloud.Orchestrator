@@ -42,7 +42,7 @@ COPY --from=build /publish /opt/decloud/publish
 # The files install.sh writes (create_configuration, create_systemd_service),
 # for a node whose orchestrator is the lab's (10.20.250.10:5000).
 COPY --from=lab decloud-node-agent.service /etc/systemd/system/
-COPY --from=lab appsettings.Production.json /opt/decloud/publish/
+COPY --from=lab node-appsettings.json /opt/decloud/publish/appsettings.Production.json
 RUN mkdir -p /etc/decloud /var/lib/decloud/vms /var/log/decloud
 
 STOPSIGNAL SIGRTMIN+3
