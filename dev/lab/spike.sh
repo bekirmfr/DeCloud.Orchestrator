@@ -32,6 +32,7 @@ IMAGE=decloud-labnode:dev
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf 'lab spike: %s\n' "$*" >&2; exit 1; }
 on_node() { docker exec "$NODE" "$@"; }
+write_on_node() { docker exec -i "$NODE" sh -c "umask 077; cat >$1"; }
 cast() { docker run --rm --entrypoint cast decloud-devchain:dev "$@"; }
 
 wait_for() {
@@ -101,7 +102,7 @@ cmd_up() {
     say "Creating the node's identity (what install.sh and 'decloud register' do)"
     on_node sh -c 'tr -d - </proc/sys/kernel/random/uuid >/etc/machine-id'
     on_node ssh-keygen -q -t ed25519 -f /etc/ssh/decloud_ca -N "" -C "DeCloud SSH CA"
-    on_node sh -c "cat >/etc/decloud/settings.json && chmod 600 /etc/decloud/settings.json" <<EOF
+    write_on_node /etc/decloud/settings.json <<EOF
 {
   "version": 1,
   "orchestrator_url": "http://10.20.250.10:5000",
@@ -142,7 +143,7 @@ workloads."
     jq -n --arg w "$wallet" --arg s "$signature" --arg m "$message" \
           --arg id "$machine_id" --argjson t "$(date +%s)" \
           '{walletAddress:$w, signature:$s, message:$m, timestamp:$t, machineId:$id}' \
-        | on_node sh -c "cat >/etc/decloud/pending-auth && chmod 600 /etc/decloud/pending-auth"
+        | write_on_node /etc/decloud/pending-auth
 
     say "Starting the node agent"
     on_node systemctl start decloud-node-agent
