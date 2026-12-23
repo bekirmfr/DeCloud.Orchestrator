@@ -1256,7 +1256,10 @@ public class DataStore
         // See BASE_IMAGE_DESIGN.md §4.6 and §7.
         //
         // URL pinning: prefer versioned dated builds over "latest"/"current"
-        // tags. Bumping a URL requires bumping the SHA256 in the same PR
+        // tags. Ubuntu moves older dated builds to cloud-images-archive, over
+        // plain http, which nodes do not follow from https: bump the Ubuntu
+        // pins before that happens (the network lab's tenant VM check fails
+        // when it has). Hashes come from the release's SHA256SUMS. Bumping a URL requires bumping the SHA256 in the same PR
         // (or clearing it to opt back into permissive download-and-record).
         // ════════════════════════════════════════════════════════════════
         var images = new[]
@@ -1275,11 +1278,11 @@ public class DataStore
                 ByArchitecture = new()
                 {
                     ["amd64"] = new(
-                        "https://cloud-images.ubuntu.com/releases/noble/release-20260518/noble-server-cloudimg-amd64.img",
-                        ""),
+                        "https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img",
+                        "ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2"),
                     ["arm64"] = new(
-                        "https://cloud-images.ubuntu.com/releases/noble/release-20260518/noble-server-cloudimg-arm64.img",
-                        ""),
+                        "https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-arm64.img",
+                        "ea34206e23c020547e9545654f3ac9369bfd6e02b5d29e0686b143a14cbe73a7"),
                 },
             },
             new VmImage
@@ -1296,11 +1299,11 @@ public class DataStore
                 ByArchitecture = new()
                 {
                     ["amd64"] = new(
-                        "https://cloud-images.ubuntu.com/releases/jammy/release-20260722/ubuntu-22.04-server-cloudimg-amd64.img",
-                        "757908b2fd6d5b1431bb45070fc1f56cbf017d4025568d292ece37d9cc75e812"),
+                        "https://cloud-images.ubuntu.com/releases/jammy/release-20261213/ubuntu-22.04-server-cloudimg-amd64.img",
+                        "3b788f8261b332ecda073aae2d3eed458b54a824479c045a4902bc4861932143"),
                     ["arm64"] = new(
-                        "https://cloud-images.ubuntu.com/releases/jammy/release-20260722/ubuntu-22.04-server-cloudimg-arm64.img",
-                        "8f61e558498ba262da5b5d13f75b2921136b737a1492415150f33b3d0e46a281"),
+                        "https://cloud-images.ubuntu.com/releases/jammy/release-20261213/ubuntu-22.04-server-cloudimg-arm64.img",
+                        "da58081ede3524e4807735659f93c34e5ca15a329a382f720bbc4ea0b7d3b0fb"),
                 },
             },
             new VmImage
