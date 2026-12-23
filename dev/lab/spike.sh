@@ -154,9 +154,10 @@ workloads."
         || die "evaluate failed"
 
     # Ready means every system VM the node owes (DHT, and BlockStore on a
-    # big disk) is running in real KVM and its services answer.
+    # big disk) is running in real KVM and its services answer. On a GitHub
+    # runner each system VM takes about 14 minutes, one after the other.
     say "Waiting for the system VMs to boot in real KVM and the node to become ready"
-    wait_for 1500 "the lab node to become scheduling-ready" ready
+    wait_for 2700 "the lab node to become scheduling-ready" ready
 
     on_node virsh list
     say "GO: a real node in a container ran its system VMs and became ready"
