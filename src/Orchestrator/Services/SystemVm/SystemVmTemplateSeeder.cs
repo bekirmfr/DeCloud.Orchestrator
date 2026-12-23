@@ -44,7 +44,7 @@ public sealed partial class SystemVmTemplateSeeder
     /// Everything else — SHA256, size, URL — is resolved from the
     /// cosign-verified manifest at seed time.
     /// </summary>
-    private const string BinaryReleaseTag = "binaries/v1.1.8";
+    private const string BinaryReleaseTag = "binaries/v1.1.9";
 
     /// <summary>
     /// Git ref (branch, tag, or commit SHA) used to fetch cloud-init YAML files
@@ -118,13 +118,38 @@ public sealed partial class SystemVmTemplateSeeder
         var binaries = await _releaseResolver.ResolveAsync(BinaryReleaseTag, ct);
 
         await SeedTemplateAsync(await BuildRelayTemplateAsync(ct), ct);
-        await SeedTemplateAsync(await BuildDhtTemplateAsync(binaries, ct), ct);
+        await SeedTemplateAsync(BuildDhtTemplate(binaries), ct);
         await SeedTemplateAsync(await BuildBlockstoreTemplateAsync(binaries, ct), ct);
     }
 
     // ── Template builders ─────────────────────────────────────────────────
 
-    private async Task<VmTemplate> BuildDhtTemplateAsync(BinaryManifest binaries, CancellationToken ct = default)
+    /// <summary>
+    /// Everything the DHT VM is told. Its image (see <see cref="DhtVmSpec"/>) has no
+    /// cloud-init: it reads the lines under decloud_env, fetches the program, checks
+    /// it, and runs it with the other lines as its environment. The program does the
+    /// rest (DECLOUD_STANDALONE): private network, finding peers, dashboard.
+    /// The first line is needed because the node agent handles this as cloud-init.
+    /// </summary>
+    private const string DhtSettings = """
+        #cloud-config
+        decloud_env: |
+          PROGRAM_URL=${ARTIFACT_URL:dht-node}
+          PROGRAM_SHA256=${ARTIFACT_SHA256:dht-node}
+          DECLOUD_STANDALONE=1
+          DECLOUD_NODE_ID=__NODE_ID__
+          DECLOUD_VM_ID=__VM_ID__
+          DECLOUD_VM_NAME=__VM_NAME__
+          DECLOUD_REGION=__DHT_REGION__
+          ORCHESTRATOR_URL=__ORCHESTRATOR_URL__
+          DHT_LISTEN_PORT=4001
+          DHT_API_PORT=5080
+          DHT_DATA_DIR=/var/lib/decloud-dht
+          GOMEMLIMIT=64MiB
+
+        """;
+
+    private static VmTemplate BuildDhtTemplate(BinaryManifest binaries)
     {
         var amd64 = binaries.GetArtifact("dht-node-amd64");
         var arm64 = binaries.GetArtifact("dht-node-arm64");
@@ -143,7 +168,7 @@ public sealed partial class SystemVmTemplateSeeder
             Status = TemplateStatus.Published,
             Visibility = TemplateVisibility.Public,
             PricingModel = TemplatePricingModel.Free,
-            CloudInitTemplate = await FetchCloudInitAsync("dht", ct),
+            CloudInitTemplate = DhtSettings,
             Variables = BuildDhtVariables(),
             Artifacts = new List<TemplateArtifact>
             {
@@ -157,56 +182,6 @@ public sealed partial class SystemVmTemplateSeeder
                     ArtifactType.Binary, arch: "arm64",
                     sha256: arm64.Sha256, sizeBytes: arm64.SizeBytes,
                     sourceUrl: arm64.Url),
-
-                // ── Shared scripts (data: URI inline) ────────────────────────
-                TemplateArtifact.Artifact("wg-mesh-enroll", "WireGuard mesh enrollment script",
-                    ArtifactType.Script,
-                    sha256: WgMeshEnrollSha256, sourceUrl: WgMeshEnrollDataUri),
-
-                TemplateArtifact.Artifact("wg-config-fetch", "WireGuard config fetch script",
-                    ArtifactType.Script,
-                    sha256: WgConfigFetchSha256, sourceUrl: WgConfigFetchDataUri),
-
-                // ── DHT-specific scripts (data: URI inline) ───────────────────
-                TemplateArtifact.Artifact("dht-health-check", "DHT health check script",
-                    ArtifactType.Script,
-                    sha256: DhtHealthCheckSha256, sourceUrl: DhtHealthCheckDataUri),
-
-                TemplateArtifact.Artifact("dht-notify-ready", "DHT ready callback script",
-                    ArtifactType.Script,
-                    sha256: DhtNotifyReadySha256, sourceUrl: DhtNotifyReadyDataUri),
-
-                TemplateArtifact.Artifact("dht-bootstrap-poll", "DHT bootstrap peer polling script",
-                    ArtifactType.Script,
-                    sha256: DhtBootstrapPollSha256, sourceUrl: DhtBootstrapPollDataUri),
-
-                // ── Dashboard (data: URI inline) ──────────────────────────────
-                TemplateArtifact.Artifact("dht-dashboard", "DHT dashboard server (Python)",
-                    ArtifactType.WebAsset,
-                    sha256: DhtDashboardPySha256, sourceUrl: DhtDashboardPyDataUri),
-
-                TemplateArtifact.Artifact("dht-dashboard-html", "DHT dashboard HTML",
-                    ArtifactType.WebAsset,
-                    sha256: DhtDashboardHtmlSha256, sourceUrl: DhtDashboardHtmlDataUri),
-
-                TemplateArtifact.Artifact("dht-dashboard-css", "DHT dashboard CSS",
-                    ArtifactType.WebAsset,
-                    sha256: DhtDashboardCssSha256, sourceUrl: DhtDashboardCssDataUri),
-
-                TemplateArtifact.Artifact("dht-dashboard-js", "DHT dashboard JS",
-                    ArtifactType.WebAsset,
-                    sha256: DhtDashboardJsSha256, sourceUrl: DhtDashboardJsDataUri),
-
-                // ── Shared watcher artifacts ─────────────────────────────────────
-                TemplateArtifact.Artifact("decloud-env-watcher", "In-VM environment watcher script",
-                    ArtifactType.Script,
-                    sha256: DecloudEnvWatcherSha256, sourceUrl: DecloudEnvWatcherDataUri),
-                TemplateArtifact.Artifact("decloud-env-watcher-service", "Environment watcher systemd service template",
-                    ArtifactType.Config,
-                    sha256: DecloudEnvWatcherServiceSha256, sourceUrl: DecloudEnvWatcherServiceDataUri),
-                TemplateArtifact.Artifact("decloud-env-watcher-timer", "Environment watcher systemd timer template",
-                    ArtifactType.Config,
-                    sha256: DecloudEnvWatcherTimerSha256, sourceUrl: DecloudEnvWatcherTimerDataUri),
             },
             ExposedPorts = new List<TemplatePort>
             {
@@ -219,7 +194,7 @@ public sealed partial class SystemVmTemplateSeeder
             RecommendedSpec = new VmSpec
             {
                 VirtualCpuCores = 1,
-                MemoryBytes = 512L * 1024 * 1024,
+                MemoryBytes = DhtVmSpec.Standard.MemoryBytes,
                 DiskBytes = 2L * 1024 * 1024 * 1024,
                 QualityTier = QualityTier.Burstable,
                 ComputePointCost = 1,
@@ -548,12 +523,12 @@ public sealed partial class SystemVmTemplateSeeder
     /// subnet, not a peer in the inter-system-VM mesh — it runs
     /// wg-quick@wg-relay-server, not wg-quick@wg-mesh, and does not need the
     /// mesh watchdog units in base-system-mesh.yaml.
-    /// DHT and BlockStore are mesh participants and compose against base-system-mesh.yaml.
+    /// BlockStore is a mesh participant and composes against base-system-mesh.yaml.
+    /// The DHT has no layers; see <see cref="DhtSettings"/>.
     /// </summary>
     private static string BaseUrlFor(string role) => role switch
     {
         "relay" => BaseSystemUrl,
-        "dht" => BaseSystemMeshUrl,
         "blockstore" => BaseSystemMeshUrl,
         _ => throw new InvalidOperationException(
             $"SystemVmTemplateSeeder: unknown system VM role '{role}' — " +
@@ -636,121 +611,21 @@ public sealed partial class SystemVmTemplateSeeder
     };
 
     /// <summary>
-    /// Full declared variable list for the DHT cloud-init template.
-    /// Every __VARNAME__ placeholder in the composed cloud-init must appear here
-    /// as Static, and every $VARNAME shell reference as Dynamic.
-    ///
-    /// Phase 3.2 note: the 7 dynamics currently appear as __VARNAME__ placeholders
-    /// in the live cloud-init (LibvirtVmManager STEP 5.6 substitutes them on the
-    /// node side). P3.2.4 switches them to $VARNAME shell references and removes
-    /// the legacy substitution. Until then, strictValidation: false prevents the
-    /// renderer from rejecting undeclared placeholders.
-    ///
-    /// DHT_LISTEN_PORT and DHT_API_PORT are declared here even though the current
-    /// cloud-init has them as hardcoded literals (4001, 5080). P3.2.4 introduces
-    /// __DHT_LISTEN_PORT__ and __DHT_API_PORT__ placeholders; declaring them here
-    /// first means P3.2.4's YAML change requires no seeder amendment.
+    /// The placeholders in <see cref="DhtSettings"/>.
     /// </summary>
     private static List<TemplateVariable> BuildDhtVariables() => new()
     {
-        // ── Identity / VM context (platform-common resolvers) ────────────────
-        new() { Name = "VM_ID",       Kind = VariableKind.Static, Required = true,
-                Description = "VM unique identifier." },
-        new() { Name = "VM_NAME",     Kind = VariableKind.Static, Required = true,
-                Description = "VM display name (used in dht-metadata.json and final_message)." },
-        new() { Name = "HOSTNAME",    Kind = VariableKind.Static, Required = true,
-                Description = "Linux hostname (base-system-mesh.yaml scalar)." },
-        new() { Name = "NODE_ID",     Kind = VariableKind.Static, Required = true,
-                Description = "Node unique identifier (DECLOUD_NODE_ID, WG_PARENT_NODE_ID, node_id in metadata)." },
-        new() { Name = "ORCHESTRATOR_URL", Kind = VariableKind.Static, Required = true,
-                Description = "Orchestrator HTTP URL for dht.env ORCHESTRATOR_URL." },
-        new() { Name = "HOST_MACHINE_ID",  Kind = VariableKind.Static, Required = true,
-                Description = "Host machine UUID for dht.env HOST_MACHINE_ID." },
-        new() { Name = "TIMESTAMP",   Kind = VariableKind.Static, Required = false,
-                DefaultValue = "",
-                Description = "UTC ISO8601 render timestamp for dht-metadata.json created_at." },
-
-        // ── SSH / CA (platform-common, base-system-mesh.yaml) ────────────────
-        new() { Name = "CA_PUBLIC_KEY", Kind = VariableKind.Static, Required = true,
-                Description = "SSH certificate authority public key (resolved from Node.SshCaPublicKey)." },
-        new() { Name = "SSH_AUTHORIZED_KEYS_BLOCK", Kind = VariableKind.Static,
-                DefaultValue = "# No SSH keys provided",
-                Description = "YAML chunk for cloud-init ssh_authorized_keys." },
-        new() { Name = "PASSWORD_CONFIG_BLOCK", Kind = VariableKind.Static,
-                DefaultValue = "# No password authentication",
-                Description = "YAML chunk for cloud-init chpasswd.users." },
-        new() { Name = "SSH_PASSWORD_AUTH", Kind = VariableKind.Static,
-                DefaultValue = "false",
-                Description = "'true' or 'false' for cloud-init ssh_pwauth." },
-        new() { Name = "ADMIN_PASSWORD", Kind = VariableKind.Static,
-                DefaultValue = "",
-                Description = "Plaintext root password. Empty for SSH-only deploys (system VMs default)." },
-
-        // ── DHT-specific statics ─────────────────────────────────────────────
-        new() { Name = "WG_DESCRIPTION", Kind = VariableKind.Static, Required = true,
-                Description = "WireGuard peer label for this VM (dht-<obligation-id>). " +
-                              "Resolved by WgDescriptionResolver." },
-        new() { Name = "DECLOUD_ROLE", Kind = VariableKind.Static,
-                DefaultValue = "dht",
-                Description = "Role name injected into wg-mesh.env WG_ROLE and wg-config-fetch.sh DECLOUD_ROLE." },
-        new() { Name = "DHT_LISTEN_PORT", Kind = VariableKind.Static,
-                DefaultValue = "4001",
-                Description = "libp2p listen port. Baked into dht.env. " +
-                              "Currently a literal in cloud-init; __DHT_LISTEN_PORT__ placeholder lands in P3.2.4." },
-        new() { Name = "DHT_API_PORT", Kind = VariableKind.Static,
-                DefaultValue = "5080",
-                Description = "DHT HTTP API port. Baked into dht.env. " +
-                              "Currently a literal in cloud-init; __DHT_API_PORT__ placeholder lands in P3.2.4." },
-
-        // ── Watcher infra ────────────────────────────────────────────────────
-        new() { Name = "VARIABLE_SCOPES_BLOCK", Kind = VariableKind.Static,
-                DefaultValue = "# No dynamic variables declared",
-                Description = "Rendered scope policy file for decloud-env-watcher. " +
-                              "Contains VARNAME=scope lines for each Dynamic variable. " +
-                              "Placeholder __VARIABLE_SCOPES_BLOCK__ lands in P3.2.4." },
-
-        // ── Mesh statics (filled at boot by wg-config-fetch.sh) ──────────────
-        // Originally classified Dynamic in design §2.3 but the existing
-        // wg-mesh.env path (wg-config-fetch.sh polls /api/obligations/{role}/
-        // wg-config and overwrites the file at boot) supersedes any
-        // orchestrator-render value. Declared Static with empty default so
-        // the renderer substitutes placeholders cleanly; the running binary
-        // observes the real values via the post-render boot-time fill.
-        // Future P4 work may unify through the watcher; not a Phase 3 blocker
-        // (relay reassignment without redeploy is not a working feature today).
-        new() { Name = "WG_RELAY_ENDPOINT", Kind = VariableKind.Static,
-                DefaultValue = "",
-                Description = "WireGuard relay UDP endpoint (host:port). Filled at boot by wg-config-fetch.sh." },
-        new() { Name = "WG_RELAY_PUBKEY", Kind = VariableKind.Static,
-                DefaultValue = "",
-                Description = "WireGuard relay public key. Filled at boot by wg-config-fetch.sh." },
-        new() { Name = "WG_RELAY_API", Kind = VariableKind.Static,
-                DefaultValue = "",
-                Description = "Relay HTTP API base URL. Filled at boot by wg-config-fetch.sh." },
-        new() { Name = "WG_TUNNEL_IP", Kind = VariableKind.Static,
-                DefaultValue = "",
-                Description = "WireGuard tunnel IP for this VM. Filled at boot by wg-config-fetch.sh." },
-
-        // ── DHT_REGION — demoted from Dynamic per scope audit (P3.2.6 finding) ──
-        // Cosmetic; consumed only by dht-metadata.json written once at boot.
-        // No mechanism in the binary observes runtime changes. Resolver reads
-        // ctx.Node.Region.
+        new() { Name = "NODE_ID", Kind = VariableKind.Static, Required = true,
+                Description = "Node unique identifier." },
+        new() { Name = "VM_ID", Kind = VariableKind.Static, Required = true,
+                Description = "VM unique identifier. Filled in by the node, which creates it." },
+        new() { Name = "VM_NAME", Kind = VariableKind.Static, Required = true,
+                Description = "VM display name, shown on the dashboard." },
         new() { Name = "DHT_REGION", Kind = VariableKind.Static, Required = false,
                 DefaultValue = "default",
-                Description = "Node region label. Baked once into dht-metadata.json at deploy time. " +
-                              "Resolver: DhtRegionResolver reads ctx.Node.Region." },
-
-        // ── True Dynamics (2) — managed via the new env-watcher pipeline ─────
-        new() { Name = "DHT_ADVERTISE_IP",
-                Kind = VariableKind.Dynamic, Scope = WatcherScope.Restart,
-                Description = "libp2p advertise IP (WireGuard tunnel IP bare address). " +
-                              "Restart: libp2p multiaddr is bound at startup; can't rebind without restart." },
-
-        new() { Name = "DHT_BOOTSTRAP_PEERS",
-                Kind = VariableKind.Dynamic, Scope = WatcherScope.Noop,
-                Description = "Comma-separated bootstrap peer multiaddrs. " +
-                              "Noop: dht-bootstrap-poll.sh discovers peers via /api/dht/join " +
-                              "regardless of env value; the env var is currently advisory." },
+                Description = "Node region label. Resolver: DhtRegionResolver reads ctx.Node.Region." },
+        new() { Name = "ORCHESTRATOR_URL", Kind = VariableKind.Static, Required = true,
+                Description = "Where the program registers and asks for peers." },
     };
 
     /// <summary>

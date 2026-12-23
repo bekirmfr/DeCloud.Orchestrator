@@ -12,15 +12,16 @@ public static class DhtVmSpec
 {
     /// <summary>
     /// Standard DHT node — sufficient for networks up to thousands of peers.
-    /// libp2p + Kademlia + GossipSub uses ~100-150MB RAM at steady state.
+    /// The program and its small Linux need about 40 MB; GOMEMLIMIT (64 MiB, in
+    /// SystemVmTemplateSeeder) keeps the program inside this limit.
     /// </summary>
     public static VmSpec Standard => new()
     {
         VirtualCpuCores = 1,
-        MemoryBytes = 512L * 1024 * 1024,         // 512 MB
+        MemoryBytes = 128L * 1024 * 1024,         // 128 MB
         DiskBytes = 2L * 1024 * 1024 * 1024,      // 2 GB
         QualityTier = QualityTier.Burstable,
-        ImageId = "debian-12",
+        ImageId = "system-vm-1.0.0",
         ComputePointCost = 1,
     };
 
