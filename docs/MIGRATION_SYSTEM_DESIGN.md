@@ -24,7 +24,7 @@
 
 ## 1. Vision & Purpose
 
-The Block Store system VM creates the **distributed storage backbone** for the DeCloud network. Every node with ≥100 GB storage contributes **5% of its total storage** as a network duty — forming a collective, content-addressed storage medium across the platform.
+The Block Store system VM creates the **distributed storage backbone** for the DeCloud network. Every node with ≥100 GB storage contributes **5% of its allocated storage** (at least 10 GB) as a network duty — forming a collective, content-addressed storage medium across the platform.
 
 The primary purpose is **VM resilience and live migration**. When a node goes offline, its VMs can be rescheduled to another node because VM disk state is continuously replicated across the block store network via **lazysync** — a background process that streams dirty disk chunks to the network as they change. No single node failure causes data loss.
 
@@ -132,15 +132,15 @@ Eligible if:
   - DHT obligation Active (dependency in SystemVmDependencies)
 ```
 
-Storage allocated to the Block Store VM: **5% of the node's total storage**. This is a fixed duty — not configurable per node. The 5% forms a baseline storage medium across the entire platform.
+Storage allocated to the Block Store VM: **5% of the storage the operator allocated to DeCloud, at least 10 GB**. This is a fixed duty — not configurable per node. It follows later changes of the allocation. The 5% forms a baseline storage medium across the entire platform.
 
 ```
 Examples:
-  Node with 100 GB storage  → 5 GB block store duty
-  Node with 1 TB storage    → 50 GB block store duty
-  Node with 4 TB storage    → 200 GB block store duty
+  Node with 100 GB allocated  → 10 GB block store duty (the minimum)
+  Node with 1 TB allocated    → 50 GB block store duty
+  Node with 4 TB allocated    → 200 GB block store duty
 
-  Network of 1,000 nodes averaging 1 TB each → 50 TB aggregate block store
+  Network of 1,000 nodes allocating 1 TB each → 50 TB aggregate block store
 ```
 
 The block store on each node holds **replicated overlay chunks from OTHER nodes' VMs** — not the node's own data. A node's own VM overlay blocks are pushed to its local block store by lazysync, then scatter across the network via Kademlia's natural propagation.
@@ -151,7 +151,7 @@ The block store on each node holds **replicated overlay chunks from OTHER nodes'
 1. Orchestrator: ObligationEligibility computes BlockStore obligation
 2. Reconciliation loop: TryDeployAsync checks DHT dependency is Active
 3. BlockStoreService.DeployBlockStoreVmAsync():
-   a. Calculate storage allocation: 5% of node.TotalStorage
+   a. Calculate storage allocation: max(10 GB, 5% of node.AllocatedResources.StorageBytes)
    b. Resolve WireGuard mesh labels (same as DHT)
    c. Generate auth token (32-byte random)
    d. Collect bootstrap block store peers
@@ -727,14 +727,14 @@ providers := routing.FindProviders(ctx, cid)
 
 | Tier | vCPUs | RAM | Disk | Eligibility |
 |------|-------|-----|------|-------------|
-| Standard | 1 | 512 MB | 5% of node storage | ≥100 GB total storage, ≥2 GB RAM |
+| Standard | 1 | 512 MB | 5% of allocated storage, at least 10 GB | ≥100 GB total storage, ≥2 GB RAM |
 
 Disk allocation formula:
 ```
-allocatedStorage = node.TotalStorageBytes * 0.05    // 5% duty, fixed
+blockStoreStorage = max(10 GB, node.AllocatedResources.StorageBytes * 0.05)
 ```
 
-No min/max caps needed — the 100 GB eligibility threshold ensures the smallest allocation is 5 GB (sufficient for the VM + a meaningful number of replicated blocks), and 5% naturally scales with larger nodes.
+The 10 GB minimum keeps a small store useful; 5% scales with larger nodes, so there is no maximum.
 
 | Node Storage | Block Store Allocation | Typical Use |
 |-------------|----------------------|-------------|
@@ -2897,7 +2897,7 @@ Phase I shipped `drive-backup sync=full` inside a per-cycle guest-fsfreeze. It w
 - Different scaling profiles
 
 ### Decision 2: 5% storage duty (not configurable, not percentage of free space)
-**Why:** A fixed 5% of total storage creates a predictable, bounded obligation:
+**Why:** A fixed 5% of the allocated storage (at least 10 GB) creates a predictable, bounded obligation:
 - Every eligible node contributes proportionally — fair across hardware tiers
 - The orchestrator can calculate aggregate network capacity deterministically
 - No node sacrifices significant resources — 5% is small enough to never conflict with user VMs

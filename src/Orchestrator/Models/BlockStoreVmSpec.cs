@@ -6,8 +6,8 @@ namespace Orchestrator.Models;
 /// <summary>
 /// Resource specification for Block Store system VMs.
 ///
-/// Every eligible node contributes 5% of its total storage as a network duty.
-/// This is a fixed obligation — not configurable per node.
+/// Every eligible node contributes 5% of the storage allocated to DeCloud as a network
+/// duty, at least 10 GB. The share is fixed — not configurable per node.
 ///
 /// Resource profile: lightweight (1 vCPU, 512 MB RAM) because disk I/O is
 /// the primary resource. libp2p + bitswap + FlatFS runs at ~150-250 MB RAM
@@ -16,8 +16,11 @@ namespace Orchestrator.Models;
 /// </summary>
 public static class BlockStoreVmSpec
 {
-    /// <summary>5% of total node storage is allocated to the block store duty.</summary>
+    /// <summary>Share of the node's allocated storage that goes to the block store duty.</summary>
     public const double StorageDutyFraction = 0.05;
+
+    /// <summary>The duty is never smaller than this.</summary>
+    public const long MinStorageBytes = 10L * 1024 * 1024 * 1024;  // 10 GB
 
     /// <summary>Minimum node storage to be eligible for the block store obligation.</summary>
     public const long MinNodeStorageBytes = 100L * 1024 * 1024 * 1024;  // 100 GB
