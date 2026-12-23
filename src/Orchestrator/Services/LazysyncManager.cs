@@ -189,6 +189,13 @@ public class LazysyncManager : BackgroundService
         // Only while the VM exists: one that waits to be rebuilt would be given up for good.
         if (vm.Status is not (VmStatus.Running or VmStatus.Stopped)) return;
 
+        if (await dataStore.GetVmAsync(vmId) is { } latest)
+        {
+            latest.CopyProgress = CopyProgress.Measure(
+                latest.CopyProgress, covered, current.Count, answers.Length - silent.Count, DateTime.UtcNow);
+            await dataStore.SaveVmAsync(latest);
+        }
+
         if (confirmed.Count == 0)
         {
             // After a move, or a confirmation dropped by an earlier release, the VM can
@@ -262,6 +269,7 @@ public class LazysyncManager : BackgroundService
             vm.CurrentManifestBlockSizeKb = manifest.BlockSizeKb;
             vm.LastLazysyncAt = DateTime.UtcNow;
             vm.LazysyncStatus = LazysyncStatus.Protected;
+            vm.CopyProgress = null;
             await dataStore.SaveVmAsync(vm);
         }
 

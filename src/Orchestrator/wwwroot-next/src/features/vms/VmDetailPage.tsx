@@ -4,6 +4,7 @@ import { useAuth } from "../../auth/AuthProvider";
 import { revealPassword } from "./walletPassword";
 import { useVm, useVmAction, useDeleteVm, useVmMetrics, type VmDetail, type VmMetrics } from "./useVms";
 import { vmStatusBadge, allowedActions, normalizeStatus, unpaidStopTime, wasStoppedUnpaid, type BadgeTone, type VmAction } from "./vmStatus";
+import { copySummary } from "./vmCopies";
 import type { AppError } from "../../api/errors";
 import { useVmRealtime } from "../../realtime/useVmRealtime";
 
@@ -55,9 +56,9 @@ const fmtBytes = (n: number) => {
   return `${v.toFixed(1)} ${units[i]}`;
 };
 
-function Bar({ pct }: { pct: number }) {
+function Bar({ pct, color }: { pct: number; color?: string }) {
   const clamped = Math.max(0, Math.min(100, pct));
-  const tone = clamped >= 90 ? "var(--danger)" : clamped >= 70 ? "var(--warning)" : "var(--success)";
+  const tone = color ?? (clamped >= 90 ? "var(--danger)" : clamped >= 70 ? "var(--warning)" : "var(--success)");
   return (
     <div style={{ height: 6, background: "var(--surface-2)", borderRadius: "var(--radius-pill)", overflow: "hidden", marginTop: 4 }}>
       <div style={{ width: `${clamped}%`, height: "100%", background: tone, transition: "width var(--dur) var(--ease)" }} />
@@ -84,6 +85,34 @@ function MetricsPanel({ metrics }: { metrics: VmMetrics }) {
       </div>
       <Row k="Disk R / W" v={`${fmtBytes(metrics.diskReadBytes)} / ${fmtBytes(metrics.diskWriteBytes)}`} />
       <Row k="Net RX / TX" v={`${fmtBytes(metrics.networkRxBytes)} / ${fmtBytes(metrics.networkTxBytes)}`} />
+    </Card>
+  );
+}
+
+function CopiesCard({ vm }: { vm: VmDetail }) {
+  const copies = copySummary(vm);
+  if (!copies) {
+    return (
+      <Card title="Copies">
+        <Row k="Copies to keep" v="none" />
+        <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>If its node is lost, the data on this VM is lost too.</p>
+      </Card>
+    );
+  }
+  const { fullCopyAt, copying } = copies;
+  return (
+    <Card title="Copies">
+      <Row k="Copies to keep" v={vm.spec.replicationFactor} />
+      <Row k="Last full copy" v={fullCopyAt ? new Date(fullCopyAt).toLocaleString() : "not yet"} />
+      {copying && (
+        <>
+          <Row k={fullCopyAt ? "Copying changes" : "Copying"} v={`${copying.copied.toLocaleString()} of ${copying.total.toLocaleString()} blocks`} />
+          <Bar pct={copying.percent} color="var(--success)" />
+          <div style={{ height: 8 }} />
+          <Row k="Speed" v={copying.speed} />
+          <Row k="Time left" v={copying.timeLeft} />
+        </>
+      )}
     </Card>
   );
 }
@@ -224,6 +253,8 @@ export function VmDetailPage() {
           {vm.startedAt && <Row k="Started" v={new Date(vm.startedAt).toLocaleString()} />}
           {vm.stoppedAt && <Row k="Stopped" v={new Date(vm.stoppedAt).toLocaleString()} />}
         </Card>
+
+        <CopiesCard vm={vm} />
 
         {normalizeStatus(vm.status) === "Running" && metrics && <MetricsPanel metrics={metrics} />}
       </div>
