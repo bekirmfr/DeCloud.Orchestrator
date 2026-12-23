@@ -1079,6 +1079,17 @@ bootstrap_caddy_base_config() {
         sleep 1
     done
 
+    # Already set up (a reinstall or update): leave it alone. The running
+    # Orchestrator owns this config from its first start (its own route, every
+    # VM route, TLS) and pushes all of it again when it restarts. Loading the
+    # empty base here would cut off the site and every node heartbeat for the
+    # whole build, while the old Orchestrator keeps judging nodes as silent.
+    if curl -sf "http://localhost:2019/config/apps/http/servers/central_ingress/listen" \
+        | grep -q "443"; then
+        log_success "Caddy central_ingress already configured — left as is (the Orchestrator refreshes it on start)"
+        return
+    fi
+
     # Build TLS config based on whether we have Cloudflare credentials
     local tls_config='{}'
     if [ -n "$CLOUDFLARE_TOKEN" ] && [ -n "$CLOUDFLARE_ZONE_ID" ]; then
@@ -1329,12 +1340,18 @@ build_orchestrator() {
     # directories the ASP.NET Core file watcher was recursing into. The service
     # runs from here — never from the source checkout. The BuildFrontend MSBuild
     # target runs during publish (with .env now present), producing wwwroot/dist.
-    local publish_dir="$INSTALL_DIR/publish"
-    log_info "Publishing Orchestrator to $publish_dir ..."
-    rm -rf "$publish_dir"   # idempotent: never serve stale files from a prior version
-    dotnet publish --configuration Release --no-restore --output "$publish_dir" \
-        --verbosity minimal > /dev/null 2>&1 || \
-        dotnet publish --configuration Release --no-restore --output "$publish_dir"
+    #
+    # The build goes into publish.new, beside the running app, which keeps
+    # serving until start_services swaps the folders and restarts it. A failed
+    # build stops here and leaves the running app untouched.
+    local publish_dir="$INSTALL_DIR/publish.new"
+    log_info "Publishing Orchestrator to $publish_dir (takes several minutes on a slow server; output below) ..."
+    rm -rf "$publish_dir"   # never mix in files from an earlier attempt
+    if ! dotnet publish --configuration Release --no-restore --output "$publish_dir" \
+        --verbosity minimal; then
+        log_error "Publish failed (see the output above). The running Orchestrator was not touched."
+        exit 1
+    fi
 
     if [ ! -f "$publish_dir/Orchestrator.dll" ]; then
         log_error "Publish failed — Orchestrator.dll not found in $publish_dir"
@@ -1344,7 +1361,7 @@ build_orchestrator() {
         log_warn "Published tree missing wwwroot/dist/index.html — frontend may not have built"
     fi
     
-    log_success "Orchestrator published successfully"
+    log_success "Orchestrator published to $publish_dir (goes live at the restart)"
 }
 
 # ============================================================
@@ -1614,10 +1631,12 @@ configure_firewall() {
 start_services() {
     log_step "Starting services..."
     
-    # Start Caddy first
+    # Start Caddy first. Not a restart: Caddy starts from the Caddyfile, which
+    # has no central_ingress, so a restart would drop every live route. The
+    # config it runs with is the Orchestrator's, refreshed when it restarts.
     if [ "$INSTALL_CADDY" = true ]; then
         systemctl enable caddy --quiet 2>/dev/null || true
-        systemctl restart caddy 2>/dev/null || true
+        systemctl start caddy 2>/dev/null || true
         
         if systemctl is-active --quiet caddy; then
             log_success "Caddy started"
@@ -1637,6 +1656,19 @@ start_services() {
         fi
     fi
     
+    # Put the new build in place, keeping the previous one as publish.old,
+    # then restart. The running app is only replaced here, seconds before its
+    # restart, so the site is down for the restart alone, not the build.
+    if [ -d "$INSTALL_DIR/publish.new" ]; then
+        if [ -d "$INSTALL_DIR/publish" ]; then
+            rm -rf "$INSTALL_DIR/publish.old"
+            mv "$INSTALL_DIR/publish" "$INSTALL_DIR/publish.old"
+            log_info "Previous build kept in $INSTALL_DIR/publish.old"
+        fi
+        mv "$INSTALL_DIR/publish.new" "$INSTALL_DIR/publish"
+        log_success "New build in place"
+    fi
+
     # Start Orchestrator
     systemctl enable decloud-orchestrator --quiet 2>/dev/null || true
     systemctl restart decloud-orchestrator
