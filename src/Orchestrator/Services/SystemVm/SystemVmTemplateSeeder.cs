@@ -64,13 +64,7 @@ public sealed partial class SystemVmTemplateSeeder
         $"https://raw.githubusercontent.com/bekirmfr/DeCloud.Builds/{CloudInitRef}";
 
     /// <summary>
-    /// Base layer for relay (NOT a mesh participant — relay is the mesh hub).
-    /// </summary>
-    private const string BaseSystemUrl =
-        $"{CloudInitRepoBase}/base-templates/base-system.yaml";
-
-    /// <summary>
-    /// Base layer for mesh-participant system VMs (DHT, BlockStore).
+    /// Base layer of the BlockStore, a mesh participant.
     /// Includes wg-mesh-watchdog units and wg-quick@wg-mesh override.
     /// </summary>
     private const string BaseSystemMeshUrl =
@@ -505,24 +499,6 @@ public sealed partial class SystemVmTemplateSeeder
     }
 
     /// <summary>
-    /// Maps a system VM role to its base layer URL.
-    /// Relay composes against base-system.yaml because it is the mesh hub for its
-    /// subnet, not a peer in the inter-system-VM mesh — it runs
-    /// wg-quick@wg-relay-server, not wg-quick@wg-mesh, and does not need the
-    /// mesh watchdog units in base-system-mesh.yaml.
-    /// BlockStore is a mesh participant and composes against base-system-mesh.yaml.
-    /// The DHT has no layers; see <see cref="DhtSettings"/>.
-    /// </summary>
-    private static string BaseUrlFor(string role) => role switch
-    {
-        "relay" => BaseSystemUrl,
-        "blockstore" => BaseSystemMeshUrl,
-        _ => throw new InvalidOperationException(
-            $"SystemVmTemplateSeeder: unknown system VM role '{role}' — " +
-            "no base-layer mapping. Add to BaseUrlFor() if a new role is introduced."),
-    };
-
-    /// <summary>
     /// Fetch a URL as text, with debug logging. Mirrors TenantVmTemplateSeeder.FetchAsync.
     /// </summary>
     private async Task<string> FetchAsync(string url, CancellationToken ct)
@@ -543,20 +519,13 @@ public sealed partial class SystemVmTemplateSeeder
     /// </summary>
     private async Task<string> FetchCloudInitAsync(string role, CancellationToken ct)
     {
-        var baseUrl = BaseUrlFor(role);
         var roleUrl = $"{CloudInitRawBase}/{role}/cloud-init.yaml";
 
-        var baseLayer = await FetchAsync(baseUrl, ct);
+        var baseLayer = await FetchAsync(BaseSystemMeshUrl, ct);
         var roleLayer = await FetchAsync(roleUrl, ct);
 
-        // Display names for the composer's generated header — useful when debugging
-        // composed output ("which base did this come from?").
-        var baseName = baseUrl.EndsWith("base-system-mesh.yaml")
-            ? "base-system-mesh.yaml"
-            : "base-system.yaml";
-        var roleName = $"{role}/cloud-init.yaml";
-
-        return TemplateComposer.Compose(baseLayer, roleLayer, baseName, roleName);
+        return TemplateComposer.Compose(
+            baseLayer, roleLayer, "base-system-mesh.yaml", $"{role}/cloud-init.yaml");
     }
 
     /// <summary>
