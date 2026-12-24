@@ -208,6 +208,7 @@ vm_is() {
     [ "$st" != 11 ] || die "VM $1 went to Error"
     [ "$st" = "$2" ]
 }
+vm_has_address() { [ "$(api GET "/api/vms/$1" | jq -r '.vm.networkConfig.isIpAssigned')" = true ]; }
 vm_node() { api GET "/api/vms/$1" | jq -r '.vm.nodeId'; }
 node_status() { api GET "/api/nodes/$1" | jq -r '.status'; } # 0 Offline, 1 Online
 node_offline() { [ "$(node_status "$1")" = 0 ]; }
@@ -331,6 +332,8 @@ cmd_up() {
 
     say "Check 5: a custom port of that VM answers on node A's public address"
     local port
+    # Until the node reports it, the orchestrator holds a made-up address.
+    wait_for 300 "the orchestrator to know the tenant VM's address" vm_has_address "$vm"
     # Twice: an idle node looks at its commands only every 30 s, as long as the
     # orchestrator waits for the answer. The second time it is awake.
     port="$(open_ssh_port "$vm" || open_ssh_port "$vm")" || die "no custom port was opened"
