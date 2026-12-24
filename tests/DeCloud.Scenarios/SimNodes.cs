@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Xunit;
 
 namespace DeCloud.Scenarios;
 
@@ -13,14 +14,21 @@ public static class SimNodes
         .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     /// <summary>One call to a node's agent (SimHost local-call): the answer, or null if it was not a 2xx.</summary>
-    public static async Task<string?> CallAsync(string container, string method, string path)
+    public static Task<string?> CallAsync(string container, string method, string path) =>
+        DockerAsync("exec", container, "dotnet", "DeCloud.NodeAgent.SimHost.dll", "local-call", method, path);
+
+    /// <summary>Freezes a node, or lets it go on: it keeps its state, but answers nobody meanwhile.</summary>
+    public static async Task FreezeAsync(string container, bool frozen) =>
+        Assert.NotNull(await DockerAsync(frozen ? "pause" : "unpause", container));
+
+    private static async Task<string?> DockerAsync(params string[] args)
     {
         var psi = new ProcessStartInfo("docker")
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        foreach (var arg in new[] { "exec", container, "dotnet", "DeCloud.NodeAgent.SimHost.dll", "local-call", method, path })
+        foreach (var arg in args)
             psi.ArgumentList.Add(arg);
         using var process = Process.Start(psi)!;
         var errors = process.StandardError.ReadToEndAsync();

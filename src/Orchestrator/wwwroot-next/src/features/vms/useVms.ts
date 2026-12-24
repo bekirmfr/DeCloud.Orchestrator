@@ -76,6 +76,7 @@ export interface VmCopyProgress {
   copied: number;
   total: number;
   blocksPerMinute?: number | null; // null: nothing to compare with yet
+  holderSilent?: boolean; // a node with copies can't be asked; copied is the last known number
   checkedAt: string;
 }
 

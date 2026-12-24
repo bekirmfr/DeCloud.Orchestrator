@@ -63,19 +63,48 @@ public sealed class ReplicationTests
             async () => !await IsConfirmedAsync(vmId));
 
         // Until the new copy is complete, the owner sees how far it is.
-        var progress = await CopyProgressAsync();
+        var progress = await CopyProgressAsync(tenant, vmId);
         Assert.NotNull(progress);
         Assert.InRange(progress.Value.GetProperty("copied").GetInt32(), 0, progress.Value.GetProperty("total").GetInt32() - 1);
 
         await Stack.Eventually("the new copy to be confirmed", TimeSpan.FromMinutes(4), () => IsConfirmedAsync(vmId));
         await Stack.Eventually("the progress to end with it", TimeSpan.FromMinutes(1),
-            async () => await CopyProgressAsync() == null);
-
-        async Task<JsonElement?> CopyProgressAsync() =>
-            (await tenant.GetVmAsync(vmId)).GetProperty("vm").TryGetProperty("copyProgress", out var found) ? found : null;
+            async () => await CopyProgressAsync(tenant, vmId) == null);
 
         await tenant.DeleteVmAsync(vmId);
     }
+
+    [Fact]
+    public async Task A_holder_that_does_not_answer_does_not_count_as_no_copies()
+    {
+        var tenant = await Tenant.ReadyWithDepositAsync(_stack, 25m);
+        var vmId = await tenant.CreateVmAsync(cpuCores: 1, memoryGb: 1, replicationFactor: 1);
+        await tenant.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.FromMinutes(3));
+        await Stack.Eventually("the copy to be confirmed", TimeSpan.FromMinutes(3), () => IsConfirmedAsync(vmId));
+
+        var host = await HostOfAsync(vmId);
+        var holder = SimNodes.Containers.Single(c => c != host);
+        await SimNodes.FreezeAsync(holder, true);
+        try
+        {
+            JsonElement? progress = null;
+            await Stack.Eventually("the silence to be noticed", TimeSpan.FromSeconds(100),
+                async () => (progress = await CopyProgressAsync(tenant, vmId)) != null);
+            Assert.True(progress!.Value.GetProperty("holderSilent").GetBoolean());
+            Assert.True(progress.Value.GetProperty("copied").GetInt32() > 0, "the last known count was dropped");
+        }
+        finally
+        {
+            await SimNodes.FreezeAsync(holder, false);
+        }
+        await Stack.Eventually("the full copy to be seen again", TimeSpan.FromMinutes(3),
+            async () => await CopyProgressAsync(tenant, vmId) == null);
+
+        await tenant.DeleteVmAsync(vmId);
+    }
+
+    private static async Task<JsonElement?> CopyProgressAsync(Tenant tenant, string vmId) =>
+        (await tenant.GetVmAsync(vmId)).GetProperty("vm").TryGetProperty("copyProgress", out var found) ? found : null;
 
     private async Task<bool> IsConfirmedAsync(string vmId)
     {

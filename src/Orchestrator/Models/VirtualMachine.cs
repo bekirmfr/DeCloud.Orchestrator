@@ -585,6 +585,7 @@ public enum SubdomainTier
 }
 
 /// <summary>What LazysyncManager found when it last counted the copies of a VM's blocks.</summary>
+[BsonIgnoreExtraElements] // stored ones may still have fields of an earlier release
 public sealed class CopyProgress
 {
     /// <summary>Different blocks that are on enough other nodes.</summary>
@@ -599,18 +600,26 @@ public sealed class CopyProgress
     /// </summary>
     public double? BlocksPerMinute { get; init; }
 
-    /// <summary>How many block stores were counted. A silent one hides the copies it holds.</summary>
-    public int StoresCounted { get; init; }
+    /// <summary>The nodes whose block stores hold these copies.</summary>
+    public List<string>? Holders { get; init; }
+
+    /// <summary>
+    /// One of the holders could not be asked. The copies it holds can't be counted then, so
+    /// <see cref="Copied"/> stays at the last known number unless the others hold more.
+    /// </summary>
+    public bool HolderSilent { get; init; }
 
     public DateTime CheckedAt { get; init; }
 
     /// <summary>A reading this old counts half. One check apart, so the newest check makes up half the average.</summary>
     private static readonly TimeSpan HalfLife = TimeSpan.FromMinutes(5);
 
-    public static CopyProgress Measure(CopyProgress? previous, int copied, int total, int storesCounted, DateTime now)
+    /// <param name="lastKnown">Blocks that had copies when all holders last answered.</param>
+    public static CopyProgress Measure(
+        CopyProgress? previous, int copied, int lastKnown, int total, List<string> holders, bool holderSilent, DateTime now)
     {
         double? speed = null;
-        if (previous?.StoresCounted == storesCounted && now > previous.CheckedAt)
+        if (previous is { HolderSilent: false } && !holderSilent && now > previous.CheckedAt)
         {
             var elapsed = now - previous.CheckedAt;
             var latest = Math.Max(0, (copied - previous.Copied) / elapsed.TotalMinutes);
@@ -621,7 +630,8 @@ public sealed class CopyProgress
         }
         return new CopyProgress
         {
-            Copied = copied, Total = total, BlocksPerMinute = speed, StoresCounted = storesCounted, CheckedAt = now
+            Copied = holderSilent ? Math.Min(total, Math.Max(copied, lastKnown)) : copied,
+            Total = total, BlocksPerMinute = speed, Holders = holders, HolderSilent = holderSilent, CheckedAt = now
         };
     }
 }

@@ -191,8 +191,13 @@ public class LazysyncManager : BackgroundService
 
         if (await dataStore.GetVmAsync(vmId) is { } latest)
         {
+            // Without a count yet, the confirmed version tells which blocks have copies, and where.
+            var previous = latest.CopyProgress;
+            var silentHolders = silent.Intersect(previous?.Holders ?? latest.ReplicaShares?.Keys.ToList() ?? []).ToList();
             latest.CopyProgress = CopyProgress.Measure(
-                latest.CopyProgress, covered, current.Count, answers.Length - silent.Count, DateTime.UtcNow);
+                previous, covered, previous?.Copied ?? current.Count(confirmed.Contains), current.Count,
+                [.. answers.Where(a => a.Held?.Overlaps(current) == true).Select(a => a.NodeId), .. silentHolders],
+                silentHolders.Count > 0, DateTime.UtcNow);
             await dataStore.SaveVmAsync(latest);
         }
 
