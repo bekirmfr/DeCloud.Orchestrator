@@ -499,16 +499,11 @@ public class NodesController : ControllerBase
     [Authorize(Roles = "Admin")]
     public async Task<ActionResult<ApiResponse<bool>>> Remove(string nodeId)
     {
-        try
-        {
-            await _dataStore.DeleteNodeAsync(nodeId);
-            return Ok(ApiResponse<bool>.Ok(true));
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning("Attempted to delete non-existent node {NodeId}: {ErrorMessage}", nodeId, ex.Message);
+        if (await _dataStore.GetNodeAsync(nodeId) == null)
             return NotFound(ApiResponse<bool>.Fail("NOT_FOUND", "Node not found"));
-        }
+
+        await _dataStore.DeleteNodeAsync(nodeId);
+        return Ok(ApiResponse<bool>.Ok(true));
     }
 
     /// <summary>
