@@ -39,6 +39,13 @@ public sealed class TenantJourneyTests
         var tenant = await Tenant.ReadyWithDepositAsync(_stack, 25m);
         var vmId = await tenant.CreateSmallVmAsync();
 
+        // Ports are opened to this address, so it must never be a made-up one.
+        var network = (await tenant.GetVmAsync(vmId)).GetProperty("vm").GetProperty("networkConfig");
+        Assert.True(network.GetProperty("isIpAssigned").GetBoolean() || Address(network) is null,
+            "the VM has an address that its node didn't report");
+        await Stack.Eventually("the VM's address from its node", VmTimeout, async () =>
+            Address((await tenant.GetVmAsync(vmId)).GetProperty("vm").GetProperty("networkConfig")) is not null);
+
         var vm = await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
         var nodeId = vm.GetProperty("nodeId").GetString();
         Assert.False(string.IsNullOrEmpty(nodeId), "running VM has no node");
@@ -54,4 +61,7 @@ public sealed class TenantJourneyTests
         await Tenant.ReadAsync(await api.DeleteAsync($"/api/vms/{vmId}"), "delete VM");
         await tenant.WaitForVmAsync(vmId, VmStatus.Deleted, VmTimeout);
     }
+
+    private static string? Address(JsonElement network) =>
+        network.TryGetProperty("privateIp", out var ip) ? ip.GetString() : null;
 }
