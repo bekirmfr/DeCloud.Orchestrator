@@ -113,7 +113,7 @@ public class LazysyncManager : BackgroundService
         return (await Task.WhenAll(nodes.Select(async node =>
         {
             var info = node.BlockStoreInfo;
-            var peerId = IssuedPeerId(node) ?? info?.PeerId;
+            var peerId = BlockStoreService.IssuedPeerId(node, SystemVmRole.BlockStore) ?? info?.PeerId;
             if (string.IsNullOrEmpty(info?.ListenAddress) || string.IsNullOrEmpty(peerId))
                 return new BlockStore(node.Id, null);
 
@@ -132,15 +132,6 @@ public class LazysyncManager : BackgroundService
             }
             return new BlockStore(node.Id, null);
         }))).ToList();
-    }
-
-    private static string? IssuedPeerId(Node node)
-    {
-        var state = node.SystemVmObligations.FirstOrDefault(o => o.Role == SystemVmRole.BlockStore)?.StateJson;
-        var peerId = string.IsNullOrEmpty(state)
-            ? null
-            : JsonSerializer.Deserialize<BlockStoreObligationState>(state, JsonOptions.Wire)?.PeerId;
-        return string.IsNullOrEmpty(peerId) ? null : peerId;
     }
 
     private async Task AuditVmAsync(string vmId, List<BlockStore> stores, DataStore dataStore, CancellationToken ct)
