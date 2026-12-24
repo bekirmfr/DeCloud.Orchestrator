@@ -122,6 +122,41 @@ export function formatUsdc(n: number): string {
   return Math.abs(n) >= 0.01 ? n.toFixed(2) : String(Number(n.toFixed(6)));
 }
 
+/** One on-chain transaction: what it took from the deposit, or paid out after the platform fee. */
+export interface TransactionRow {
+  txHash: string; sentAt?: string | null; lastChargeAt: string;
+  total: number; platformFee: number; resources: CostSplit; templateFees: number; unspecified: number;
+}
+export interface Transaction { txHash: string; sentAt?: string | null; lastChargeAt: string; total: number; platformFee: number; parts: Parts }
+
+export const fromTransaction = ({ resources, templateFees, unspecified, ...t }: TransactionRow): Transaction =>
+  ({ ...t, parts: { ...resources, templateFees, unspecified } });
+
+/** The transactions as text: every column and digit, tabs to paste into a sheet or commas for a CSV file. */
+export function transactionsText(rows: Transaction[], kind: StatsKind, symbol: string, separator: "\t" | ","): string {
+  // Plain digits, never 1e-7.
+  const amount = (n: number) => n.toFixed(9).replace(/\.?0+$/, "");
+  const earnings = kind === "earnings";
+  return [
+    ["Sent (UTC)", "Transaction", earnings ? `Received (${symbol})` : `Total (${symbol})`,
+      ...PARTS.map((p) => p.label), ...(earnings ? ["Platform fee (not in received)"] : [])],
+    ...rows.map((t) => [t.sentAt ?? `after ${t.lastChargeAt}`, t.txHash, amount(t.total),
+      ...PARTS.map((p) => amount(t.parts[p.key])), ...(earnings ? [amount(t.platformFee)] : [])]),
+  ].map((line) => line.join(separator)).join("\r\n");
+}
+
+export function useTransactions(api: Api, kind: StatsKind, period: Period, enabled: boolean) {
+  return useQuery({
+    queryKey: ["statistics", "transactions", kind, period],
+    queryFn: async () => {
+      const from = periodStarts(period)[0]!.toISOString();
+      return (await api<TransactionRow[]>(`/api/payment/${kind}/transactions?from=${from}`)).map(fromTransaction);
+    },
+    enabled,
+    staleTime: 60_000,
+  });
+}
+
 export function useStatistics(api: Api, kind: StatsKind, period: Period) {
   return useQuery({
     queryKey: ["statistics", kind, period],

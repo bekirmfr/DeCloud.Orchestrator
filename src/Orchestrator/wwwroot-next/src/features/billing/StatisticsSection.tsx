@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Api } from "../../api/client";
 import {
-  PARTS, axisTicks, byPeriod, bySource, formatUsdc, useStatistics,
+  PARTS, axisTicks, byPeriod, bySource, formatUsdc, transactionsText, useStatistics, useTransactions,
   type Period, type StatsKind, type Total,
 } from "./useStatistics";
 import "./statistics.css";
@@ -28,7 +28,9 @@ function Choice<T extends string>({ label, value, options, onChange }: {
   );
 }
 
-export function StatisticsSection({ api, symbol }: { api: Api; symbol: string }) {
+export function StatisticsSection({ api, symbol, explorerTx }: {
+  api: Api; symbol: string; explorerTx: (hash: string) => string | undefined;
+}) {
   const [kind, setKind] = useState<StatsKind>("spending");
   const [period, setPeriod] = useState<Period>("Day");
   const [rowsBy, setRowsBy] = useState<"source" | "period">("source");
@@ -88,11 +90,92 @@ export function StatisticsSection({ api, symbol }: { api: Api; symbol: string })
           />
         </>
       )}
+
+      <Transactions api={api} kind={kind} period={period} range={range} symbol={symbol} explorerTx={explorerTx} />
     </section>
   );
 }
 
 type Part = (typeof PARTS)[number];
+
+/** The on-chain transactions behind the numbers above. Closed, and not even fetched, until somebody wants to know. */
+function Transactions({ api, kind, period, range, symbol, explorerTx }: {
+  api: Api; kind: StatsKind; period: Period; range: string; symbol: string;
+  explorerTx: (hash: string) => string | undefined;
+}) {
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const { data: rows, isLoading, isError } = useTransactions(api, kind, period, open);
+  const parts = PARTS.filter((p) => rows?.some((t) => t.parts[p.key] !== 0));
+  const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(transactionsText(rows!, kind, symbol, "\t"));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch { /* clipboard blocked: the download still works */ }
+  }
+  function download() {
+    const url = URL.createObjectURL(new Blob([transactionsText(rows!, kind, symbol, ",")], { type: "text/csv" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `decloud-${kind}-transactions.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  return (
+    <details className="stats-details" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>On-chain transactions</summary>
+      {isLoading && <p className="stats-note">Loading…</p>}
+      {isError && <p role="alert" className="stats-error">Couldn't load the transactions.</p>}
+      {rows?.length === 0 && <p className="stats-note">No transactions in the {range}.</p>}
+      {rows && rows.length > 0 && (
+        <>
+          <div className="stats-details-bar">
+            <p className="stats-note">
+              {kind === "spending" ? "Taken from your deposit" : "Paid to you, after the platform fee"}, {range}, in {symbol}.
+            </p>
+            <span role="status" className="stats-note">{copied ? "Copied" : ""}</span>
+            <button type="button" title="Copy" aria-label="Copy the transactions" onClick={copy}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15H4V5a1 1 0 0 1 1-1h10v1" /></svg>
+            </button>
+            <button type="button" title="Download as CSV" aria-label="Download the transactions as CSV" onClick={download}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4-4 4 4 4-4M5 20h14" /></svg>
+            </button>
+          </div>
+          <div className="stats-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Date</th>
+                  <th scope="col">Transaction</th>
+                  <th scope="col">Total</th>
+                  {parts.map((p) => <th scope="col" key={p.key}>{p.label}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((t) => {
+                  const url = explorerTx(t.txHash);
+                  const hash = `${t.txHash.slice(0, 6)}…${t.txHash.slice(-4)}`;
+                  return (
+                    <tr key={t.txHash}>
+                      <td>{t.sentAt ? day(t.sentAt) : `after ${day(t.lastChargeAt)}`}</td>
+                      <td>{url ? <a href={url} target="_blank" rel="noreferrer">{hash}</a> : hash}</td>
+                      <td><strong>{formatUsdc(t.total)}</strong></td>
+                      {parts.map((p) => <td key={p.key}>{t.parts[p.key] === 0 ? "–" : formatUsdc(t.parts[p.key])}</td>)}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </details>
+  );
+}
 const CHART_HEIGHT = 200;
 
 function Columns({ columns, parts, symbol }: { columns: Total[]; parts: Part[]; symbol: string }) {

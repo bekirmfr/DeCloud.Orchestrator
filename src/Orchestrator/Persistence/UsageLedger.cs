@@ -95,17 +95,16 @@ public sealed class UsageLedger
     public Task<List<ChargeTotal>> GetPayeeTotalsAsync(
         IEnumerable<string> walletSpellings, IEnumerable<string> nodeIds,
         StatsPeriod period, DateTime from, TimeZoneInfo timeZone) =>
-        GetTotalsAsync(
-            Where.In(r => r.PayeeWallet, walletSpellings)
-                | (Where.Eq(r => r.PayeeWallet, null) & Where.In(r => r.NodeId, nodeIds)),
-            period, from, timeZone);
+        GetTotalsAsync(PaidTo(walletSpellings, nodeIds), period, from, timeZone);
+
+    private static FilterDefinition<UsageRecord> PaidTo(
+        IEnumerable<string> walletSpellings, IEnumerable<string> nodeIds) =>
+        Where.In(r => r.PayeeWallet, walletSpellings)
+            | (Where.Eq(r => r.PayeeWallet, null) & Where.In(r => r.NodeId, nodeIds));
 
     private async Task<List<ChargeTotal>> GetTotalsAsync(
         FilterDefinition<UsageRecord> filter, StatsPeriod period, DateTime from, TimeZoneInfo timeZone)
     {
-        static BsonDocument Sum(BsonValue value) => new("$sum", value);
-        static BsonDocument SumOf(string field) => Sum("$" + field);
-
         var truncate = new BsonDocument
         {
             { "date", "$" + nameof(UsageRecord.CreatedAt) },
@@ -127,15 +126,9 @@ public sealed class UsageLedger
                     } },
                 { "cost", SumOf(nameof(UsageRecord.TotalCost)) },
                 { "share", SumOf(nameof(UsageRecord.NodeShare)) },
-                { "settled", Sum(new BsonDocument("$cond", new BsonArray
-                    { "$" + nameof(UsageRecord.SettledOnChain), "$" + nameof(UsageRecord.NodeShare), 0 })) },
-                { "cpu", SumOf(nameof(UsageRecord.CpuCost)) },
-                { "memory", SumOf(nameof(UsageRecord.MemoryCost)) },
-                { "storage", SumOf(nameof(UsageRecord.StorageCost)) },
-                { "bandwidth", SumOf(nameof(UsageRecord.BandwidthCost)) },
-                { "gpu", SumOf(nameof(UsageRecord.GpuCost)) },
-                { "replication", SumOf(nameof(UsageRecord.ReplicationCost)) }
-            })
+                { "settled", new BsonDocument("$sum", new BsonDocument("$cond", new BsonArray
+                    { "$" + nameof(UsageRecord.SettledOnChain), "$" + nameof(UsageRecord.NodeShare), 0 })) }
+            }.AddRange(SplitSums))
             .ToListAsync();
 
         return rows.Select(r => new ChargeTotal(
@@ -146,15 +139,90 @@ public sealed class UsageLedger
             Cost: r["cost"].ToDecimal(),
             NodeShare: r["share"].ToDecimal(),
             SettledNodeShare: r["settled"].ToDecimal(),
-            Split: new CostSplit
+            Split: ReadSplit(r))).ToList();
+    }
+
+    private static BsonDocument SumOf(string field) => new("$sum", "$" + field);
+
+    /// <summary>The six parts of the cost, added up per group; read back with <see cref="ReadSplit"/>.</summary>
+    private static BsonDocument SplitSums => new()
+    {
+        { "cpu", SumOf(nameof(UsageRecord.CpuCost)) },
+        { "memory", SumOf(nameof(UsageRecord.MemoryCost)) },
+        { "storage", SumOf(nameof(UsageRecord.StorageCost)) },
+        { "bandwidth", SumOf(nameof(UsageRecord.BandwidthCost)) },
+        { "gpu", SumOf(nameof(UsageRecord.GpuCost)) },
+        { "replication", SumOf(nameof(UsageRecord.ReplicationCost)) }
+    };
+
+    private static CostSplit ReadSplit(BsonValue group) => new()
+    {
+        Cpu = group["cpu"].ToDecimal(),
+        Memory = group["memory"].ToDecimal(),
+        Storage = group["storage"].ToDecimal(),
+        Bandwidth = group["bandwidth"].ToDecimal(),
+        Gpu = group["gpu"].ToDecimal(),
+        Replication = group["replication"].ToDecimal()
+    };
+
+    /// <summary>The transactions since <paramref name="from"/> that settled a user's charges, newest first, with those charges added up per kind.</summary>
+    public Task<List<TransactionTotal>> GetUserTransactionsAsync(string userId, DateTime from) =>
+        GetTransactionsAsync(Where.Eq(r => r.UserId, userId), from);
+
+    /// <summary>The same for the transactions that paid a wallet.</summary>
+    public Task<List<TransactionTotal>> GetPayeeTransactionsAsync(
+        IEnumerable<string> walletSpellings, IEnumerable<string> nodeIds, DateTime from) =>
+        GetTransactionsAsync(PaidTo(walletSpellings, nodeIds), from);
+
+    private async Task<List<TransactionTotal>> GetTransactionsAsync(
+        FilterDefinition<UsageRecord> filter, DateTime from)
+    {
+        var rows = await Records.Aggregate()
+            .Match(filter & Where.Eq(r => r.SettledOnChain, true) & Where.Nin(r => r.SettlementTxHash, [null, ""]))
+            .Group(new BsonDocument
             {
-                Cpu = r["cpu"].ToDecimal(),
-                Memory = r["memory"].ToDecimal(),
-                Storage = r["storage"].ToDecimal(),
-                Bandwidth = r["bandwidth"].ToDecimal(),
-                Gpu = r["gpu"].ToDecimal(),
-                Replication = r["replication"].ToDecimal()
-            })).ToList();
+                { "_id", new BsonDocument
+                    {
+                        { "tx", "$" + nameof(UsageRecord.SettlementTxHash) },
+                        { "kind", "$" + nameof(UsageRecord.Kind) }
+                    } },
+                { "last", new BsonDocument("$max", "$" + nameof(UsageRecord.CreatedAt)) },
+                { "cost", SumOf(nameof(UsageRecord.TotalCost)) },
+                { "share", SumOf(nameof(UsageRecord.NodeShare)) }
+            }.AddRange(SplitSums))
+            .AppendStage<BsonDocument>(new BsonDocument("$group", new BsonDocument
+            {
+                { "_id", "$_id.tx" },
+                { "last", new BsonDocument("$max", "$last") },
+                { "kinds", new BsonDocument("$push", "$$ROOT") }
+            }))
+            .AppendStage<BsonDocument>(new BsonDocument("$lookup", new BsonDocument
+            {
+                { "from", Settlements.CollectionNamespace.CollectionName },
+                { "localField", "_id" },
+                { "foreignField", "_id" },
+                { "pipeline", new BsonArray
+                    { new BsonDocument("$project", new BsonDocument(nameof(OnChainSettlement.CreatedAt), 1)) } },
+                { "as", "settlement" }
+            }))
+            .AppendStage<BsonDocument>(new BsonDocument("$set", new BsonDocument("sent",
+                new BsonDocument("$ifNull", new BsonArray
+                    { new BsonDocument("$first", "$settlement." + nameof(OnChainSettlement.CreatedAt)), BsonNull.Value }))))
+            .AppendStage<BsonDocument>(new BsonDocument("$set", new BsonDocument("order",
+                new BsonDocument("$ifNull", new BsonArray { "$sent", "$last" }))))
+            .Match(new BsonDocument("order", new BsonDocument("$gte", from)))
+            .Sort(new BsonDocument("order", -1))
+            .ToListAsync();
+
+        return rows.Select(r => new TransactionTotal(
+            TxHash: r["_id"].AsString,
+            SentAt: r["sent"].ToNullableUniversalTime(),
+            LastChargeAt: r["last"].ToUniversalTime(),
+            Kinds: r["kinds"].AsBsonArray.Select(k => new KindTotal(
+                Kind: (UsageKind)k["_id"]["kind"].ToInt32(),
+                Cost: k["cost"].ToDecimal(),
+                NodeShare: k["share"].ToDecimal(),
+                Split: ReadSplit(k))).ToList())).ToList();
     }
 
     // ── Settlement ──────────────────────────────────────────────────────────
