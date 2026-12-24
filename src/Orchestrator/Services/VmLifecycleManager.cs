@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using DeCloud.Shared.Enums;
 using Orchestrator.Models;
 using Orchestrator.Models.Payment;
@@ -124,6 +125,9 @@ public class VmLifecycleManager : IVmLifecycleManager
     private readonly IVmNotificationService _notifications;
     private readonly IServiceProvider _serviceProvider;
     private readonly ILogger<VmLifecycleManager> _logger;
+
+    // VMs whose template is being set up (SetUpTemplateAsync).
+    private readonly ConcurrentDictionary<string, byte> _templateSetups = new();
 
     // Valid state transitions. Key = current status, Value = set of allowed next statuses.
     private static readonly Dictionary<VmStatus, HashSet<VmStatus>> ValidTransitions = new()
@@ -359,10 +363,8 @@ public class VmLifecycleManager : IVmLifecycleManager
 
     /// <summary>
     /// Side effects when a VM transitions to Running:
-    ///   1. Wait for PrivateIp (polling, 30s timeout)
-    ///   2. Register with ingress (Caddy reverse proxy)
-    ///   3. Auto-allocate template ports (DirectAccess)
-    ///   4. Settle template fee (paid templates)
+    ///   1. Register with ingress (Caddy reverse proxy)
+    ///   2. Set up its template (ports and fee) once its address is known
     /// </summary>
     private async Task OnVmBecameRunningAsync(VirtualMachine vm, TransitionContext context)
     {
@@ -404,32 +406,45 @@ public class VmLifecycleManager : IVmLifecycleManager
             () => _ingressService.OnVmStartedAsync(vm.Id),
             "Ingress registration", vm.Id);
 
-        // 2. Wait for PrivateIp — required for DirectAccess port allocation only.
-        var ipReady = await WaitForPrivateIpAsync(vm.Id, TimeSpan.FromSeconds(30));
-        if (!ipReady)
+        // 2. Not awaited: the node may be waiting for the answer to its create ack,
+        // and takes no other command (such as opening a port) until it has it.
+        _ = SetUpTemplateAsync(vm.Id);
+    }
+
+    /// <summary>
+    /// Opens the ports of the VM's template and settles the template's fee, as soon
+    /// as a heartbeat has brought the VM's address. Gives up when the VM is no longer
+    /// Running; the next time it is, this starts again.
+    /// </summary>
+    private async Task SetUpTemplateAsync(string vmId)
+    {
+        if (!_templateSetups.TryAdd(vmId, 0)) return; // still waiting from before
+        try
         {
-            _logger.LogWarning(
-                "VM {VmId} is Running but PrivateIp not assigned after 30s — " +
-                "DirectAccess port allocation deferred. Ingress already registered.",
-                vm.Id);
-            return;
+            VirtualMachine? vm;
+            while (true)
+            {
+                vm = await _dataStore.GetVmAsync(vmId);
+                if (vm is not { Status: VmStatus.Running } || string.IsNullOrEmpty(vm.TemplateId)) return;
+                if (!string.IsNullOrEmpty(vm.NetworkConfig?.PrivateIp)) break;
+                await Task.Delay(TimeSpan.FromSeconds(2));
+            }
+
+            await SafeExecuteAsync(
+                () => AutoAllocateTemplatePortsAsync(vm),
+                "Template port auto-allocation", vm.Id);
+
+            await SafeExecuteAsync(
+                () => SettleTemplateFeeAsync(vm),
+                "Template fee settlement", vm.Id);
         }
-
-        // Re-read VM to get latest state (IP may have been set during polling)
-        var freshVm = await _dataStore.GetVmAsync(vm.Id);
-        if (freshVm == null) return;
-
-        // 3. Auto-allocate ports from template (requires PrivateIp for iptables DNAT rules)
-        if (!string.IsNullOrEmpty(freshVm.TemplateId))
+        catch (Exception ex)
         {
-            await SafeExecuteAsync(
-                () => AutoAllocateTemplatePortsAsync(freshVm),
-                "Template port auto-allocation", freshVm.Id);
-
-            // 4. Settle template fee
-            await SafeExecuteAsync(
-                () => SettleTemplateFeeAsync(freshVm),
-                "Template fee settlement", freshVm.Id);
+            _logger.LogError(ex, "Template setup failed for VM {VmId}", vmId);
+        }
+        finally
+        {
+            _templateSetups.TryRemove(vmId, out _);
         }
     }
 
@@ -906,45 +921,6 @@ public class VmLifecycleManager : IVmLifecycleManager
         {
             _logger.LogError(ex, "Failed to increment completions for node {NodeId}", vm.NodeId);
         }
-    }
-
-    // ════════════════════════════════════════════════════════════════════════
-    // PrivateIp Polling
-    // ════════════════════════════════════════════════════════════════════════
-
-    /// <summary>
-    /// Wait for a VM's PrivateIp to be set (arrives via heartbeat from the node).
-    /// Polls the datastore every 2 seconds up to the timeout.
-    /// </summary>
-    private async Task<bool> WaitForPrivateIpAsync(string vmId, TimeSpan timeout)
-    {
-        var deadline = DateTime.UtcNow + timeout;
-        var pollInterval = TimeSpan.FromSeconds(2);
-
-        // Check immediately (might already be set)
-        var vm = await _dataStore.GetVmAsync(vmId);
-        if (vm != null && !string.IsNullOrEmpty(vm.NetworkConfig?.PrivateIp))
-            return true;
-
-        while (DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(pollInterval);
-
-            vm = await _dataStore.GetVmAsync(vmId);
-            if (vm == null)
-            {
-                _logger.LogWarning("VM {VmId} disappeared while waiting for PrivateIp", vmId);
-                return false;
-            }
-
-            if (!string.IsNullOrEmpty(vm.NetworkConfig?.PrivateIp))
-            {
-                _logger.LogDebug("VM {VmId} PrivateIp available: {Ip}", vmId, vm.NetworkConfig.PrivateIp);
-                return true;
-            }
-        }
-
-        return false;
     }
 
     // ════════════════════════════════════════════════════════════════════════

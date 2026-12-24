@@ -998,7 +998,9 @@ public class VmService : IVmService
         vm.NodeId = selectedNode.Id;
         vm.TargetNodeId = selectedNode.Id;
         vm.Status = VmStatus.Provisioning;
-        vm.NetworkConfig.PrivateIp = GeneratePrivateIp();
+        // Only the node knows the VM's address; its heartbeats report it.
+        vm.NetworkConfig.PrivateIp = null;
+        vm.NetworkConfig.IsIpAssigned = false;
 
         // For Passthrough mode, stamp GpuVramBytes from the selected node's GPU so
         // billing uses the same per-GB-per-hour formula as Proxied mode. Only set
@@ -1373,12 +1375,6 @@ public class VmService : IVmService
         var num = RandomNumberGenerator.GetInt32(10, 100);
 
         return $"{adj}-{noun}-{verb}-{num}";
-    }
-
-    private static string GeneratePrivateIp()
-    {
-        var random = RandomNumberGenerator.GetInt32(2, 254);
-        return $"10.100.0.{random}";
     }
 
     /// <summary>

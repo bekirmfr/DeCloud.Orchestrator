@@ -2773,7 +2773,7 @@ public class NodeService : INodeService
                 {
                     // ════════════════════════════════════════════════════════════
                     // IMPORTANT: Update access info BEFORE transitioning status.
-                    // The lifecycle manager's OnVmBecameRunning polls for PrivateIp,
+                    // The lifecycle manager's SetUpTemplateAsync waits for PrivateIp,
                     // so the IP must be persisted before the transition fires.
                     // ════════════════════════════════════════════════════════════
                     if (ApplyReportedAccess(vm, reported.IsIpAssigned, reported.IpAddress,

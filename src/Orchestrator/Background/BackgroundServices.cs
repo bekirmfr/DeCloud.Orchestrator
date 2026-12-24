@@ -549,10 +549,9 @@ public class VmSchedulerService : BackgroundService
         fresh.ActiveCommandType = NodeCommandType.CreateVm;
         fresh.ActiveCommandIssuedAt = DateTime.UtcNow;
         fresh.UpdatedAt = DateTime.UtcNow;
-        // Clear stale IP/access info from the source node. WaitForPrivateIpAsync in
-        // OnVmBecameRunningAsync will immediately return true on a non-null PrivateIp,
-        // causing RegisterVmAsync to build a Caddy upstream pointing to the old host's
-        // VM IP. The correct IP arrives from the target node's first heartbeat.
+        // Clear stale IP/access info from the source node: SetUpTemplateAsync in
+        // VmLifecycleManager takes any PrivateIp for the VM's present address.
+        // The correct IP arrives from the target node's first heartbeat.
         fresh.NetworkConfig ??= new VmNetworkConfig();
         fresh.NetworkConfig.PrivateIp = null;
         fresh.NetworkConfig.IsIpAssigned = false;
