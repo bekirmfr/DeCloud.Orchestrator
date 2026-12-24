@@ -223,6 +223,7 @@ relay_vm() {
 relay_replaced() { local now; now="$(relay_vm)" && [ "$now" != "$1" ]; }
 # From outside (the NAT box's side of the lab internet) to node A's public address.
 from_internet() { docker exec "$NAT" timeout 8 bash -c "exec 3<>/dev/tcp/198.51.100.21/$1 && $2" 2>/dev/null; }
+open_ssh_port() { api POST "/api/vms/$1/direct-access/ports" '{"vmPort":22,"label":"ssh"}' | jq -er .publicPort; }
 # The SSH server of the tenant VM greets on its custom port.
 custom_port_answers() { [ "$(from_internet "$1" 'head -c 4 <&3')" = SSH- ]; }
 
@@ -330,8 +331,9 @@ cmd_up() {
 
     say "Check 5: a custom port of that VM answers on node A's public address"
     local port
-    port="$(api POST "/api/vms/$vm/direct-access/ports" '{"vmPort":22,"label":"ssh"}' | jq -r .publicPort)"
-    [ "${port:-0}" -gt 0 ] || die "no custom port was allocated"
+    # Twice: an idle node looks at its commands only every 30 s, as long as the
+    # orchestrator waits for the answer. The second time it is awake.
+    port="$(open_ssh_port "$vm" || open_ssh_port "$vm")" || die "no custom port was opened"
     wait_for 600 "the tenant VM's SSH server on 198.51.100.21:$port" custom_port_answers "$port"
     if from_internet 8080 true; then die "the relay's API (port 8080) is open to the internet"; fi
 
