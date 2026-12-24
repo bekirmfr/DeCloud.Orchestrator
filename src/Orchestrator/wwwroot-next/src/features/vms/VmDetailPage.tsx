@@ -109,8 +109,14 @@ function CopiesCard({ vm }: { vm: VmDetail }) {
           <Row k={fullCopyAt ? "Copying changes" : "Copying"} v={`${copying.copied.toLocaleString()} of ${copying.total.toLocaleString()} blocks`} />
           <Bar pct={copying.percent} color="var(--success)" />
           <div style={{ height: 8 }} />
-          <Row k="Speed" v={copying.speed} />
-          <Row k="Time left" v={copying.timeLeft} />
+          {copying.holderSilent ? (
+            <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>A node with copies can't be reached right now. This is the last known count.</p>
+          ) : (
+            <>
+              <Row k="Speed" v={copying.speed} />
+              <Row k="Time left" v={copying.timeLeft} />
+            </>
+          )}
         </>
       )}
     </Card>

@@ -8,7 +8,7 @@ export interface CopySummary {
   /** When all blocks of a version were last found on enough other nodes. Null = no full copy. */
   fullCopyAt: string | null;
   /** The newest version, while it is still being copied. */
-  copying: { copied: number; total: number; percent: number; speed: string; timeLeft: string } | null;
+  copying: { copied: number; total: number; percent: number; speed: string; timeLeft: string; holderSilent: boolean } | null;
 }
 
 /** Null: this VM keeps no copies. */
@@ -28,6 +28,7 @@ export function copySummary(
           percent: p.total > 0 ? (p.copied / p.total) * 100 : 0,
           speed: p.blocksPerMinute == null ? "measuring…" : `${Math.round(p.blocksPerMinute)} blocks/min`,
           timeLeft: timeLeft(p.total - p.copied, p.blocksPerMinute),
+          holderSilent: !!p.holderSilent,
         }
       : null,
   };

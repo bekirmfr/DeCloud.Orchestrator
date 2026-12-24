@@ -37,6 +37,12 @@ describe("copySummary", () => {
     expect(copySummary(vm({ copyProgress: progress(550, 0.4) }))!.copying).toMatchObject({ speed: "0 blocks/min", timeLeft: expect.stringMatching(/^unknown/) });
   });
 
+  it("says when the count is only the last known one", () => {
+    expect(copySummary(vm({ copyProgress: progress(2725, 20) }))!.copying?.holderSilent).toBe(false);
+    expect(copySummary(vm({ copyProgress: { ...progress(2725, null), holderSilent: true } }))!.copying)
+      .toMatchObject({ copied: 2725, holderSilent: true });
+  });
+
   it("shows no progress for a VM that is down", () => {
     expect(copySummary(vm({ status: "Error", copyProgress: progress(550, 20) }))!.copying).toBeNull();
   });
