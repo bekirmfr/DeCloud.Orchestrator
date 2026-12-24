@@ -64,3 +64,15 @@
 .stats tbody th { white-space: normal; overflow-wrap: anywhere; min-width: 130px; }
 .stats td { color: var(--text-secondary); }
 .stats td strong { color: var(--text-primary); font-weight: var(--fw-medium); }
+
+.stats-details summary { width: fit-content; color: var(--text-secondary); font-size: var(--text-sm); cursor: pointer; }
+.stats-details summary:focus-visible, .stats-details button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.stats-details > p { margin-top: var(--space-3); }
+.stats-details-bar { display: flex; align-items: center; gap: var(--space-1); margin-top: var(--space-3); }
+.stats-details-bar p { flex: 1; }
+.stats-details button { display: inline-flex; padding: 6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-secondary); cursor: pointer; }
+.stats-details button:hover { background: var(--accent-soft); color: var(--text-accent); }
+.stats-details svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.stats-details td:first-child { text-align: left; padding-left: 0; }
+.stats-details thead th { white-space: normal; vertical-align: bottom; }
+.stats-details td a { color: var(--text-accent); font-family: var(--font-mono); }

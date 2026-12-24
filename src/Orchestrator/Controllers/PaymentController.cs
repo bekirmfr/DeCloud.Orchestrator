@@ -194,6 +194,35 @@ public class PaymentController : ControllerBase
     }
 
     /// <summary>
+    /// The on-chain transactions that took money from the caller's deposit,
+    /// newest first, and what each was for.
+    /// </summary>
+    /// <param name="from">Start of the range. Default: the last 12 months.</param>
+    [HttpGet("spending/transactions")]
+    public async Task<ActionResult<ApiResponse<List<TransactionRow>>>> GetSpendingTransactions(
+        [FromQuery] DateTime? from = null)
+    {
+        return Ok(ApiResponse<List<TransactionRow>>.Ok(
+            await _statistics.GetSpendingTransactionsAsync(GetUserId(), from?.ToUniversalTime() ?? DateTime.UtcNow.AddMonths(-12))));
+    }
+
+    /// <summary>
+    /// The on-chain transactions that paid the caller's wallet, as a node
+    /// operator or template author, newest first, and what each was for.
+    /// </summary>
+    [HttpGet("earnings/transactions")]
+    public async Task<ActionResult<ApiResponse<List<TransactionRow>>>> GetEarningsTransactions(
+        [FromQuery] DateTime? from = null)
+    {
+        var wallet = User.FindFirst("wallet")?.Value;
+        if (string.IsNullOrEmpty(wallet))
+            return Unauthorized(ApiResponse<List<TransactionRow>>.Fail("UNAUTHORIZED", "No wallet claim on token."));
+
+        return Ok(ApiResponse<List<TransactionRow>>.Ok(
+            await _statistics.GetEarningsTransactionsAsync(wallet, from?.ToUniversalTime() ?? DateTime.UtcNow.AddMonths(-12))));
+    }
+
+    /// <summary>
     /// The last comparison of our settled charges with the escrow contract. It is
     /// made before every settlement run; null when none has completed yet.
     /// </summary>

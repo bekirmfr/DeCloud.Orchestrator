@@ -215,7 +215,7 @@ export function WalletPage() {
                         </Section>
                     )}
 
-                    <StatisticsSection api={api} symbol={sym} />
+                    <StatisticsSection api={api} symbol={sym} explorerTx={explorerTx} />
 
                     {bal.pendingDepositsList && bal.pendingDepositsList.length > 0 && (
                         <Section title="Pending deposits">

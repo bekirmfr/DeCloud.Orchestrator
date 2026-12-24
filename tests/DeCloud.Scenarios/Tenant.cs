@@ -254,6 +254,15 @@ public sealed class Tenant
         return body.GetProperty("data").EnumerateArray().ToList();
     }
 
+    /// <summary>The on-chain transactions behind "spending" or "earnings", newest first.</summary>
+    public async Task<List<JsonElement>> GetTransactionsAsync(string what)
+    {
+        using var api = Api();
+        var body = await ReadAsync(
+            await api.GetAsync($"/api/payment/{what}/transactions"), $"{what} transactions");
+        return body.GetProperty("data").EnumerateArray().ToList();
+    }
+
     public async Task DeleteVmAsync(string vmId)
     {
         using var api = Api();
