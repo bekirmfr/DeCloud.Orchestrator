@@ -545,8 +545,8 @@ public class DataStore
     /// </summary>
     public async Task DeleteNodeAsync(string nodeId)
     {
-        if (!ActiveNodes.TryRemove(nodeId, out _))
-            throw new Exception($"Node {nodeId} not found in active nodes");
+        // Memory holds only nodes heard from recently; a silent node is still in the database.
+        ActiveNodes.TryRemove(nodeId, out _);
 
         if (_useMongoDB)
         {
