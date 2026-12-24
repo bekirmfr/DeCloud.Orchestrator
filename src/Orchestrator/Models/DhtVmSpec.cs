@@ -21,7 +21,7 @@ public static class DhtVmSpec
         MemoryBytes = 128L * 1024 * 1024,         // 128 MB
         DiskBytes = 2L * 1024 * 1024 * 1024,      // 2 GB
         QualityTier = QualityTier.Burstable,
-        ImageId = "system-vm-1.0.0",
+        ImageId = "system-vm-1.1.0",
         ComputePointCost = 1,
     };
 

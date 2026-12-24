@@ -136,7 +136,7 @@ public static class SystemVmRoleMap
     ///
     /// Reads from the existing static spec classes so the image ID is defined
     /// in exactly one place:
-    ///   <see cref="RelayVmSpec.Basic"/>
+    ///   <see cref="RelayVmSpec.Standard"/>
     ///   <see cref="DhtVmSpec.Standard"/>
     ///   <see cref="BlockStoreVmSpec.Create"/>
     ///
@@ -145,7 +145,7 @@ public static class SystemVmRoleMap
     /// </summary>
     public static string ToBaseImageId(SystemVmRole role) => role switch
     {
-        SystemVmRole.Relay => RelayVmSpec.Basic.ImageId,
+        SystemVmRole.Relay => RelayVmSpec.Standard.ImageId,
         SystemVmRole.Dht => DhtVmSpec.Standard.ImageId,
         SystemVmRole.BlockStore => BlockStoreVmSpec.Create(0).ImageId,
         _ => throw new ArgumentOutOfRangeException(

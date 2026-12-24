@@ -3,64 +3,22 @@ using DeCloud.Shared.Enums;
 namespace Orchestrator.Models;
 
 /// <summary>
-/// Standard specification for relay VMs
+/// Standard specification for relay system VMs.
 /// </summary>
 public static class RelayVmSpec
 {
     /// <summary>
-    /// Basic relay VM resource allocation
-    /// </summary>
-    public static VmSpec Basic => new()
-    {
-        VirtualCpuCores = 1,
-        MemoryBytes = 1024L * 1024 * 1024,
-        DiskBytes = 5L * 1024 * 1024 * 1024,
-        QualityTier = QualityTier.Burstable,
-        ImageId = "debian-12",
-        ComputePointCost = 1, // Minimal cost
-        MaxConnections = 20,
-    };
-
-    /// <summary>
-    /// Standard relay VM resource allocation
+    /// With 50 nodes and their 100 system VMs connected, about 80 of the 128 MB
+    /// stay free. GOMEMLIMIT (64 MiB, in SystemVmTemplateSeeder) keeps the program
+    /// inside this limit.
     /// </summary>
     public static VmSpec Standard => new()
     {
         VirtualCpuCores = 1,
-        MemoryBytes = 2L * 1024 * 1024 * 1024,
-        DiskBytes = 6L * 1024 * 1024 * 1024,
-        QualityTier = QualityTier.Balanced,
-        ImageId = "debian-12",
-        ComputePointCost = 2, // Minimal cost
-        MaxConnections = 40,
+        MemoryBytes = 128L * 1024 * 1024,         // 128 MB
+        DiskBytes = 2L * 1024 * 1024 * 1024,      // 2 GB
+        QualityTier = QualityTier.Burstable,
+        ImageId = "system-vm-1.1.0",
+        ComputePointCost = 1,
     };
-
-    /// <summary>
-    /// High-capacity relay for busy regions
-    /// </summary>
-    public static VmSpec High => new()
-    {
-        VirtualCpuCores = 2,
-        MemoryBytes = 3L * 1024 * 1024 * 1024,
-        DiskBytes = 7L * 1024 * 1024 * 1024,
-        QualityTier = QualityTier.Balanced,
-        ImageId = "debian-12",
-        ComputePointCost = 4,
-        MaxConnections = 80,
-    };
-
-    /// <summary>
-    /// Optimized for premium relay workloads.
-    /// </summary>
-    public static VmSpec Premium => new()
-    {
-        VirtualCpuCores = 2,
-        MemoryBytes = 4L * 1024 * 1024 * 1024,
-        DiskBytes = 8L * 1024 * 1024 * 1024,
-        QualityTier = QualityTier.Standard, // Upgraded tier
-        ImageId = "debian-12",
-        ComputePointCost = 13,
-        MaxConnections = 100,
-    };
-
 }
