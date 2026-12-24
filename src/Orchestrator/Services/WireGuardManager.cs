@@ -29,10 +29,6 @@ public interface IWireGuardManager
     /// </summary>
     Task<bool> RemoveRelayPeerAsync(string relayPublicKey, CancellationToken ct = default);
 
-    /// <summary>
-    /// Add orchestrator as peer to relay VM via relay management API
-    /// </summary>
-    Task<bool> RegisterWithRelayAsync(Node relayNode, string cgnatNodeId, string tunnelIp, CancellationToken ct = default);
     Task<bool> HasRelayPeerAsync(Node relayNode, CancellationToken ct = default);
     Task<string> DerivePublicKeyAsync(string privateKey, CancellationToken ct);
     string? ExtractPrivateKeyFromConfig(string wgConfig);
@@ -52,7 +48,6 @@ public class WireGuardManager : IWireGuardManager
     private const string INTERFACE_NAME = "wg-relay-client";
     private const string PRIVATE_KEY_PATH = "/etc/wireguard/orchestrator-private.key";
     private const string PUBLIC_KEY_PATH = "/etc/wireguard/orchestrator-public.key";
-    private const string TUNNEL_IP = "10.20.0.1";
 
     private readonly ILogger<WireGuardManager> _logger;
     private readonly IHttpClientFactory _httpClientFactory;
@@ -245,64 +240,6 @@ public class WireGuardManager : IWireGuardManager
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error removing relay peer");
-            return false;
-        }
-    }
-
-    public async Task<bool> RegisterWithRelayAsync(
-        Node relayNode,
-        string cgnatNodeId,
-        string tunnelIp,
-        CancellationToken ct = default)
-    {
-        try
-        {
-            var orchestratorPublicKey = await GetOrchestratorPublicKeyAsync(ct);
-
-            // Call relay VM's management API to add orchestrator as peer
-            var client = _httpClientFactory.CreateClient();
-            client.Timeout = TimeSpan.FromSeconds(10);
-
-            var relayApiUrl = $"http://{relayNode.PublicIp}:8080/api/relay/add-peer";
-
-            var payload = new
-            {
-                public_key = orchestratorPublicKey,
-                tunnel_ip = TUNNEL_IP,
-                description = "orchestrator"
-            };
-
-            var content = new StringContent(
-                JsonSerializer.Serialize(payload),
-                Encoding.UTF8,
-                "application/json");
-
-            _logger.LogInformation(
-                "Registering orchestrator with relay {RelayId} at {ApiUrl}",
-                relayNode.Id, relayApiUrl);
-
-            var response = await client.PostAsync(relayApiUrl, content, ct);
-
-            if (!response.IsSuccessStatusCode)
-            {
-                var error = await response.Content.ReadAsStringAsync(ct);
-                _logger.LogWarning(
-                    "Failed to register with relay {RelayId}: HTTP {Status} - {Error}",
-                    relayNode.Id, response.StatusCode, error);
-                return false;
-            }
-
-            _logger.LogInformation(
-                "✓ Registered orchestrator with relay {RelayId}",
-                relayNode.Id);
-
-            return true;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex,
-                "Error registering orchestrator with relay {RelayId}",
-                relayNode.Id);
             return false;
         }
     }
@@ -642,16 +579,21 @@ public class WireGuardManager : IWireGuardManager
 
     /// <summary>
     /// Call a relay's add-relay-peer endpoint to add another relay as its peer.
+    /// The relay's API is only reachable through the tunnel, and needs its token.
     /// </summary>
     private async Task<bool> CallAddRelayPeerAsync(
         Node targetRelay, Node peerRelay, CancellationToken ct)
     {
         try
         {
-            var client = _httpClientFactory.CreateClient();
+            var client = _httpClientFactory.CreateClient("RelayApi");
             client.Timeout = TimeSpan.FromSeconds(10);
+            client.DefaultRequestHeaders.Authorization =
+                new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",
+                    targetRelay.SystemVmObligations
+                        .FirstOrDefault(o => o.Role == SystemVmRole.Relay)?.AuthToken ?? string.Empty);
 
-            var apiUrl = $"http://{targetRelay.PublicIp}:8080/api/relay/add-relay-peer";
+            var apiUrl = $"http://{targetRelay.RelayInfo!.TunnelIp}:8080/api/relay/add-relay-peer";
 
             var payload = new
             {
