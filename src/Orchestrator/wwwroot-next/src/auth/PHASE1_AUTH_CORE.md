@@ -41,8 +41,8 @@ The recommended order was: pure tests → `walletCrypto` → `siwe` → `walletS
 - **`as never` casts** at the AppKit boundary (`siwe.ts`, `walletState.ts`) — tighten
   to the real `@reown/appkit` types as a hardening pass.
 - **`npm run gen:api`** → `schema.d.ts`; reconcile `AuthUser`/`SessionResponse`/`NonceResponse`.
-- **`EXPECTED_CHAIN_ID`** is env-wired (`VITE_EXPECTED_CHAIN_ID`); set it per environment
-  (dev Amoy 80002 / prod mainnet 137) to match the backend `Payment:ChainId`.
+- ~~`EXPECTED_CHAIN_ID` build setting~~ gone (2026-12-24): `NetworkGate` reads the chain from
+  the server (`GET /api/payment/deposit-info`) and hands it to `AuthProvider`.
 6. Only then does Phase 2 (the shell + first migrated page) consume `useAuth()`.
 
 ## Add these dev deps (test-first)

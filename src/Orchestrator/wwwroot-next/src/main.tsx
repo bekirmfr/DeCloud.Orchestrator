@@ -12,6 +12,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "react-router-dom";
 import { AuthProvider } from "./auth/AuthProvider";
+import { NetworkGate } from "./app/gates/NetworkGate";
 import { HubProvider } from "./realtime/HubProvider";
 import { router } from "./app/routes";
 
@@ -26,16 +27,21 @@ const queryClient = new QueryClient({
 const el = document.getElementById("root");
 if (!el) throw new Error("#root not found");
 
-// Provider order: QueryClient (features use useQuery) > Auth (routes read useAuth)
+// Provider order: QueryClient (features use useQuery) > Network (which chain, from
+// the server) > Auth (routes read useAuth)
 // > Hub (one SignalR connection, needs auth + query cache) > Router.
 createRoot(el).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
-      <AuthProvider>
-        <HubProvider>
-          <RouterProvider router={router} />
-        </HubProvider>
-      </AuthProvider>
+      <NetworkGate>
+        {(network) => (
+          <AuthProvider network={network}>
+            <HubProvider>
+              <RouterProvider router={router} />
+            </HubProvider>
+          </AuthProvider>
+        )}
+      </NetworkGate>
     </QueryClientProvider>
   </React.StrictMode>
 );

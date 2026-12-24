@@ -6,7 +6,8 @@ import type { AuthUser } from "./types";
 
 export interface DecloudSiweDeps {
     orchestratorUrl: string; // "" when same-origin (/app)
-    getChainId: () => number;
+    /** The chain the server runs on. The session is bound to it, not to the wallet's chain. */
+    chainId: number;
     onAuthenticated: (accessToken: string, user: AuthUser) => void; // → sessionMachine AUTH_SUCCESS
     onSignOut?: () => void; // → sessionMachine SIGN_OUT
     /**
@@ -24,7 +25,7 @@ export function parseAddressFromSiwe(message: string): string | null {
     return m ? m[0] : null;
 }
 
-export function createDecloudSiweConfig({ orchestratorUrl, getChainId, onAuthenticated, onSignOut, getCurrentSession }: DecloudSiweDeps) {
+export function createDecloudSiweConfig({ orchestratorUrl, chainId, onAuthenticated, onSignOut, getCurrentSession }: DecloudSiweDeps) {
     const url = (path: string) => `${orchestratorUrl}${path}`;
     const json = (extra?: RequestInit): RequestInit => ({
         credentials: "include",
@@ -36,13 +37,16 @@ export function createDecloudSiweConfig({ orchestratorUrl, getChainId, onAuthent
         getMessageParams: async () => ({
             domain: window.location.host,
             uri: window.location.origin,
-            chains: [getChainId()],
+            chains: [chainId],
             statement: "Sign in to DeCloud. This request will not trigger a transaction or cost any gas.",
         }),
 
         // AppKit passes the SIWE params + address; formatMessage builds the exact string.
+        // AppKit's address is `did:pkh:eip155:<the wallet's chain>:0x…`, and formatMessage
+        // takes the message's Chain ID from it. The server accepts only its own chain, and
+        // signing a message does not depend on the wallet's chain, so name the server's.
         createMessage: ({ address, ...args }: SIWECreateMessageArgs) =>
-            formatMessage(args as never, address),
+            formatMessage(args as never, `did:pkh:eip155:${chainId}:${parseAddressFromSiwe(address)}`),
 
         getNonce: async () => {
             const res = await fetch(url("/api/auth/nonce"), json());
