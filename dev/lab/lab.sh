@@ -215,6 +215,16 @@ pushed_commands() { docker exec "$NODE_B" grep -c 'Received pushed command' /var
 pushed_more_than() { [ "$(pushed_commands)" -gt "$1" ]; }
 no_handshake() { ! handshake "$1" "$2"; }
 unreachable() { ! agent_answers "$1"; }
+# The id of node A's relay VM, which is also its name in libvirt.
+relay_vm() {
+    docker exec "$NODE_A" curl -fsS -m 5 http://127.0.0.1:5100/api/vms 2>/dev/null \
+        | jq -er '[.[] | select(.spec.role == "Relay") | .vmId][0]'
+}
+relay_replaced() { local now; now="$(relay_vm)" && [ "$now" != "$1" ]; }
+# From outside (the NAT box's side of the lab internet) to node A's public address.
+from_internet() { docker exec "$NAT" timeout 8 bash -c "exec 3<>/dev/tcp/198.51.100.21/$1 && $2" 2>/dev/null; }
+# The SSH server of the tenant VM greets on its custom port.
+custom_port_answers() { [ "$(from_internet "$1" 'head -c 4 <&3')" = SSH- ]; }
 
 cmd_logs() {
     for c in "$NODE_A" "$NODE_B"; do
@@ -318,6 +328,13 @@ cmd_up() {
     pushed_more_than "$before" || die "node B got no command pushed through the tunnel"
     docker exec "$NODE_B" virsh domstate "$vm" | grep -q running || die "node B's libvirt does not run VM $vm"
 
+    say "Check 5: a custom port of that VM answers on node A's public address"
+    local port
+    port="$(api POST "/api/vms/$vm/direct-access/ports" '{"vmPort":22,"label":"ssh"}' | jq -r .publicPort)"
+    [ "${port:-0}" -gt 0 ] || die "no custom port was allocated"
+    wait_for 600 "the tenant VM's SSH server on 198.51.100.21:$port" custom_port_answers "$port"
+    if from_internet 8080 true; then die "the relay's API (port 8080) is open to the internet"; fi
+
     say "Check 6: losing the relay (node A cut off from the lab internet)"
     docker network disconnect "$NET_INTERNET" "$NODE_A"
     wait_for 600 "node B's tunnel to lose its relay" no_handshake "$NODE_B" wg-relay
@@ -333,12 +350,24 @@ cmd_up() {
     docker network connect --ip 198.51.100.21 "$NET_INTERNET" "$NODE_A"
     wait_for 900 "node B's tunnel to handshake again" handshake "$NODE_B" wg-relay
     wait_for 300 "the orchestrator to reach node B at $tip again" agent_answers "$tip"
+    wait_for 120 "the custom port to answer again" custom_port_answers "$port"
+
+    # A new relay VM: another address, and nothing known of the old one. Port
+    # 5443 is the way of web addresses and custom domains (Caddy goes there).
+    say "Check 7: the relay VM is replaced"
+    local old_relay; old_relay="$(relay_vm)" || die "node A reports no relay VM"
+    docker exec "$NODE_A" virsh destroy "$old_relay" >/dev/null
+    wait_for 1800 "a new relay VM on node A" relay_replaced "$old_relay"
+    wait_for 600 "the orchestrator to reach node B at $tip through the new relay" agent_answers "$tip"
+    wait_for 120 "the custom port to answer through the new relay" custom_port_answers "$port"
+    if from_internet 8080 true; then die "the new relay's API (port 8080) is open to the internet"; fi
+
     before="$(pushed_commands)"
     api DELETE "/api/vms/$vm" >/dev/null || die "deleting the tenant VM failed"
     wait_for 600 "tenant VM $vm to be deleted" vm_is "$vm" 9
     pushed_more_than "$before" || die "after the outage, node B got no command pushed through the tunnel"
 
-    say "GO: relay on node A; node B behind CGNAT reachable only through it (tunnel IP $tip); a tenant VM ran there; the tunnel survived losing the relay"
+    say "GO: relay on node A; node B behind CGNAT reachable only through it (tunnel IP $tip); a tenant VM ran there; the tunnel and its custom port survived losing and replacing the relay"
 }
 
 case "${1:-up}" in
