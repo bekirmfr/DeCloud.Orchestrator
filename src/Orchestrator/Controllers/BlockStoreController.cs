@@ -17,6 +17,7 @@ namespace Orchestrator.Controllers;
 ///
 /// Endpoints:
 ///   POST /api/blockstore/join      — register peer ID, get bootstrap peers (REAL)
+///   GET  /api/blockstore/guests  — whom block stores may connect to
 ///   POST /api/blockstore/announce  — batch announce/withdraw CIDs (REAL)
 ///   GET  /api/blockstore/locate/{cid}  — find nodes with a block (STUB — Phase D: DHT query)
 ///   POST /api/blockstore/manifest      — register VM manifest from lazysync (STUB — Phase D)
@@ -204,6 +205,33 @@ public class BlockStoreController : ControllerBase
             bootstrapPeers,
             peerIdRegistered = request.PeerId,
         });
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    // GET /api/blockstore/guests
+    // ════════════════════════════════════════════════════════════════════════
+
+    /// <summary>
+    /// Tells a block store whom it may connect to: the identities issued to all BlockStore
+    /// and DHT VMs. Same proof as for joining.
+    /// </summary>
+    [HttpGet("guests")]
+    public async Task<IActionResult> Guests(
+        [FromQuery] string? nodeId,
+        [FromQuery] string? vmId,
+        [FromHeader(Name = "X-BlockStore-Token")] string? token)
+    {
+        var secret = string.IsNullOrEmpty(nodeId)
+            ? null
+            : (await _dataStore.GetNodeAsync(nodeId))?.SystemVmObligations
+                .FirstOrDefault(o => o.Role == SystemVmRole.BlockStore)?.AuthToken;
+
+        // One answer for every reason, so nobody learns which nodes exist.
+        if (string.IsNullOrEmpty(token) || string.IsNullOrEmpty(secret) ||
+            !BlockStoreService.VerifyJoinToken(token, secret, nodeId!, vmId ?? string.Empty))
+            return Unauthorized();
+
+        return Ok(new { peerIds = await _blockStoreService.GetGuestListAsync() });
     }
 
     // ════════════════════════════════════════════════════════════════════════

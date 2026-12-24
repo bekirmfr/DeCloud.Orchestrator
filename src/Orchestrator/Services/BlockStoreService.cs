@@ -4,6 +4,9 @@ using Orchestrator.Services;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using DeCloud.Shared.Json;
+using DeCloud.Shared.Models;
 
 namespace Orchestrator.Services;
 
@@ -181,6 +184,12 @@ public interface IBlockStoreService
 {
     Task<List<string>> GetBootstrapPeersAsync(string? excludeNodeId = null);
 
+    /// <summary>
+    /// The libp2p identities issued to the BlockStore and DHT VMs of all registered nodes,
+    /// also of those that are offline now. Block stores connect to nobody else.
+    /// </summary>
+    Task<List<string>> GetGuestListAsync();
+
     // CID index (secondary index — DHT is primary source of truth)
     void IndexCids(string nodeId, IEnumerable<string> cids);
     void UnindexCids(string nodeId, IEnumerable<string> cids);
@@ -244,6 +253,26 @@ public class BlockStoreService : IBlockStoreService
     {
         var nodes = await _dataStore.GetAllNodesAsync();
         return CollectBootstrapPeers(nodes, excludeNodeId);
+    }
+
+    public async Task<List<string>> GetGuestListAsync() =>
+        (await _dataStore.GetAllNodesAsync())
+            .SelectMany(n => new[] { IssuedPeerId(n, SystemVmRole.BlockStore), IssuedPeerId(n, SystemVmRole.Dht) })
+            .OfType<string>()
+            .ToList();
+
+    /// <summary>The libp2p identity issued to a node's BlockStore or DHT VM, null if none is.</summary>
+    public static string? IssuedPeerId(Node node, SystemVmRole role)
+    {
+        var state = node.SystemVmObligations.FirstOrDefault(o => o.Role == role)?.StateJson;
+        if (string.IsNullOrEmpty(state)) return null;
+        var peerId = role switch
+        {
+            SystemVmRole.BlockStore => JsonSerializer.Deserialize<BlockStoreObligationState>(state, JsonOptions.Wire)?.PeerId,
+            SystemVmRole.Dht => JsonSerializer.Deserialize<DhtObligationState>(state, JsonOptions.Wire)?.PeerId,
+            _ => null,
+        };
+        return string.IsNullOrEmpty(peerId) ? null : peerId;
     }
 
     private static List<string> CollectBootstrapPeers(IEnumerable<Node> nodes, string? excludeNodeId)

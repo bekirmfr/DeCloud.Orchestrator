@@ -1,4 +1,7 @@
+using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using DeCloud.Shared.Contracts;
 using DeCloud.Shared.Models;
@@ -54,6 +57,68 @@ public sealed class BlockStoreShareTests
         await Tenant.ReadAsync(
             await api.PostAsJsonAsync($"/api/nodes/{nodeId}/deregister", new { reason = "scenario test" }),
             "deregister");
+    }
+
+    /// <summary>
+    /// Block stores connect only to identities on this list, so it must hold those of every
+    /// registered node, and go only to a store that proves it is one.
+    /// </summary>
+    [Fact]
+    public async Task Only_block_stores_get_the_guest_list_and_only_registered_nodes_are_on_it()
+    {
+        var inventory = new HardwareInventory
+        {
+            Cpu = new CpuInfo { PhysicalCores = 4, LogicalCores = 8, BenchmarkScore = 2000 },
+            Memory = new MemoryInfo { TotalBytes = 16 * Gb },
+            Storage = [new StorageInfo { DevicePath = "/dev/sda", MountPoint = "/", TotalBytes = 1000 * Gb }],
+        };
+        var (first, firstToken) = await new Operator(_stack).RegisterAsync();
+        var (second, secondToken) = await new Operator(_stack).RegisterAsync();
+        using var firstApi = _stack.NewClient(firstToken);
+        using var secondApi = _stack.NewClient(secondToken);
+        (await firstApi.PostAsJsonAsync("/api/nodes/me/evaluate", inventory)).EnsureSuccessStatusCode();
+        (await secondApi.PostAsJsonAsync("/api/nodes/me/evaluate", inventory)).EnsureSuccessStatusCode();
+        var store = await StateAsync(firstApi);
+        var other = await StateAsync(secondApi);
+        var otherDht = (await secondApi.GetFromJsonAsync<DhtObligationState>(
+            "/api/nodes/me/obligations/dht/state", Stack.Json))!;
+
+        var guests = await GuestsAsync(first, Proof(store.AuthToken, first));
+        Assert.Contains(store.PeerId, guests!);
+        Assert.Contains(other.PeerId, guests!);
+        Assert.Contains(otherDht.PeerId, guests!);
+
+        Assert.Null(await GuestsAsync(first, null));
+        Assert.Null(await GuestsAsync(first, Proof(other.AuthToken, first)));
+        Assert.Null(await GuestsAsync(second, Proof(store.AuthToken, first)));
+        Assert.Null(await GuestsAsync("no-such-node", Proof(store.AuthToken, "no-such-node")));
+
+        await Tenant.ReadAsync(
+            await secondApi.PostAsJsonAsync($"/api/nodes/{second}/deregister", new { reason = "scenario test" }), "deregister");
+        guests = await GuestsAsync(first, Proof(store.AuthToken, first));
+        Assert.Contains(store.PeerId, guests!);
+        Assert.DoesNotContain(other.PeerId, guests!);
+        Assert.DoesNotContain(otherDht.PeerId, guests!);
+
+        await Tenant.ReadAsync(
+            await firstApi.PostAsJsonAsync($"/api/nodes/{first}/deregister", new { reason = "scenario test" }), "deregister");
+    }
+
+    private static string Proof(string secret, string nodeId) => Convert.ToBase64String(
+        HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes($"{nodeId}:vm-of-the-store")));
+
+    /// <summary>The list, or null if it was refused.</summary>
+    private async Task<List<string>?> GuestsAsync(string nodeId, string? proof)
+    {
+        using var api = _stack.NewClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            $"/api/blockstore/guests?nodeId={nodeId}&vmId=vm-of-the-store");
+        if (proof != null) request.Headers.Add("X-BlockStore-Token", proof);
+        using var response = await api.SendAsync(request);
+        if (response.StatusCode == HttpStatusCode.Unauthorized) return null;
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<JsonElement>())
+            .GetProperty("peerIds").EnumerateArray().Select(id => id.GetString()!).ToList();
     }
 
     private static async Task AllocateStorageAsync(HttpClient api, string nodeId, double share)
