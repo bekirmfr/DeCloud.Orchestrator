@@ -518,8 +518,9 @@ with caveats.
 **Structural lesson for anything build-time-configured going forward:** a client constant with
 a *plausible-looking wrong default* (`|| 137`) is worse than one that fails loudly, because it
 produces a working-looking app pointed at the wrong target rather than an error at build time.
-The durable fix — not yet done — is fetching the chain ID from the backend (which already
-knows it) rather than duplicating a deployment fact into a client build constant at all.
+The durable fix, **done 2026-12-24**: the app reads the chain from the backend
+(`GET /api/payment/deposit-info`, `app/gates/NetworkGate.tsx`) before anything starts, and
+there is no client constant and no default.
 
 ---
 
@@ -632,7 +633,7 @@ From DESIGN §8, restated as the finish line: a feature or shared-component chan
 - **`window.copyToClipboard` assigned twice — GONE (2026-12-22)** with the modules that used it.
 - **Three enums serialize numeric despite the global string converter** (`VmStatus`/`VmPowerState`/`VmAction`) — client-tolerant now (`vmStatus.ts`); real fix has a blast radius into the legacy NodeAgent dashboard's integer-keyed lookup table, not yet scoped. **Blast radius re-measured 2026-07-25 and it is smaller than assumed, for two reasons.** (a) `VmNotificationService` hand-builds its SignalR payloads with `status.ToString()`, so the push path already sends names and is unaffected by adding the attribute — only the REST path changes. (b) A suspected *second* integer-keyed consumer, `wwwroot/src/status-helpers.js`, turned out to be dead code orphaned by the dashboard/VM-list retirements (see the 2026-07-25 journal entry); once deleted, the NodeAgent dashboard is the only consumer, as originally stated.
 - **`MinimumSpec`/`RecommendedSpec` can't express "unconstrained"** (non-nullable `VmSpec`); at least one existing template ("Neko") recommends a tier below its own floor as a consequence.
-- **Chain ID is a client build constant with a silently-wrong-looking-right fallback** — should be served by the backend instead. See IMPLEMENTATION §6.11.
+- **Chain ID as a client build constant — RESOLVED (2026-12-24).** The app takes it from the server (`NetworkGate`). See §6.11 and the journal.
 - **Two independent SIWE/connect configs — RESOLVED (2026-12-22).** Only the app signs people in now. (`sign.html` signs node authorizations, not logins.)
 - **`eslint-plugin-react-hooks` — RESOLVED (2026-07-25), superseding the earlier "not yet run or wired" wording.** Installed, passing, and gating the Release build: `"build": "eslint . && tsc -b && vite build"`, and `BuildFrontendNext` runs `npm run build`, so a `rules-of-hooks` violation now fails `dotnet build -c Release` rather than reaching production. **The `exhaustive-deps` residual is closed too: a standalone `npm run lint` reports 0 errors and 0 warnings across 45 files.** The file count matters and was checked deliberately (`npx eslint . -f json`, count `filePath` entries): a lint that matches *zero* files prints exactly the same clean output as one that matches all of them, so "no output" is only evidence once you know something was actually examined. 45 is consistent with the app's `.ts`/`.tsx` count. Net: the effects were written carefully enough to have nothing to report, and the gate is armed for the next ones that aren't.
 - **Error boundary shipped** (`RouteError.tsx` on the `/app` root route) — a `React Router` `errorElement`; catches render-time throws and unmatched routes with a styled page instead of the router's raw developer fallback. **Not yet wired to any error-reporting service** — deliberately, since none exists; a `console.error` is the current ceiling.
@@ -656,6 +657,8 @@ From DESIGN §8, restated as the finish line: a feature or shared-component chan
 
 > Entry template:
 > **`YYYY-MM-DD` · Phase N · <author>** — what changed / decided / learned; any status-dashboard update; any new blocker.
+
+**`2026-12-24` · Auth · —** — **The app takes its network from the server.** `NetworkGate` (outermost, around `AuthProvider`) reads `chainId` from the public `deposit-info` endpoint; no answer or an unknown chain shows a plain screen with *Try again*, never a guess. `EXPECTED_CHAIN_ID`, its fallback to 137 and `VITE_EXPECTED_CHAIN_ID` are gone. **Why it mattered for mainnet:** with the server on 137 and the old build, AppKit moved every connecting wallet to Amoy and the server refused every sign-in. **Also fixed:** the sign-in message named the wallet's chain, so a wallet that had moved to another chain could sign and be refused; it now names the server's (`siwe.ts`). **Tried and dropped:** giving AppKit only the server's network. AppKit then covers the page with a switch window that can't be closed when a signed-in user's wallet changes chain, and asks for a new signature on reload. Checked in headless Chromium with a simulated wallet and API.
 
 **`2026-12-22` · Public pages · —** — **Terms, abuse report and node authorization have the new look.** They stay standalone because they must be readable without signing in. They share `wwwroot/src/public.css` with the landing, and follow the app's light or dark choice (`public/theme.js`). `tos.html` and `report.html` moved out of `public/` and are now entries in `vite.config.js`; addresses are unchanged. The old `wwwroot/design-tokens.css` and the Google Fonts link are gone. Checked in headless Chromium: the terms hash check (match and mismatch), sending a report, and signing with a test wallet through AppKit.
 

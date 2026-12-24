@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import type { AppKitNetwork } from "@reown/appkit/networks";
 import type { AuthUser, DerivedStatus, SessionState, WalletState } from "./types";
-import { EXPECTED_CHAIN_ID } from "./types";
 import { deriveStatus } from "./deriveStatus";
 import { sessionReducer, performRefresh } from "./sessionMachine";
 import { tokenStore } from "./tokenStore";
@@ -48,7 +48,9 @@ function mapUser(raw: any): AuthUser {
     };
 }
 
-export function AuthProvider({ children }: { children: ReactNode }) {
+/** `network` is the one the server runs on (NetworkGate). It is fixed for the life of the page. */
+export function AuthProvider({ network, children }: { network: AppKitNetwork; children: ReactNode }) {
+    const expectedChainId = Number(network.id);
     const [session, dispatch] = useReducer(sessionReducer, { kind: "anonymous" } as SessionState);
     const [wallet, setWallet] = useState<WalletState>({ kind: "disconnected" });
     const adapterRef = useRef<WalletAdapter | null>(null);
@@ -114,11 +116,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!adapterRef.current) {
             const siweConfig = createDecloudSiweConfig({
                 orchestratorUrl: ORCHESTRATOR_URL,
-                // Lazy: reads the adapter after it's assigned (breaks the config↔adapter cycle).
-                getChainId: () => {
-                    const w = adapterRef.current?.getState();
-                    return w && w.kind === "connected" ? w.chainId : EXPECTED_CHAIN_ID;
-                },
+                chainId: expectedChainId,
                 // Fresh sign-in completion (AppKit SIWE verifyMessage → here).
                 onAuthenticated: (accessToken: string, user: any) => {
                     const u = mapUser(user);
@@ -140,7 +138,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                     const w = adapterRef.current?.getState();
                     return {
                         address,
-                        chainId: w && w.kind === "connected" ? w.chainId : EXPECTED_CHAIN_ID,
+                        chainId: w && w.kind === "connected" ? w.chainId : expectedChainId,
                     };
                 },
                 onSignOut: () => {
@@ -168,7 +166,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 });
             }
 
-            adapterRef.current = createWalletAdapter(siweConfig);
+            adapterRef.current = createWalletAdapter(siweConfig, network);
         }
 
         // (Re)subscribe every run — StrictMode-safe.
@@ -178,7 +176,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    const status = useMemo(() => deriveStatus(wallet, session, EXPECTED_CHAIN_ID), [wallet, session]);
+    const status = useMemo(() => deriveStatus(wallet, session, expectedChainId), [wallet, session, expectedChainId]);
 
     const value: AuthContextValue = {
         wallet,
@@ -196,7 +194,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             tokenStore.clear();
             dispatch({ type: "SIGN_OUT" });
         },
-        switchToExpectedChain: () => adapterRef.current!.switchChain(EXPECTED_CHAIN_ID),
+        switchToExpectedChain: () => adapterRef.current!.switchChain(expectedChainId),
         signMessage: (message: string) => adapterRef.current!.signMessage(message),
         getSigner: () => adapterRef.current!.getSigner(),
     };

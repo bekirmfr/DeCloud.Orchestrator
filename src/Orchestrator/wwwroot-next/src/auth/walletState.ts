@@ -3,10 +3,9 @@
 // session-restore where no fresh connect happened — mirrors app.js getReadySigner).
 import { createAppKit } from "@reown/appkit";
 import { EthersAdapter } from "@reown/appkit-adapter-ethers";
-import { polygonAmoy, polygon, mainnet, arbitrum } from "@reown/appkit/networks";
+import { polygonAmoy, polygon, mainnet, arbitrum, type AppKitNetwork } from "@reown/appkit/networks";
 import { BrowserProvider, type Signer } from "ethers";
 import type { WalletState } from "./types";
-import { EXPECTED_CHAIN_ID } from "./types";
 
 const PROJECT_ID =
     (import.meta.env.VITE_WALLETCONNECT_PROJECT_ID as string) || "708cede4d366aa77aead71dbc67d8ae5";
@@ -29,10 +28,13 @@ export interface WalletAdapter {
     getSigner(): Promise<Signer>;
 }
 
-export function createWalletAdapter(siweConfig: unknown): WalletAdapter {
+export function createWalletAdapter(siweConfig: unknown, network: AppKitNetwork): WalletAdapter {
     const modal = createAppKit({
         adapters: [new EthersAdapter()],
-        networks: [polygonAmoy, polygon, mainnet, arbitrum],
+        // The server's network first: AppKit moves a connecting wallet to it. The others are
+        // listed so that a signed-in user whose wallet changes chain keeps the app and our
+        // banner; AppKit covers the page with its own switch window on a chain it isn't given.
+        networks: [network, ...[polygonAmoy, polygon, mainnet, arbitrum].filter((n) => n.id !== network.id)],
         projectId: PROJECT_ID,
         metadata,
         siweConfig: siweConfig as never,
@@ -45,9 +47,9 @@ export function createWalletAdapter(siweConfig: unknown): WalletAdapter {
 
     const chainId = (): number => {
         try {
-            return Number((modal as any).getChainId?.()) || EXPECTED_CHAIN_ID;
+            return Number((modal as any).getChainId?.()) || Number(network.id);
         } catch {
-            return EXPECTED_CHAIN_ID;
+            return Number(network.id);
         }
     };
 

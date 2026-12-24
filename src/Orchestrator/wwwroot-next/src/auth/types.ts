@@ -50,9 +50,3 @@ export type DerivedStatus =
   | "WRONG_NETWORK" // authed, but wrong chain — blocks fund/escrow only
   | "ADDRESS_MISMATCH" // wallet address ≠ session address — fail closed, re-auth as new address
   | "UNCERTAIN"; // last-known session, unverifiable — keep showing, degraded, retry
-
-/** The chain the app transacts on. Set `VITE_EXPECTED_CHAIN_ID` per environment
- *  to match the backend's `Payment:ChainId` (Polygon mainnet = 137, Amoy testnet
- *  = 80002). Falls back to 137. The pure `deriveStatus` takes this as a parameter,
- *  so tests are unaffected; this constant only sets the runtime default. */
-export const EXPECTED_CHAIN_ID = Number(import.meta.env.VITE_EXPECTED_CHAIN_ID) || 137;
