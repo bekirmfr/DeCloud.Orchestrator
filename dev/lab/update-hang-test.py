@@ -48,7 +48,11 @@ write_files:
 runcmd:
   # Only this test decides when the update runs. The relay keeps its timers.
   - systemctl stop apt-daily.timer apt-daily-upgrade.timer
-  - systemctl start apt-daily.service
+  # Run directly: starting apt-daily.service from here waited forever.
+  - echo DOWNLOAD-START > /dev/ttyS0
+  - |
+    timeout 600 /usr/lib/apt/apt.systemd.daily update
+    echo "DOWNLOAD-EXIT $? $(ls /var/cache/apt/archives/*.deb | wc -l) packages" > /dev/ttyS0
   - systemctl daemon-reexec
   - systemctl enable --now note.service go.service
   - echo SETUP-DONE > /dev/ttyS0
@@ -85,6 +89,7 @@ end = time.time() + 900
 while "SETUP-DONE" not in open("console.log", errors="replace").read():
     if time.time() > end or vm.poll() is not None: log("setup failed"); sys.exit(1)
     time.sleep(5)
+log(*[l for l in open("console.log", errors="replace") if "DOWNLOAD-EXIT" in l])
 log("VM ready; idle for 60 s"); time.sleep(60)
 if IOPS: qmp("block_set_io_throttle", device="d0", bps=0, bps_rd=0, bps_wr=0, iops=IOPS, iops_rd=0, iops_wr=0)
 seen = len(open("console.log", errors="replace").read())
