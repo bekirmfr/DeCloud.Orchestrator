@@ -44,7 +44,7 @@ public sealed partial class SystemVmTemplateSeeder
     /// Everything else — SHA256, size, URL — is resolved from the
     /// cosign-verified manifest at seed time.
     /// </summary>
-    private const string BinaryReleaseTag = "binaries/v1.1.10";
+    private const string BinaryReleaseTag = "binaries/v1.2.0";
 
     /// <summary>
     /// Git ref (branch, tag, or commit SHA) used to fetch cloud-init YAML files
@@ -117,7 +117,7 @@ public sealed partial class SystemVmTemplateSeeder
         // Called once per seed; cached in memory for the process lifetime.
         var binaries = await _releaseResolver.ResolveAsync(BinaryReleaseTag, ct);
 
-        await SeedTemplateAsync(await BuildRelayTemplateAsync(ct), ct);
+        await SeedTemplateAsync(BuildRelayTemplate(binaries), ct);
         await SeedTemplateAsync(BuildDhtTemplate(binaries), ct);
         await SeedTemplateAsync(await BuildBlockstoreTemplateAsync(binaries, ct), ct);
     }
@@ -328,98 +328,85 @@ public sealed partial class SystemVmTemplateSeeder
         };
     }
 
-    private async Task<VmTemplate> BuildRelayTemplateAsync(CancellationToken ct = default) => new()
+    /// <summary>
+    /// Everything the relay VM is told, in the same way as the DHT VM
+    /// (<see cref="DhtSettings"/>). Its WireGuard key, API token and subnet are not
+    /// here: the program asks the node agent for them, so they are not on the
+    /// settings CD.
+    /// </summary>
+    private const string RelaySettings = """
+        #cloud-config
+        decloud_env: |
+          PROGRAM_URL=${ARTIFACT_URL:relay-node}
+          PROGRAM_SHA256=${ARTIFACT_SHA256:relay-node}
+          DECLOUD_NODE_ID=__NODE_ID__
+          DECLOUD_VM_ID=__VM_ID__
+          DECLOUD_VM_NAME=__VM_NAME__
+          DECLOUD_REGION=__RELAY_REGION__
+          RELAY_CAPACITY=__RELAY_CAPACITY__
+          RELAY_PUBLIC_IP=__PUBLIC_IP__
+          RELAY_DATA_DIR=/var/lib/decloud-relay
+          HOST_MACHINE_ID=__HOST_MACHINE_ID__
+          ORCHESTRATOR_URL=__ORCHESTRATOR_URL__
+          ORCHESTRATOR_IP=__ORCHESTRATOR_IP__
+          ORCHESTRATOR_PORT=__ORCHESTRATOR_PORT__
+          ORCHESTRATOR_PUBLIC_KEY=__ORCHESTRATOR_PUBLIC_KEY__
+          GOMEMLIMIT=64MiB
+
+        """;
+
+    private static VmTemplate BuildRelayTemplate(BinaryManifest binaries)
     {
-        Slug = "system-relay",
-        Name = "Relay Node",
-        Description = "WireGuard relay for CGNAT traversal and peer-to-peer overlay routing.",
-        Version = "1.0.0",
-        // Revision is derived from content hash in SeedTemplateAsync.
-        Category = "infrastructure",
-        AuthorId = "system",
-        IsCommunity = false,
-        IsVerified = true,
-        Status = TemplateStatus.Published,
-        Visibility = TemplateVisibility.Public,
-        PricingModel = TemplatePricingModel.Free,
-        CloudInitTemplate = await FetchCloudInitAsync("relay", ct),
-        // Full static set for the v6.1 composed relay cloud-init (base-system + relay role).
-        // Relay has no dynamics in Phase 3 — RELAY_REGION and RELAY_CAPACITY are Static
-        // (baked into relay-metadata.json at render time; relay-api.py reads from that file).
-        // See design §2.3 ("nearly all Static") and P3.1.4 note ("keep that pattern").
-        // RelayWireGuardPrivateKeyResolver intentionally absent — __WIREGUARD_PRIVATE_KEY__
-        // was eliminated from the relay cloud-init in P0.9 (§2 decision log, 2026-05-03/P0.9).
-        Variables = BuildRelayVariables(),
-        Artifacts = new List<TemplateArtifact>
+        var amd64 = binaries.GetArtifact("relay-node-amd64");
+        var arm64 = binaries.GetArtifact("relay-node-arm64");
+
+        return new VmTemplate
         {
-            // Relay has no compiled binary — WireGuard is a kernel module.
-            TemplateArtifact.Artifact("relay-api", "Relay API server (Python)",
-                ArtifactType.Script,
-                sha256: RelayApiPySha256, sourceUrl: RelayApiPyDataUri),
+            Slug = "system-relay",
+            Name = "Relay Node",
+            Description = "WireGuard relay for CGNAT traversal and peer-to-peer overlay routing.",
+            Version = "1.0.0",
+            // Revision is derived from content hash in SeedTemplateAsync.
+            Category = "infrastructure",
+            AuthorId = "system",
+            IsCommunity = false,
+            IsVerified = true,
+            Status = TemplateStatus.Published,
+            Visibility = TemplateVisibility.Public,
+            PricingModel = TemplatePricingModel.Free,
+            CloudInitTemplate = RelaySettings,
+            Variables = BuildRelayVariables(),
+            Artifacts = new List<TemplateArtifact>
+            {
+                TemplateArtifact.Artifact("relay-node", "Relay program (WireGuard hub, API, dashboard)",
+                    ArtifactType.Binary, arch: "amd64",
+                    sha256: amd64.Sha256, sizeBytes: amd64.SizeBytes,
+                    sourceUrl: amd64.Url),
 
-            TemplateArtifact.Artifact("relay-http-proxy", "Relay HTTP proxy (Python)",
-                ArtifactType.Script,
-                sha256: RelayHttpProxyPySha256, sourceUrl: RelayHttpProxyPyDataUri),
-
-            TemplateArtifact.Artifact("notify-nat-ready", "NAT ready callback script",
-                ArtifactType.Script,
-                sha256: RelayNotifyNatReadySha256, sourceUrl: RelayNotifyNatReadyDataUri),
-
-            TemplateArtifact.Artifact("relay-dashboard-html", "Relay dashboard HTML",
-                ArtifactType.WebAsset,
-                sha256: RelayDashboardHtmlSha256, sourceUrl: RelayDashboardHtmlDataUri),
-
-            TemplateArtifact.Artifact("relay-dashboard-css", "Relay dashboard CSS",
-                ArtifactType.WebAsset,
-                sha256: RelayDashboardCssSha256, sourceUrl: RelayDashboardCssDataUri),
-
-            TemplateArtifact.Artifact("relay-dashboard-js", "Relay dashboard JS",
-            ArtifactType.WebAsset,
-            sha256: RelayDashboardJsSha256, sourceUrl: RelayDashboardJsDataUri),
-
-            // ── Shared watcher artifacts (P3.1.4) ────────────────────────────────
-            TemplateArtifact.Artifact("decloud-env-watcher", "In-VM environment watcher script",
-                ArtifactType.Script,
-                sha256: DecloudEnvWatcherSha256, sourceUrl: DecloudEnvWatcherDataUri),
-
-            TemplateArtifact.Artifact("decloud-env-watcher-service", "Environment watcher systemd service template",
-                ArtifactType.Config,
-                sha256: DecloudEnvWatcherServiceSha256, sourceUrl: DecloudEnvWatcherServiceDataUri),
-
-            TemplateArtifact.Artifact("decloud-env-watcher-timer", "Environment watcher systemd timer template",
-                ArtifactType.Config,
-                sha256: DecloudEnvWatcherTimerSha256, sourceUrl: DecloudEnvWatcherTimerDataUri),
-        },
-
-        ExposedPorts = new List<TemplatePort>
-        {
-            new() { Port = 8080,
-                Protocol = "http",
-                Description = "Relay API",
-                ReadinessCheck = new ServiceCheck {
-                    Strategy = CheckStrategy.HttpGet,
-                    HttpPath = "/health",
-                    LivenessCheck = true,
-                    TimeoutSeconds = 300 } },
-            new() { Port = 51820,
-                Protocol = "udp",
-                Description = "WireGuard",
-                IsPublic = true },
-        },
-
-        RecommendedSpec = new VmSpec
-        {
-            VirtualCpuCores = 1,
-            MemoryBytes = 512L * 1024 * 1024,
-            DiskBytes = 2L * 1024 * 1024 * 1024,
-            QualityTier = QualityTier.Burstable,
-            ComputePointCost = 1,
-            ImageId = RelayVmSpec.Basic.ImageId,
-        },
-
-        CreatedAt = DateTime.UtcNow,
-        UpdatedAt = DateTime.UtcNow,
-    };
+                TemplateArtifact.Artifact("relay-node", "Relay program — ARM64",
+                    ArtifactType.Binary, arch: "arm64",
+                    sha256: arm64.Sha256, sizeBytes: arm64.SizeBytes,
+                    sourceUrl: arm64.Url),
+            },
+            ExposedPorts = new List<TemplatePort>
+            {
+                new() { Port = 8080, Protocol = "http", Description = "Relay API",
+                    ReadinessCheck = new ServiceCheck { Strategy = CheckStrategy.HttpGet, HttpPath = "/health", LivenessCheck = true, TimeoutSeconds = 300 } },
+                new() { Port = 51820, Protocol = "udp", Description = "WireGuard", IsPublic = true },
+            },
+            RecommendedSpec = new VmSpec
+            {
+                VirtualCpuCores = 1,
+                MemoryBytes = RelayVmSpec.Standard.MemoryBytes,
+                DiskBytes = RelayVmSpec.Standard.DiskBytes,
+                QualityTier = QualityTier.Burstable,
+                ComputePointCost = 1,
+                ImageId = RelayVmSpec.Standard.ImageId,
+            },
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow,
+        };
+    }
 
     // ── Seed helper ───────────────────────────────────────────────────────
 
@@ -741,87 +728,35 @@ public sealed partial class SystemVmTemplateSeeder
     };
 
     /// <summary>
-    /// Full declared-statics list for the v6.1 relay cloud-init template.
-    /// Every <c>__VARNAME__</c> placeholder in the composed cloud-init must appear here.
-    /// Relay has no dynamics in Phase 3 — RELAY_REGION and RELAY_CAPACITY remain Static
-    /// (substituted at render time into relay-metadata.json; relay-api.py reads that file).
+    /// The placeholders in <see cref="RelaySettings"/>.
     /// </summary>
     private static List<TemplateVariable> BuildRelayVariables() => new()
     {
-        // ── Identity / VM context (platform-common resolvers) ────────────────────
-        new() { Name = "VM_ID",       Kind = VariableKind.Static, Required = true,
-                Description = "VM unique identifier." },
-        new() { Name = "VM_NAME",     Kind = VariableKind.Static, Required = true,
-                Description = "VM display name / relay_name in relay-metadata.json." },
-        new() { Name = "HOSTNAME",    Kind = VariableKind.Static, Required = true,
-                Description = "Linux hostname (base-system.yaml scalar)." },
-        new() { Name = "NODE_ID",     Kind = VariableKind.Static, Required = true,
+        new() { Name = "NODE_ID", Kind = VariableKind.Static, Required = true,
                 Description = "Node unique identifier." },
-        new() { Name = "ORCHESTRATOR_URL", Kind = VariableKind.Static, Required = true,
-                Description = "Orchestrator HTTP URL for relay-register-poll.sh." },
-        new() { Name = "PUBLIC_IP",   Kind = VariableKind.Static, Required = true,
-                Description = "Node public IP — used in wireguard_endpoint field of relay-metadata.json." },
+        new() { Name = "VM_ID", Kind = VariableKind.Static, Required = true,
+                Description = "VM unique identifier. Filled in by the node, which creates it." },
+        new() { Name = "VM_NAME", Kind = VariableKind.Static, Required = true,
+                Description = "VM display name, shown on the dashboard." },
+        new() { Name = "RELAY_REGION", Kind = VariableKind.Static, Required = false,
+                DefaultValue = "default",
+                Description = "Node region label." },
+        new() { Name = "RELAY_CAPACITY", Kind = VariableKind.Static, Required = false,
+                DefaultValue = "10",
+                Description = "Most nodes behind a carrier's NAT that this relay takes." },
+        new() { Name = "PUBLIC_IP", Kind = VariableKind.Static, Required = true,
+                Description = "Node public IP: the tunnel endpoint the relay reports to the orchestrator." },
         new() { Name = "HOST_MACHINE_ID", Kind = VariableKind.Static, Required = true,
-                Description = "Host /etc/machine-id — injected into decloud-relay-nat-callback.service." },
-        new() { Name = "TIMESTAMP",   Kind = VariableKind.Static, Required = false,
-                DefaultValue = "",
-                Description = "UTC ISO8601 deploy timestamp for relay-metadata.json." },
-
-        // ── SSH / CA (platform-common, base-system.yaml) ─────────────────────────
-        new() { Name = "CA_PUBLIC_KEY",            Kind = VariableKind.Static, Required = true,
-                Description = "SSH certificate authority public key." },
-        new() { Name = "SSH_AUTHORIZED_KEYS_BLOCK", Kind = VariableKind.Static,
-                DefaultValue = "# No SSH keys provided",
-                Description = "YAML chunk for cloud-init ssh_authorized_keys." },
-        new() { Name = "PASSWORD_CONFIG_BLOCK",     Kind = VariableKind.Static,
-                DefaultValue = "# No password authentication",
-                Description = "YAML chunk for cloud-init chpasswd.users." },
-        new() { Name = "SSH_PASSWORD_AUTH",         Kind = VariableKind.Static,
-                DefaultValue = "false",
-                Description = "'true' or 'false' for cloud-init ssh_pwauth." },
-        new() { Name = "ADMIN_PASSWORD",            Kind = VariableKind.Static,
-                DefaultValue = "",
-                Description = "Plaintext root password. Empty for SSH-only deploys." },
-
-        // ── WireGuard identity (WgPublicKeyResolver — existing) ──────────────────
-        new() { Name = "WIREGUARD_PUBLIC_KEY", Kind = VariableKind.Static, Required = true,
-                Description = "Relay WireGuard public key (base64). " +
-                              "Documentary field in relay-metadata.json; " +
-                              "runtime authoritative source is /etc/wireguard/public.key." },
-
-        // ── Relay-specific statics (new resolvers — Files 2–5 below) ─────────────
-        new() { Name = "ORCHESTRATOR_PUBLIC_KEY", Kind = VariableKind.Static, Required = true,
-                Description = "Orchestrator WireGuard public key. " +
-                              "Pre-configured as a [Peer] in wg-relay-server.conf " +
-                              "so the orchestrator can reach the relay over WireGuard. " +
-                              "Read from IConfiguration[\"WireGuard:OrchestratorPublicKey\"] " +
-                              "on the orchestrator host." },
-        new() { Name = "ORCHESTRATOR_IP",  Kind = VariableKind.Static, Required = true,
-                Description = "Orchestrator host IP/hostname for the WireGuard [Peer] Endpoint. " +
+                Description = "Host /etc/machine-id. Signs the message that asks the host to open port 51820." },
+        new() { Name = "ORCHESTRATOR_URL", Kind = VariableKind.Static, Required = true,
+                Description = "Where the relay registers." },
+        new() { Name = "ORCHESTRATOR_IP", Kind = VariableKind.Static, Required = true,
+                Description = "Address of the orchestrator's WireGuard endpoint. " +
                               "Derived from OrchestratorUrl; localhost substituted with node PublicIp." },
         new() { Name = "ORCHESTRATOR_PORT", Kind = VariableKind.Static, Required = false,
                 DefaultValue = "51821",
-                Description = "Orchestrator WireGuard listen port. Hardcoded 51821 unless " +
-                              "overridden in IConfiguration[\"WireGuard:OrchestratorPort\"]." },
-        new() { Name = "RELAY_API_TOKEN", Kind = VariableKind.Static, Required = true,
-                Description = "Per-relay control-plane Bearer token. Enforced by " +
-                              "relay-api.py on all mutating endpoints. Source: " +
-                              "RelayObligationState.AuthToken." },
-        new() { Name = "RELAY_SUBNET",    Kind = VariableKind.Static, Required = true,
-                Description = "Relay subnet octet (e.g. '10' for 10.20.10.0/24). " +
-                              "Extracted from RelayObligationState.RelaySubnet." },
-        new() { Name = "RELAY_REGION",    Kind = VariableKind.Static, Required = false,
-                DefaultValue = "default",
-                Description = "Node region label. Written into relay-metadata.json for relay-api.py." },
-        new() { Name = "RELAY_CAPACITY",  Kind = VariableKind.Static, Required = false,
-                DefaultValue = "10",
-                Description = "Max CGNAT node connections. Written into relay-metadata.json." },
-
-        // ── Watcher infra (P3.1.4) ───────────────────────────────────────────
-        new() { Name = "VARIABLE_SCOPES_BLOCK", Kind = VariableKind.Static,
-                DefaultValue = "# No dynamic variables declared",
-                Description = "Rendered scope policy file for decloud-env-watcher. " +
-                              "Contains VARNAME=scope lines for each Dynamic variable. " +
-                              "Empty comment for relay (no dynamics in Phase 3)." },
+                Description = "Port of the orchestrator's WireGuard endpoint." },
+        new() { Name = "ORCHESTRATOR_PUBLIC_KEY", Kind = VariableKind.Static, Required = true,
+                Description = "The orchestrator's WireGuard public key, a fixed peer of every relay." },
     };
 }
