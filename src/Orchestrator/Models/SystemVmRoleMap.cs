@@ -138,7 +138,7 @@ public static class SystemVmRoleMap
     /// in exactly one place:
     ///   <see cref="RelayVmSpec.Standard"/>
     ///   <see cref="DhtVmSpec.Standard"/>
-    ///   <see cref="BlockStoreVmSpec.Create"/>
+    ///   <see cref="BlockStoreVmSpec.Standard"/>
     ///
     /// Replaces the ad-hoc inline switch that was added to
     /// <c>BuildSystemVmTemplate</c> in NodeService.
@@ -147,7 +147,7 @@ public static class SystemVmRoleMap
     {
         SystemVmRole.Relay => RelayVmSpec.Standard.ImageId,
         SystemVmRole.Dht => DhtVmSpec.Standard.ImageId,
-        SystemVmRole.BlockStore => BlockStoreVmSpec.Create(0).ImageId,
+        SystemVmRole.BlockStore => BlockStoreVmSpec.Standard.ImageId,
         _ => throw new ArgumentOutOfRangeException(
                                        nameof(role),
                                        $"No base image ID for role '{role}'.")
