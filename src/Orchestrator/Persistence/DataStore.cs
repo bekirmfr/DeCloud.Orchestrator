@@ -1245,8 +1245,8 @@ public class DataStore
         // per-arch (URL, SHA256) under ByArchitecture. Both are consulted
         // by the same lookup path; they cannot diverge.
         //
-        // Relay and BlockStore use "debian-12"; the DHT uses our own small
-        // image, "system-vm-…". What makes a VM a DHT or a BlockStore is in
+        // The BlockStore uses "debian-12"; relay and DHT use our own small
+        // image, "system-vm-…". What makes a VM a relay or a DHT is in
         // its template, not in the image (SystemVmRoleMap.ToBaseImageId).
         //
         // SHA256 ROLLOUT: hashes are empty in the initial seed; the node
@@ -1330,6 +1330,25 @@ public class DataStore
             // From DeCloud.Builds (system-vms/image), built and tested by its
             // system-vm-image workflow. The version is in the ID because saved
             // images are not updated from this list: a new release is a new ID.
+            new VmImage
+            {
+                Id = "system-vm-1.1.0",
+                Name = "DeCloud System VM",
+                Description = "Small Linux for system VMs that run a single program (relay, DHT)",
+                OsFamily = "linux",
+                OsName = "decloud",
+                Version = "1.1.0",
+                SizeGb = 2,
+                IsPublic = false,
+                CreatedAt = DateTime.UtcNow,
+                ByArchitecture = new()
+                {
+                    ["amd64"] = new(
+                        "https://github.com/bekirmfr/DeCloud.Builds/releases/download/images%2Fv1.1.0/system-vm-amd64.qcow2",
+                        "FILL_IN_AFTER_RELEASE"),
+                },
+            },
+            // For DHT VMs made before 1.1.0.
             new VmImage
             {
                 Id = "system-vm-1.0.0",
