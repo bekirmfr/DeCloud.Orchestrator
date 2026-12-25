@@ -441,7 +441,8 @@ cmd_up() {
     say "Check 8: every block and every file is the same"
     docker exec -i "$NODE_A" python3 -c "$(cat "$HERE/check-blocks.py")" "$(blockstore_vm "$NODE_A")" <<<"$blocks" \
         || die "blocks of VM $vm are missing or different"
-    [ "$(in_vm "$NODE_A" "$vm" "$SAME_FILES")" = "$files" ] || die "files of VM $vm changed in the rebuild"
+    local after; after="$(in_vm "$NODE_A" "$vm" "$SAME_FILES")" || true
+    [ "$after" = "$files" ] || die "files of VM $vm changed in the rebuild: $after"
     say "$(head -n 1 <<<"$files") files are the same"
 
     say "GO: relay on node A; node B behind CGNAT reachable only through it (tunnel IP $tip); a tenant VM ran there; the tunnel and its custom port survived losing and replacing the relay; a VM of a lost node was rebuilt from its copy, unchanged"
