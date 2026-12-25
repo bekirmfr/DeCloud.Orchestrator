@@ -619,7 +619,8 @@ From DESIGN §8, restated as the finish line: a feature or shared-component chan
 - **Money-moves that only the old app had — DONE (2026-12-22).** Platform-fee withdrawal, unused-deposit withdrawal and leaving a frozen contract are in `/app/wallet`. Nothing about money blocks deleting the old app any more.
 - **The old app is gone (2026-12-22).** `wwwroot/` now holds only the public pages: the landing (`index.html`, `src/landing.css`), `sign.html` with `src/sign.js`, `report.html` and `tos.html`. All four share `src/public.css`, which takes its tokens from this app.
 - **Not carried over from the old app:** VM boot log viewer, editing a VM's placement rules after it is created. Both were already unreachable; their endpoints still exist.
-- **Repo/GitHub deploy doesn't consume `?node=`** — the deploy-to-node source chooser forwards the param but the repo-deploy page doesn't pin to it.
+- **Repo deploy ignored `?node=` — FIXED (2026-12-25).** The page now sends the picked node and shows it (`DeployTarget`, shared with the template page).
+- **Repo deploy never shows the VM's one-time password** (found 2026-12-25). The server returns it, `RepoDeployPage` goes straight to the VM page and drops it. `DeployPage` shows it and offers to save it.
 - **`templateForm` unit tests owed** — the authoring form's pure compose/validate helpers should get the test treatment the deploy slices got.
 - **Per-page mobile responsiveness — DONE (2026-12-22)** for every page, checked at 320 and 375 px in headless Chromium with `/api` and the SFTP socket simulated. Not checked on a real phone.
 - **Landing-page responsiveness — DONE (2026-12-22),** checked at 320, 375, 768 and 1280 px.

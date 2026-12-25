@@ -1,7 +1,8 @@
 import { useState, type CSSProperties } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import { useTemplate, useDeploy } from "./useDeploy";
+import { DeployTarget } from "./DeployTarget";
 import type { TemplateSpec } from "./deploySubmit";
 import {
   validRepoUrl, validEnvKey, parseDotEnv, buildEnvironmentVariables,
@@ -42,6 +43,8 @@ function envRowError(key: string, index: number, rows: EnvRow[]): string {
 export function RepoDeployPage() {
   const { api } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const pinnedNodeId = searchParams.get("node") || undefined;
   const template = useTemplate(api, "platform-repo-deploy");
   const deploy = useDeploy(api);
 
@@ -113,7 +116,7 @@ export function RepoDeployPage() {
     try {
       const result = await deploy.mutateAsync({
         templateId: template.data.id,
-        payload: { vmName: vmName.trim(), environmentVariables, customSpec },
+        payload: { vmName: vmName.trim(), environmentVariables, customSpec, nodeId: pinnedNodeId },
       });
       navigate(`/vms/${result.vmId}`);
     } catch {
@@ -123,12 +126,13 @@ export function RepoDeployPage() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-3)", maxWidth: 640 }}>
-      <Link to="/deploy" className="nav-link" style={{ alignSelf: "start" }}>← Deploy</Link>
+      <Link to={`/deploy${pinnedNodeId ? `?node=${pinnedNodeId}` : ""}`} className="nav-link" style={{ alignSelf: "start" }}>← Deploy</Link>
       <h1 style={{ margin: 0 }}>Deploy from Repository</h1>
       <p style={{ margin: 0, color: "var(--text-secondary)", lineHeight: 1.5 }}>
         Point at a Git repository and the port your app listens on; the platform builds your code
         — a Dockerfile wins, then a compose file, then Nixpacks — and runs it.
       </p>
+      {pinnedNodeId && <DeployTarget api={api} nodeId={pinnedNodeId} />}
 
       <label className="field">
         <span>VM name</span>

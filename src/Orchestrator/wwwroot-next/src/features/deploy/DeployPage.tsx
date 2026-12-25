@@ -10,7 +10,7 @@ import {
 } from "./useDeploy";
 import { ConstraintBuilder, MatchingNodes } from "./ConstraintBuilder";
 import { shouldRevealPassword, type DeployResult, type TemplateSpec, type Constraint } from "./deploySubmit";
-import { useNode } from "../nodes/useNodes";
+import { DeployTarget } from "./DeployTarget";
 import { DepositModal } from "../billing/DepositModal";
 import { saveEncryptedPassword } from "../vms/walletPassword";
 import type { AppError } from "../../api/errors";
@@ -120,7 +120,6 @@ export function DeployPage() {
     const [searchParams] = useSearchParams();
     const pinnedNodeId = searchParams.get("node") || undefined;
     const { api } = useAuth();
-    const pinnedNode = useNode(api, pinnedNodeId ?? "");
     const navigate = useNavigate();
 
     const { data: template, isLoading, error } = useTemplate(api, slug);
@@ -304,12 +303,7 @@ export function DeployPage() {
                 {template.description && (
                     <p style={{ color: "var(--text-secondary)", marginTop: 4 }}>{template.description}</p>
                 )}
-                {pinnedNodeId && (
-                    <p style={{ color: "var(--text-accent)", fontSize: "var(--text-sm)", marginTop: 8 }}>
-                        Deploying to <strong>{pinnedNode.data?.name ?? "node"}</strong>{" "}
-                        <code style={{ fontFamily: "var(--font-mono)", color: "var(--text-tertiary)" }}>{pinnedNodeId.slice(0, 8)}…{pinnedNodeId.slice(-4)}</code>
-                    </p>
-                )}
+                {pinnedNodeId && <DeployTarget api={api} nodeId={pinnedNodeId} />}
             </header>
 
             {/* Hard fund gate — intercept BEFORE the form (design §: don't let someone
