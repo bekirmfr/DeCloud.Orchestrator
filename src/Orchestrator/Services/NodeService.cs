@@ -2381,13 +2381,17 @@ public class NodeService : INodeService
             // ========================================
             if (!await IsRelayValidAsync(trackedRelayNode.Id))
             {
+                // Without another relay the node stays where it is: its own may come back.
+                var replacement = await _relayNodeService.FindBestRelayForCgnatNodeAsync(node, ct);
+                if (replacement == null)
+                    return;
+
                 _logger.LogWarning(
-                    "Assigned relay {RelayId} for CGNAT node {NodeId} is no longer valid - finding replacement",
-                    trackedRelayNode.Id,
-                    node.Id);
+                    "Relay {RelayId} of CGNAT node {NodeId} is no longer valid - moving the node to {NewRelayId}",
+                    trackedRelayNode.Id, node.Id, replacement.Id);
 
                 await _relayNodeService.RemoveCgnatNodeFromRelayAsync(node, trackedRelayNode, ct);
-                await _relayNodeService.FindAndAssignNewRelayAsync(node, ct);
+                await _relayNodeService.AssignCgnatNodeToRelayAsync(node, replacement, ct);
                 return;
             }
 
@@ -2600,8 +2604,8 @@ public class NodeService : INodeService
         //
         // The checks below are the durable ones, and they are sufficient:
         // RelayInfo.Status is maintained independently by RelayHealthMonitor,
-        // which marks a genuinely dead relay Offline — so a relay that has really
-        // gone away still fails this method and still triggers reassignment.
+        // which marks a relay Offline once it has been silent for a few minutes —
+        // so a relay that has really gone away still fails this method and still triggers reassignment.
         // Node.Status added nothing here except a false negative at boot.
 
         if (relayNode.RelayInfo == null)
