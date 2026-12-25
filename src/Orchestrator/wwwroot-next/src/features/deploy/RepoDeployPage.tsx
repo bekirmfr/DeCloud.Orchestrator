@@ -3,7 +3,8 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import { useTemplate, useDeploy } from "./useDeploy";
 import { DeployTarget } from "./DeployTarget";
-import type { TemplateSpec } from "./deploySubmit";
+import { PasswordReveal } from "./PasswordReveal";
+import { shouldRevealPassword, type TemplateSpec } from "./deploySubmit";
 import {
   validRepoUrl, validEnvKey, parseDotEnv, buildEnvironmentVariables,
 } from "./repoDeploy";
@@ -61,6 +62,7 @@ export function RepoDeployPage() {
   const [cpu, setCpu] = useState(2);
   const [memMb, setMemMb] = useState(4096);
   const [diskGb, setDiskGb] = useState(25);
+  const [revealed, setRevealed] = useState<{ vmId: string; password: string } | null>(null);
 
   // ── validation (mirrors repo-deploy.js validateForm) ──────────────────────
   const url = sourceUrl.trim();
@@ -118,7 +120,9 @@ export function RepoDeployPage() {
         templateId: template.data.id,
         payload: { vmName: vmName.trim(), environmentVariables, customSpec, nodeId: pinnedNodeId },
       });
-      navigate(`/vms/${result.vmId}`);
+      // The server returns the password only once.
+      if (shouldRevealPassword(result.password)) setRevealed({ vmId: result.vmId, password: result.password });
+      else navigate(`/vms/${result.vmId}`);
     } catch {
       /* deploy.error is surfaced below */
     }
@@ -234,6 +238,15 @@ export function RepoDeployPage() {
       <button className="btn-primary" disabled={!canDeploy} onClick={onDeploy} style={{ alignSelf: "start" }}>
         {deploy.isPending ? "Deploying…" : "Deploy"}
       </button>
+
+      {revealed && (
+        <PasswordReveal
+          vmId={revealed.vmId}
+          vmName={vmName.trim()}
+          password={revealed.password}
+          onDone={() => navigate(`/vms/${revealed.vmId}`)}
+        />
+      )}
     </div>
   );
 }
