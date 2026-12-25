@@ -94,3 +94,16 @@ export function useDepositInfo(api: Api) {
     staleTime: Infinity,
   });
 }
+
+// The same settings, asked for again every time the caller opens. For paying: a
+// tab can stay open across a server update, and money must not go by old settings.
+export function useFreshDepositInfo(api: Api) {
+  const query = useQuery({
+    queryKey: ["deposit-info"],
+    queryFn: () => api<DepositInfoResponse>("/api/payment/deposit-info"),
+    staleTime: Infinity,
+    refetchOnMount: "always",
+  });
+  const checked = query.isFetchedAfterMount && !query.isFetching;
+  return { info: query.data, fresh: checked && !query.isError, failed: checked && query.isError };
+}

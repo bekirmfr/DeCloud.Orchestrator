@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../auth/AuthProvider";
-import { useBalance, useDepositInfo } from "./useBalance";
+import { useBalance, useFreshDepositInfo } from "./useBalance";
 import { buyCredits, readWalletUsdc, type TxProgress } from "./paymentClient";
 
 // Shared, polished deposit modal — used by the Wallet page and the sidebar
@@ -37,7 +37,7 @@ export function ModalHeader({ icon, title, onClose, busy }: { icon: string; titl
 export function DepositModal({ onClose }: { onClose: () => void }) {
   const { api, wallet, getSigner } = useAuth();
   const qc = useQueryClient();
-  const { data: info } = useDepositInfo(api);
+  const { info, fresh, failed } = useFreshDepositInfo(api);
   const { data: bal } = useBalance(api);
   const sym = bal?.tokenSymbol ?? "USDC";
   const connected = wallet.kind === "connected";
@@ -55,7 +55,11 @@ export function DepositModal({ onClose }: { onClose: () => void }) {
   const [err, setErr] = useState<string | null>(null);
   const [doneTx, setDoneTx] = useState<string | null>(null);
 
-  const payTo = info?.companyWalletAddress ?? "";
+  const payTo = (fresh && info?.companyWalletAddress) || "";
+  // Say why the button is off, instead of leaving it grey without a word.
+  const blocked = failed ? "The server did not answer. Close this window and try again."
+    : fresh && !payTo ? "Credits cannot be bought right now: the server has no wallet to pay to."
+    : null;
   const shortAddr = payTo ? `${payTo.slice(0, 10)}…${payTo.slice(-8)}` : "";
   const txUrl = info && doneTx ? `${info.explorerUrl}/tx/${doneTx}` : undefined;
 
@@ -86,7 +90,7 @@ export function DepositModal({ onClose }: { onClose: () => void }) {
               )}
               <div style={infoRow}><span style={infoLabel}>Network</span><strong>{info.chainName}</strong></div>
               <div style={infoRow}><span style={infoLabel}>Paid to</span>
-                {info.explorerUrl
+                {!payTo ? <span style={infoLabel}>{blocked ? "—" : "Checking…"}</span> : info.explorerUrl
                   ? <a href={`${info.explorerUrl}/address/${payTo}`} target="_blank" rel="noreferrer" style={pill}>{shortAddr}</a>
                   : <code style={pill}>{shortAddr}</code>}
               </div>
@@ -116,6 +120,7 @@ export function DepositModal({ onClose }: { onClose: () => void }) {
             </button>
           )}
 
+          {blocked && <p role="alert" style={{ margin: 0, color: "var(--danger)", fontSize: "var(--text-sm)", textAlign: "center" }}>{blocked}</p>}
           {progress && <p style={{ margin: 0, color: "var(--text-accent)", fontSize: "var(--text-sm)", textAlign: "center" }}>{progress}</p>}
           {err && <p style={{ margin: 0, color: "var(--danger)", fontSize: "var(--text-sm)", textAlign: "center" }}>{err}</p>}
         </div>
