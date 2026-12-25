@@ -1635,12 +1635,14 @@ configure_firewall() {
     
     # Configure rules
     ufw allow ssh > /dev/null 2>&1
-    ufw allow $API_PORT/tcp comment "DeCloud Orchestrator API" > /dev/null 2>&1
     
-    # Caddy ports
+    # With Caddy, clients use HTTPS on 443 and Caddy reaches the API on localhost,
+    # so the API port stays closed. Without Caddy it is the only way in.
     if [ "$INSTALL_CADDY" = true ]; then
         ufw allow 80/tcp comment "Caddy HTTP" > /dev/null 2>&1
         ufw allow 443/tcp comment "Caddy HTTPS" > /dev/null 2>&1
+    else
+        ufw allow $API_PORT/tcp comment "DeCloud Orchestrator API" > /dev/null 2>&1
     fi
     
     # WireGuard port
@@ -1763,16 +1765,18 @@ validate_installation() {
 
 print_summary() {
     local public_ip=$(curl -s --max-time 5 https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')
+    local site_url="http://${public_ip}:${API_PORT}"
+    [ "$INSTALL_CADDY" = true ] && site_url="$ORCHESTRATOR_URL_EFFECTIVE"
     
     echo ""
     echo "╔══════════════════════════════════════════════════════════════╗"
     echo "║    DeCloud Orchestrator - Installation Complete! v${VERSION}    ║"
     echo "╚══════════════════════════════════════════════════════════════╝"
     echo ""
-    echo "  Dashboard:       http://${public_ip}:${API_PORT}/"
-    echo "  API Endpoint:    http://${public_ip}:${API_PORT}/api"
-    echo "  Swagger UI:      http://${public_ip}:${API_PORT}/swagger"
-    echo "  Health Check:    http://${public_ip}:${API_PORT}/health"
+    echo "  Dashboard:       ${site_url}/"
+    echo "  API Endpoint:    ${site_url}/api"
+    echo "  Swagger UI:      ${site_url}/swagger"
+    echo "  Health Check:    ${site_url}/health"
     echo ""
     
     # Payment system info
@@ -1885,13 +1889,13 @@ print_summary() {
     echo "    ${CYAN}To seed marketplace templates:${NC}"
     echo "    1. Connect with admin wallet: ${ORCHESTRATOR_WALLET_ADDRESS}"
     echo "    2. Call: POST http://localhost:${API_PORT}/api/marketplace/seed"
-    echo "    3. Browse marketplace: http://${public_ip}:${API_PORT}/#marketplace-templates"
+    echo "    3. Browse marketplace: ${site_url}/#marketplace-templates"
     echo ""
     
     echo "  ─────────────────────────────────────────────────────────────"
     echo "  Next Steps:"
     echo "  ─────────────────────────────────────────────────────────────"
-    echo "    1. Open dashboard: http://${public_ip}:${API_PORT}/"
+    echo "    1. Open dashboard: ${site_url}/"
     echo "    2. Connect wallet to start using DeCloud"
     echo "    3. Seed marketplace templates (admin only)"
     echo "    4. Monitor logs for any errors"
