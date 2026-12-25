@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { useAuth } from "../../auth/AuthProvider";
 import { useVms } from "../vms/useVms";
 import { vmStatusBadge, normalizeStatus, unpaidStopTime, type BadgeTone } from "../vms/vmStatus";
-import { useBalance, runwayDays, formatRunway, LOW_RUNWAY_DAYS } from "../billing/useBalance";
+import { credits, useBalance, runwayDays, formatRunway, LOW_RUNWAY_DAYS } from "../billing/useBalance";
 import { useMyNodes, useAllNodes, useMyNodeEarnings } from "../nodes/useNodes";
 import { useMyTemplates, statusNum, useMyTemplateEarnings } from "../templates/useTemplates";
 import { QUALITY_TIERS, enumNum } from "../templates/templateForm";
@@ -140,7 +140,7 @@ export function DashboardPage() {
                                 {rate != null && rate > 0 && (
                                     <div style={{ textAlign: "right", minWidth: 72 }}>
                                         <div className="mono" style={{ fontSize: "var(--text-sm)", color: "var(--text-primary)" }}>{rate.toFixed(4)}</div>
-                                        <div style={{ fontSize: "var(--text-xs)", color: "var(--text-tertiary)" }}>USDC/hr</div>
+                                        <div style={{ fontSize: "var(--text-xs)", color: "var(--text-tertiary)" }}>credits/hr</div>
                                     </div>
                                 )}
                             </div>
@@ -156,11 +156,11 @@ export function DashboardPage() {
 
                 {/* ── Balance ───────────────────────────────────────────────────── */}
                 <section className="card">
-                    <CardHead title="Balance" cap="escrow" />
+                    <CardHead title="Credits" />
                     <div style={{ padding: "var(--space-4) 18px", display: "flex", flexDirection: "column", gap: "var(--space-3)" }}>
                         <div>
                             <span className="mono" style={{ fontSize: 30, fontWeight: 500, letterSpacing: "var(--track-snug)" }}>{balance ? balance.balance.toFixed(2) : "—"}</span>
-                            <span style={{ color: "var(--text-secondary)", marginLeft: 8 }}>{sym}</span>
+                            <span style={{ color: "var(--text-secondary)", marginLeft: 8 }}>credits</span>
                             {!!balance?.pendingDeposits && <div style={{ color: "var(--text-tertiary)", fontSize: "var(--text-xs)", marginTop: 2 }}>+{balance.pendingDeposits.toFixed(2)} confirming</div>}
                         </div>
 
@@ -174,17 +174,14 @@ export function DashboardPage() {
                             )}
                         </div>
 
-                        <Link className="btn-ghost" to="/wallet" style={{ width: "100%", justifyContent: "center" }}>Add funds</Link>
+                        <Link className="btn-ghost" to="/wallet" style={{ width: "100%", justifyContent: "center" }}>Buy credits</Link>
 
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--space-2)" }}>
-                            <Tile label="Burn rate" value={balance ? `${balance.hourlyBurnRate.toFixed(4)}/hr` : "—"} />
-                            <Tile label="Unpaid usage" value={balance ? `${balance.unpaidUsage.toFixed(2)} ${sym}` : "—"} tone={(balance?.unpaidUsage ?? 0) > 0 ? "var(--warning)" : undefined} />
-                        </div>
+                        <Tile label="Current usage" value={balance ? `${credits(balance.hourlyBurnRate.toFixed(4))}/hr` : "—"} />
                     </div>
 
                     {lowRunway && (
                         <div role="alert" style={{ padding: "12px 18px", borderTop: "1px solid var(--border-subtle)", background: "var(--warning-soft)", color: "var(--warning)", fontSize: "var(--text-sm)" }}>
-                            Your workloads will be stopped if the balance runs out. <Link to="/wallet" style={{ color: "inherit", textDecoration: "underline" }}>Add funds</Link>.
+                            Your workloads will be stopped if your credits run out. <Link to="/wallet" style={{ color: "inherit", textDecoration: "underline" }}>Buy credits</Link>.
                         </div>
                     )}
                 </section>

@@ -9,11 +9,13 @@ import { DepositModal } from "../DepositModal";
 
 const COMPANY = "0x1111111111111111111111111111111111111111";
 const settings = { chainName: "Test", explorerUrl: "", usdcTokenAddress: "0x2", escrowContractAddress: "0x3", chainId: "1", minDeposit: 1, requiredConfirmations: 1 };
-const { api } = vi.hoisted(() => ({ api: vi.fn() }));
+const { api, buyCredits } = vi.hoisted(() => ({ api: vi.fn(), buyCredits: vi.fn(async () => ({ txHash: "0xabc" })) }));
 
 vi.mock("../../../auth/AuthProvider", () => ({
   useAuth: () => ({ api, wallet: { kind: "disconnected" }, getSigner: vi.fn() }),
 }));
+
+vi.mock("../paymentClient", () => ({ buyCredits, readWalletUsdc: vi.fn(), addUsdcToWallet: vi.fn() }));
 
 let root: Root;
 let host: HTMLElement;
@@ -25,7 +27,7 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
-async function open(server: () => Promise<unknown>, known: unknown) {
+async function open(server: () => Promise<unknown>, known: unknown, amount = "1") {
   api.mockImplementation((path: string) => path === "/api/payment/deposit-info" ? server() : Promise.reject(new Error("unused")));
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   qc.setQueryData(["deposit-info"], known);
@@ -34,17 +36,17 @@ async function open(server: () => Promise<unknown>, known: unknown) {
   });
   const input = host.querySelector("input")!;
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "1");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, amount);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-  return [...host.querySelectorAll("button")].find((b) => b.textContent === "Buy credits")!;
+  return [...host.querySelectorAll("button")].find((b) => b.textContent!.startsWith("Pay"))!;
 }
 
 it("learns the company wallet although the tab was opened before the server had one", async () => {
   const button = await open(async () => ({ ...settings, companyWalletAddress: COMPANY }), settings);
   expect(button.disabled).toBe(false);
-  expect(host.textContent).toContain("0x11111111…11111111");
+  expect(host.textContent).toContain(COMPANY);
 });
 
 it("does not pay by old settings when the server does not answer, and says so", async () => {
@@ -57,4 +59,18 @@ it("says why when the server has no company wallet", async () => {
   const button = await open(async () => ({ ...settings, companyWalletAddress: "" }), settings);
   expect(button.disabled).toBe(true);
   expect(host.querySelector("[role=alert]")!.textContent).toContain("no wallet to pay to");
+});
+
+it("shows what the credits cost and asks the wallet for exactly that", async () => {
+  const button = await open(async () => ({ ...settings, companyWalletAddress: COMPANY }), settings, "12.5");
+  expect(button.textContent).toBe("Pay 12.50 USDC");
+  await act(async () => { button.click(); });
+  expect(buyCredits).toHaveBeenCalledWith(undefined, expect.objectContaining({ companyWalletAddress: COMPANY }), "12.50", expect.any(Function));
+  expect(host.textContent).toContain("Your 12.50 credits appear");
+});
+
+it("does not sell less than the smallest purchase, and says so", async () => {
+  const button = await open(async () => ({ ...settings, companyWalletAddress: COMPANY }), settings, "0.5");
+  expect(button.disabled).toBe(true);
+  expect(host.textContent).toContain("The smallest purchase is 1 credit.");
 });

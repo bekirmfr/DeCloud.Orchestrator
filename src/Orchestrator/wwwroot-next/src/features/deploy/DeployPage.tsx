@@ -12,6 +12,7 @@ import { ConstraintBuilder, MatchingNodes } from "./ConstraintBuilder";
 import { shouldRevealPassword, type DeployResult, type TemplateSpec, type Constraint } from "./deploySubmit";
 import { DeployTarget } from "./DeployTarget";
 import { DepositModal } from "../billing/DepositModal";
+import { credits } from "../billing/useBalance";
 import { PasswordReveal } from "./PasswordReveal";
 import type { AppError } from "../../api/errors";
 import { cores, VmSpec } from "../vms/VmSpec";
@@ -248,13 +249,13 @@ export function DeployPage() {
             {/* Hard fund gate — intercept BEFORE the form (design §: don't let someone
           configure a deploy they can't pay for). Server also enforces. */}
             {blocked ? (
-                <Card title="Add funds to deploy">
+                <Card title="Buy credits to deploy">
                     <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
-                        Your available balance is {balance?.balance?.toFixed(2) ?? "0.00"} {balance?.tokenSymbol ?? "USDC"}.
-                        Running this template costs about {costPerHour?.toFixed(4)} USDC/hour, so there’s no runway yet.
+                        You have {credits(balance?.balance?.toFixed(2) ?? "0.00")}.
+                        Running this template costs about {credits(costPerHour?.toFixed(4) ?? "")} per hour.
                     </p>
                     <button className="btn-primary" onClick={() => setDepositOpen(true)} style={{ marginTop: "var(--space-3)" }}>
-                        Add funds
+                        Buy credits
                     </button>
                 </Card>
             ) : (
@@ -275,7 +276,7 @@ export function DeployPage() {
                                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
                                     <span style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>Estimated cost</span>
                                     <span style={{ fontFamily: "var(--font-mono)", fontWeight: "var(--fw-medium)" }}>
-                                        {price.hourlyTotal.toFixed(4)} {price.currency}/hr
+                                        {credits(price.hourlyTotal.toFixed(4))}/hr
                                     </span>
                                 </div>
                                 <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-xs)", marginTop: 4, fontFamily: "var(--font-mono)" }}>
@@ -291,7 +292,7 @@ export function DeployPage() {
 
                         <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)", marginTop: 8 }}>
                             {days != null
-                                ? `Runs about ${days < 1 ? "less than a day" : `${Math.floor(days)} days`} on your current balance.`
+                                ? `Runs about ${days < 1 ? "less than a day" : `${Math.floor(days)} days`} on your credits.`
                                 : "Estimating cost…"}
                         </p>
                     </Card>
@@ -484,13 +485,13 @@ export function DeployPage() {
 
                                 {price && (
                                     <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: "var(--space-3)", gridColumn: "1 / -1" }}>
-                                        <Row k="CPU" v={`${price.cpuCost.toFixed(4)} ${price.currency}/hr`} />
-                                        <Row k="Memory" v={`${price.memoryCost.toFixed(4)} ${price.currency}/hr`} />
-                                        <Row k="Storage" v={`${price.storageCost.toFixed(4)} ${price.currency}/hr`} />
-                                        <Row k="Bandwidth" v={`${price.bandwidthCost.toFixed(4)} ${price.currency}/hr`} />
-                                        {price.gpuCost > 0 && <Row k="GPU" v={`${price.gpuCost.toFixed(4)} ${price.currency}/hr`} />}
-                                        {price.replicationCost > 0 && <Row k="Replication" v={`${price.replicationCost.toFixed(4)} ${price.currency}/hr`} />}
-                                        <Row k="Total" v={`${price.hourlyTotal.toFixed(4)} ${price.currency}/hr`} />
+                                        <Row k="CPU" v={`${credits(price.cpuCost.toFixed(4))}/hr`} />
+                                        <Row k="Memory" v={`${credits(price.memoryCost.toFixed(4))}/hr`} />
+                                        <Row k="Storage" v={`${credits(price.storageCost.toFixed(4))}/hr`} />
+                                        <Row k="Bandwidth" v={`${credits(price.bandwidthCost.toFixed(4))}/hr`} />
+                                        {price.gpuCost > 0 && <Row k="GPU" v={`${credits(price.gpuCost.toFixed(4))}/hr`} />}
+                                        {price.replicationCost > 0 && <Row k="Replication" v={`${credits(price.replicationCost.toFixed(4))}/hr`} />}
+                                        <Row k="Total" v={`${credits(price.hourlyTotal.toFixed(4))}/hr`} />
                                     </div>
                                 )}
 

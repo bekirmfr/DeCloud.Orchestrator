@@ -29,10 +29,18 @@ export interface BalanceResponse {
   totalBalance: number;
   /** Sum of HourlyRateCrypto across Running, non-paused VMs (server-computed). */
   hourlyBurnRate: number;
+  /** What earnings are paid out in, and what credits are bought with. */
   tokenSymbol: string;
   pendingDepositsList?: PendingDeposit[];
   recentUsage?: UsageSummary[];
 }
+
+/**
+ * How a customer's amounts are written: "18.13 credits". One credit costs 1 USD
+ * and is bought with 1 USDC, so the numbers are the server's own. Earnings are
+ * paid out in USDC and are never written this way.
+ */
+export const credits = (amount: number | string) => `${amount} ${Number(amount) === 1 ? "credit" : "credits"}`;
 
 export function useBalance(api: Api) {
   return useQuery({

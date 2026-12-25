@@ -3,13 +3,14 @@ import type { ReactNode, CSSProperties } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../auth/AuthProvider";
 import {
-    useBalance, useDepositInfo, runwayDays, formatRunway, LOW_RUNWAY_DAYS,
+    credits, useBalance, useDepositInfo, runwayDays, formatRunway, LOW_RUNWAY_DAYS,
 } from "./useBalance";
 import {
-    withdrawEarnings, readOnChain, addUsdcToWallet, readPlatformFees, withdrawPlatformFees,
+    withdrawEarnings, readOnChain, readPlatformFees, withdrawPlatformFees,
 } from "./paymentClient";
 import { useMyNodeEarnings } from "../nodes/useNodes";
 import { DepositModal } from "./DepositModal";
+import { PaymentDetails } from "./PaymentDetails";
 import { StatisticsSection } from "./StatisticsSection";
 
 // Phase 6 · Wallet. Balance/runway/usage (read-only, Slice 1) + native on-chain
@@ -121,19 +122,6 @@ export function WalletPage() {
         }
     }
 
-    async function onAddUsdc() {
-        if (!info) return;
-        setBusy(true); setErr(null); setProgress(null);
-        try {
-            const added = await addUsdcToWallet(await getSigner(), info, sym);
-            setProgress(added ? "USDC added to your wallet." : "The token may already be in your wallet.");
-        } catch (e) {
-            setErr(rejected(e) ? "Cancelled in wallet." : (e as Error).message || "Couldn't add the token.");
-        } finally {
-            setBusy(false);
-        }
-    }
-
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-4)", maxWidth: 760 }}>
             <div>
@@ -154,25 +142,13 @@ export function WalletPage() {
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "var(--space-3)", flexWrap: "wrap" }}>
                             <div>
                                 <span style={{ color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>Credits</span>
-                                <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-                                    <span style={{ fontSize: "var(--text-xl)", fontFamily: "var(--font-display)", fontWeight: 600 }}>{(bal.balance ?? 0).toFixed(2)}</span>
-                                    <span style={{ color: "var(--text-secondary)" }}>{sym}</span>
-                                </div>
+                                <div style={{ fontSize: "var(--text-xl)", fontFamily: "var(--font-display)", fontWeight: 600 }}>{(bal.balance ?? 0).toFixed(2)}</div>
                                 <div style={{ marginTop: 4, fontSize: "var(--text-sm)", color: lowRunway ? "var(--warning)" : "var(--text-secondary)" }}>
                                     {days == null ? "No active spend" : `Runway: ${formatRunway(days)}`}
-                                    {bal.hourlyBurnRate > 0 ? ` · ${bal.hourlyBurnRate.toFixed(4)} ${sym}/hr` : ""}
+                                    {bal.hourlyBurnRate > 0 ? ` · ${credits(bal.hourlyBurnRate.toFixed(4))}/hr` : ""}
                                 </div>
                             </div>
-                            <div style={{ display: "flex", gap: 8, whiteSpace: "nowrap", flexWrap: "wrap" }}>
-                                <button className="btn-primary" disabled={!connected || !info || busy} onClick={() => { setErr(null); setDepositOpen(true); }}>Buy credits</button>
-                                {connected && <button className="btn-ghost" disabled={!info || busy} onClick={onAddUsdc}>Add USDC to wallet</button>}
-                            </div>
-                        </div>
-
-                        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: "var(--space-3)", borderTop: "1px solid var(--border-subtle)", paddingTop: "var(--space-3)" }}>
-                            <Stat label="Available" value={money(bal.balance)} />
-                            <Stat label="Being confirmed" value={money(bal.pendingDeposits)} />
-                            <Stat label="Total" value={money(bal.totalBalance)} />
+                            <button className="btn-primary" disabled={!connected || !info || busy} onClick={() => { setErr(null); setDepositOpen(true); }}>Buy credits</button>
                         </div>
 
                         {!connected && <p style={{ margin: 0, color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>Connect your wallet to buy credits.</p>}
@@ -210,7 +186,7 @@ export function WalletPage() {
                         </Section>
                     )}
 
-                    <StatisticsSection api={api} symbol={sym} explorerTx={explorerTx} />
+                    <StatisticsSection api={api} payoutSymbol={sym} explorerTx={explorerTx} />
 
                     {bal.pendingDepositsList && bal.pendingDepositsList.length > 0 && (
                         <Section title="Purchases being confirmed">
@@ -220,7 +196,7 @@ export function WalletPage() {
                                         <span style={{ ...mono, color: "var(--text-secondary)" }}>
                                             {explorerTx(d.txHash) ? <a href={explorerTx(d.txHash)} target="_blank" rel="noreferrer" style={{ color: "var(--accent)" }}>{trunc(d.txHash)}</a> : trunc(d.txHash)}
                                         </span>
-                                        <span style={{ color: "var(--text-secondary)" }}>{money(d.amount)}</span>
+                                        <span style={{ color: "var(--text-secondary)" }}>{credits(d.amount.toFixed(2))}</span>
                                         <span style={{ color: "var(--text-tertiary)" }}>{d.confirmations}/{d.requiredConfirmations} confirmations</span>
                                     </div>
                                 ))}
@@ -235,7 +211,7 @@ export function WalletPage() {
                                     <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: "var(--space-3)", fontSize: "var(--text-sm)", flexWrap: "wrap" }}>
                                         <span style={{ ...mono, color: "var(--text-secondary)" }}>{trunc(u.vmId)}</span>
                                         <span style={{ color: "var(--text-tertiary)" }}>{u.duration.replace(/\.\d+$/, "")}</span>
-                                        <span style={{ color: "var(--text-secondary)" }}>{(u.cost ?? 0).toFixed(4)} {sym}</span>
+                                        <span style={{ color: "var(--text-secondary)" }}>{credits((u.cost ?? 0).toFixed(4))}</span>
                                         <span style={{ color: "var(--text-tertiary)" }}>{dt(u.createdAt)}</span>
                                     </div>
                                 ))}
@@ -246,19 +222,7 @@ export function WalletPage() {
             )}
 
             {info && (
-                <Section title="Payment details">
-                    <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>
-                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                            <span style={{ color: "var(--text-tertiary)", minWidth: 130 }}>Credits are paid to</span>
-                            <span style={{ ...mono, wordBreak: "break-all" }}>
-                                {info.explorerUrl ? <a href={`${info.explorerUrl}/address/${info.companyWalletAddress}`} target="_blank" rel="noreferrer" style={{ color: "var(--accent)" }}>{info.companyWalletAddress}</a> : info.companyWalletAddress}
-                            </span>
-                        </div>
-                        <div style={{ display: "flex", gap: 8 }}><span style={{ color: "var(--text-tertiary)", minWidth: 130 }}>Network</span><span>{info.chainName}</span></div>
-                        <div style={{ display: "flex", gap: 8 }}><span style={{ color: "var(--text-tertiary)", minWidth: 130 }}>Smallest purchase</span><span>{money(info.minDeposit)}</span></div>
-                        <div style={{ display: "flex", gap: 8 }}><span style={{ color: "var(--text-tertiary)", minWidth: 130 }}>Confirmations</span><span>{info.requiredConfirmations}</span></div>
-                    </div>
-                </Section>
+                <section style={card}><PaymentDetails info={info} payTo={info.companyWalletAddress} symbol={sym} /></section>
             )}
 
             {depositOpen && <DepositModal onClose={() => setDepositOpen(false)} />}

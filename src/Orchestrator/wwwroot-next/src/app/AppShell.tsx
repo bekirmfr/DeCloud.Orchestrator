@@ -4,7 +4,7 @@ import { Outlet, NavLink, Link, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthProvider";
 import { canAccessAdmin } from "./guards";
 import { ProfileMenu } from "../features/profile/ProfileMenu";
-import { useBalance, runwayDays, formatRunway, LOW_RUNWAY_DAYS } from "../features/billing/useBalance";
+import { credits, useBalance, runwayDays, formatRunway, LOW_RUNWAY_DAYS } from "../features/billing/useBalance";
 import { BalanceModal } from "../features/billing/BalanceModal";
 import { useMediaQuery, MOBILE_QUERY } from "./useMediaQuery";
 
@@ -165,13 +165,12 @@ function HeaderBalance() {
     const { api } = useAuth();
     const { data: bal } = useBalance(api);
     const [open, setOpen] = useState(false);
-    const sym = bal?.tokenSymbol ?? "USDC";
     const days = runwayDays(bal?.balance, bal?.hourlyBurnRate);
     const low = days != null && days < LOW_RUNWAY_DAYS;
     return (
         <>
-            <button onClick={() => setOpen(true)} aria-label="Balance and runway" style={{ background: "none", border: "none", cursor: "pointer", color: "inherit", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 1, padding: 0 }}>
-                <span className="mono" style={{ fontWeight: 500, fontSize: "var(--text-sm)" }}>{bal ? `${bal.balance.toFixed(2)} ${sym}` : "—"}</span>
+            <button onClick={() => setOpen(true)} aria-label="Credits and runway" style={{ background: "none", border: "none", cursor: "pointer", color: "inherit", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 1, padding: 0 }}>
+                <span className="mono" style={{ fontWeight: 500, fontSize: "var(--text-sm)" }}>{bal ? credits(bal.balance.toFixed(2)) : "—"}</span>
                 {days != null && <span style={{ fontSize: "var(--text-xs)", color: low ? "var(--warning)" : "var(--success)" }}>{formatRunway(days)} runway</span>}
             </button>
             {open && <BalanceModal onClose={() => setOpen(false)} />}
@@ -184,14 +183,13 @@ function DrawerBalance() {
     const { api } = useAuth();
     const { data: bal } = useBalance(api);
     const [open, setOpen] = useState(false);
-    const sym = bal?.tokenSymbol ?? "USDC";
     const days = runwayDays(bal?.balance, bal?.hourlyBurnRate);
     const low = days != null && days < LOW_RUNWAY_DAYS;
     return (
         <>
             <button onClick={() => setOpen(true)} style={{ textAlign: "left", background: "var(--surface-2)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius)", padding: "var(--space-3)", cursor: "pointer", color: "inherit", display: "flex", flexDirection: "column", gap: 2 }}>
-                <span style={{ fontSize: "var(--text-xs)", color: "var(--text-tertiary)" }}>Balance</span>
-                <span className="mono" style={{ fontWeight: 500, fontSize: "var(--text-md)" }}>{bal ? `${bal.balance.toFixed(2)} ${sym}` : "—"}</span>
+                <span style={{ fontSize: "var(--text-xs)", color: "var(--text-tertiary)" }}>Credits</span>
+                <span className="mono" style={{ fontWeight: 500, fontSize: "var(--text-md)" }}>{bal ? credits(bal.balance.toFixed(2)) : "—"}</span>
                 {days != null && <span style={{ fontSize: "var(--text-xs)", color: low ? "var(--warning)" : "var(--success)" }}>{formatRunway(days)} runway</span>}
             </button>
             {open && <BalanceModal onClose={() => setOpen(false)} />}
