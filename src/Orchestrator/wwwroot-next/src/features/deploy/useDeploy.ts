@@ -10,6 +10,7 @@ import {
   type VmTemplate, type DeployPayload, type DeployResult,
   type Constraint, type ConstraintVocabulary, type SchedulingPreview,
 } from "./deploySubmit";
+import { cores } from "../vms/VmSpec";
 
 export function useTemplate(api: Api, slugOrId: string) {
   return useQuery({
@@ -97,7 +98,7 @@ export function specFloorErrors(
   const gb = (b: number) => Math.round(b / 1024 ** 3);
   const errors: string[] = [];
   if (minimum.virtualCpuCores && spec.virtualCpuCores < minimum.virtualCpuCores)
-    errors.push(`This template needs at least ${minimum.virtualCpuCores} vCPU.`);
+    errors.push(`This template needs at least ${cores(minimum.virtualCpuCores)}.`);
   if (minimum.memoryBytes && spec.memoryBytes < minimum.memoryBytes)
     errors.push(`This template needs at least ${gb(minimum.memoryBytes)} GB of memory.`);
   if (minimum.diskBytes && spec.diskBytes < minimum.diskBytes)

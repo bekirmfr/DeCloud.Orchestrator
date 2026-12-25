@@ -14,6 +14,7 @@ import { DeployTarget } from "./DeployTarget";
 import { DepositModal } from "../billing/DepositModal";
 import { PasswordReveal } from "./PasswordReveal";
 import type { AppError } from "../../api/errors";
+import { cores, VmSpec } from "../vms/VmSpec";
 
 // Phase 3 · deploy sub-step 2 — the ONE-CLICK deploy page.
 // Route: /app/marketplace/:slug/deploy. The hot path is a single button:
@@ -262,7 +263,7 @@ export function DeployPage() {
                         {/* The EFFECTIVE spec — what will actually be deployed — so editing a
                 Customize field updates this summary and the price together. */}
                         <p style={{ fontFamily: "var(--font-mono)", fontSize: 13 }}>
-                            {effCpu} vCPU · {effMemGb} GB RAM · {effDiskGb} GB disk
+                            <VmSpec cpu={effCpu} memoryGb={effMemGb} diskGb={effDiskGb} />
                         </p>
                         <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)", marginTop: 4 }}>
                             {QUALITY_TIERS[effTier]?.split(" — ")[0] ?? "Standard"} ·{" "}
@@ -353,7 +354,7 @@ export function DeployPage() {
                         {customize && (
                             <div style={{ marginTop: "var(--space-4)", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))", gap: "var(--space-3)", alignItems: "start" }}>
                                 <label className="field">
-                                    <span>vCPU</span>
+                                    <span>CPU cores</span>
                                     <input type="number" min={1} max={32} value={effCpu}
                                         onChange={(e) => setCpu(Number(e.target.value))} />
                                     <Hint>{CUSTOMIZE_HINTS.cpu}</Hint>
@@ -476,8 +477,8 @@ export function DeployPage() {
 
                                 {template.minimumSpec && (
                                     <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-xs)", gridColumn: "1 / -1" }}>
-                                        Minimum for this template: {template.minimumSpec.virtualCpuCores ?? 1} vCPU ·{" "}
-                                        {gbOf(template.minimumSpec.memoryBytes)} GB · {gbOf(template.minimumSpec.diskBytes)} GB
+                                        Minimum for this template: {cores(template.minimumSpec.virtualCpuCores ?? 1)} ·{" "}
+                                        {gbOf(template.minimumSpec.memoryBytes)} GB RAM · {gbOf(template.minimumSpec.diskBytes)} GB disk
                                     </p>
                                 )}
 

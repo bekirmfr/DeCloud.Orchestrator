@@ -6,6 +6,7 @@ import { useVms, VMS_PAGE_SIZE, type VmSummary } from "./useVms";
 import { vmStatusBadge, unpaidStopTime, type BadgeTone } from "./vmStatus";
 import { useMediaQuery, MOBILE_QUERY } from "../../app/useMediaQuery";
 import type { AppError } from "../../api/errors";
+import { VmSpec } from "./VmSpec";
 
 // Phase 3 · step 1a — the VM list. Paged (GET /api/vms), status-badged, links to
 // the detail cockpit. Retires the legacy Virtual Machines page. Live metrics and
@@ -58,8 +59,9 @@ function VmName({ vm }: { vm: VmSummary }) {
   );
 }
 
-const specLine = (s: VmSummary["spec"]) =>
-  `${s.virtualCpuCores} vCPU · ${gib(s.memoryBytes)} GB · ${gib(s.diskBytes)} GB`;
+const specLine = (s: VmSummary["spec"]) => (
+  <VmSpec cpu={s.virtualCpuCores} memoryGb={gib(s.memoryBytes)} diskGb={gib(s.diskBytes)} />
+);
 
 export function VmsPage() {
   const { api, wallet } = useAuth();

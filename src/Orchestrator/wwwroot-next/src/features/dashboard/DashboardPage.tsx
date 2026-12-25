@@ -10,6 +10,7 @@ import { QUALITY_TIERS, enumNum } from "../templates/templateForm";
 import { useUserRealtime } from "../../realtime/useUserRealtime";
 import { useMediaQuery, MOBILE_QUERY } from "../../app/useMediaQuery";
 import type { AppError } from "../../api/errors";
+import { Place, VmSpec } from "../vms/VmSpec";
 
 // Phase 3 · the DASHBOARD: operate + fund home (DESIGN §2). Two-column on desktop
 // (workloads left, balance right), stacked on mobile; plus Nodes / Templates
@@ -128,19 +129,20 @@ export function DashboardPage() {
                                                 Credit ran out, stopping since {unpaidStopTime(vm.status, vm.unpaidStopAt)}
                                             </div>
                                         )}
-                                        {locality && <div style={{ fontSize: "var(--text-xs)", color: "var(--text-tertiary)", marginTop: 1 }}>{locality}</div>}
+                                        {locality && <div style={{ fontSize: "var(--text-xs)", color: "var(--text-tertiary)", marginTop: 1 }}><Place>{locality}</Place></div>}
                                     </div>
                                 </div>
-                                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", justifyContent: "flex-start" }}>
+                                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", justifyContent: "flex-start", ...(mobile && { order: 1, flexBasis: "100%", paddingLeft: 18 }) }}>
                                     {tier && <span className={`badge ${gpuOn ? "accent" : "neutral"}`}>{tier}</span>}
-                                    <span className="mono" style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>{vm.spec.virtualCpuCores} vCPU · {gib(vm.spec.memoryBytes)} GB</span>
-                                    {rate != null && rate > 0 && (
-                                        <div style={{ textAlign: "right", minWidth: 72 }}>
-                                            <div className="mono" style={{ fontSize: "var(--text-sm)", color: "var(--text-primary)" }}>{rate.toFixed(4)}</div>
-                                            <div style={{ fontSize: "var(--text-xs)", color: "var(--text-tertiary)" }}>USDC/hr</div>
-                                        </div>
-                                    )}
+                                    <span className="mono" style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}><VmSpec cpu={vm.spec.virtualCpuCores} memoryGb={gib(vm.spec.memoryBytes)} /></span>
                                 </div>
+                                {/* On a phone: beside the name, with the size on its own line below. */}
+                                {rate != null && rate > 0 && (
+                                    <div style={{ textAlign: "right", minWidth: 72 }}>
+                                        <div className="mono" style={{ fontSize: "var(--text-sm)", color: "var(--text-primary)" }}>{rate.toFixed(4)}</div>
+                                        <div style={{ fontSize: "var(--text-xs)", color: "var(--text-tertiary)" }}>USDC/hr</div>
+                                    </div>
+                                )}
                             </div>
                         );
                     })}

@@ -72,7 +72,7 @@ export function ProfilePage() {
         <section style={card}>
           <strong style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>Quotas</strong>
           <Quota label="Virtual machines" current={q.currentVms} max={q.maxVms} fmt={n} />
-          <Quota label="vCPU cores" current={q.currentVirtualCpuCores} max={q.maxVirtualCpuCores} fmt={n} />
+          <Quota label="CPU cores" current={q.currentVirtualCpuCores} max={q.maxVirtualCpuCores} fmt={n} />
           <Quota label="Memory" current={q.currentMemoryBytes} max={q.maxMemoryBytes} fmt={gb} />
           <Quota label="Storage" current={q.currentStorageBytes} max={q.maxStorageBytes} fmt={gb} />
         </section>

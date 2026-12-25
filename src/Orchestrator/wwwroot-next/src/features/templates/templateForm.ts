@@ -223,7 +223,7 @@ export function toPayload(f: TemplateForm): Record<string, unknown> {
 
 /** Client-side guard: RecommendedSpec must meet or exceed MinimumSpec (server rejects otherwise). */
 export function specError(f: TemplateForm): string | null {
-  if (f.recCpu < f.minCpu) return "Recommended vCPU is below the minimum.";
+  if (f.recCpu < f.minCpu) return "Recommended CPU cores are below the minimum.";
   if (f.recMemMb < f.minMemMb) return "Recommended memory is below the minimum.";
   if (f.recDiskGb < f.minDiskGb) return "Recommended disk is below the minimum.";
   return null;

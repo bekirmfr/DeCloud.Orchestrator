@@ -3,6 +3,7 @@ import { type CSSProperties, type ReactNode } from "react";
 import { useAuth } from "../../auth/AuthProvider";
 import { useTemplates, useCategories, type VmTemplateSummary, type TemplateFilters } from "./useMarketplace";
 import { MyTemplatesPage } from "../templates/MyTemplatesPage";
+import { VmSpec } from "../vms/VmSpec";
 
 // Phase 5 · Marketplace. Two tabs (URL-driven, ?tab=): Search — the published
 // template browse (GET /templates), URL-driven filters, into the deploy flow;
@@ -74,7 +75,7 @@ function TemplateCard({ t }: { t: VmTemplateSummary }) {
       <Badges t={t} />
 
       <div className="mono" style={{ color: "var(--text-secondary)", fontSize: "var(--text-xs)" }}>
-        {t.recommendedCpuCores} vCPU · {gib(t.recommendedMemoryBytes)} GB · {gib(t.recommendedDiskBytes)} GB
+        <VmSpec cpu={t.recommendedCpuCores} memoryGb={gib(t.recommendedMemoryBytes)} diskGb={gib(t.recommendedDiskBytes)} />
       </div>
 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginTop: "auto" }}>

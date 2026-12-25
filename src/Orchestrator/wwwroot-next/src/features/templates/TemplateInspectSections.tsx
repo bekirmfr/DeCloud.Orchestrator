@@ -121,8 +121,8 @@ export function TemplateInspectSections({ template: t }: { template: VmTemplate 
         <>
             {sec("Resources", (
                 <div style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)", display: "flex", flexDirection: "column", gap: 4 }}>
-                    <span>Recommended: {rec?.virtualCpuCores ?? "—"} vCPU · {mb(rec?.memoryBytes)} · {gb(rec?.diskBytes)} · image {rec?.imageId || "OS-agnostic"} · tier {label(QUALITY_TIERS, rec?.qualityTier)}</span>
-                    <span>Minimum: {min?.virtualCpuCores ?? "—"} vCPU · {mb(min?.memoryBytes)} · {gb(min?.diskBytes)} · tier {label(QUALITY_TIERS, min?.qualityTier)}</span>
+                    <span>Recommended: {rec?.virtualCpuCores ?? "—"} cores · {mb(rec?.memoryBytes)} · {gb(rec?.diskBytes)} · image {rec?.imageId || "OS-agnostic"} · tier {label(QUALITY_TIERS, rec?.qualityTier)}</span>
+                    <span>Minimum: {min?.virtualCpuCores ?? "—"} cores · {mb(min?.memoryBytes)} · {gb(min?.diskBytes)} · tier {label(QUALITY_TIERS, min?.qualityTier)}</span>
                     <span>GPU: {t.requiresGpu ? label(GPU_MODES, t.defaultGpuMode) : "None"} · Bandwidth: {label(BANDWIDTH_TIERS, t.defaultBandwidthTier)}</span>
                 </div>
             ))}

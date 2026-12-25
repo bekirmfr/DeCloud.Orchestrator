@@ -21,6 +21,7 @@ using Orchestrator.Services.SystemVm;
 using Orchestrator.Services.Tenant;
 using Orchestrator.Services.VmScheduling;
 using Serilog;
+using Serilog.Events;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
@@ -29,6 +30,11 @@ using System.Threading.RateLimiting;
 
 // Configure Serilog
 Log.Logger = new LoggerConfiguration()
+    // These two write every address in full, coming in and going out. Some carry secrets:
+    // a VM password and login token (terminal, files, live updates), or whatever a
+    // customer's own site puts there. RequestLoggingMiddleware logs requests without them.
+    .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
+    .MinimumLevel.Override("System.Net.Http.HttpClient", LogEventLevel.Warning)
     .WriteTo.Console()
     .WriteTo.File("logs/orchestrator-.log", rollingInterval: RollingInterval.Day)
     .CreateLogger();
@@ -575,6 +581,22 @@ builder.Services.AddHealthChecks()
     });
 
 var app = builder.Build();
+
+// No other website may show DeCloud inside its own page and trick a customer into clicking.
+// First in line, so that it covers every answer. Customers' own sites pass through here too
+// (SubdomainProxyMiddleware) and decide for themselves.
+app.Use((context, next) =>
+{
+    if (!context.Request.Headers.ContainsKey("X-DeCloud-Subdomain"))
+    {
+        var headers = context.Response.Headers;
+        headers.ContentSecurityPolicy = "frame-ancestors 'none'";
+        headers.XFrameOptions = "DENY"; // the same, for old browsers
+        headers.XContentTypeOptions = "nosniff";
+        headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+    }
+    return next(context);
+});
 
 // =====================================================
 // CRITICAL: Load State from MongoDB on Startup

@@ -6,6 +6,7 @@ import {
     useMyNodes, useMyNodeEarnings, useNodeSearch, nodeStatus, SORT_OPTIONS,
     type OrchNode, type NodeEarnings, type NodeAdvertisement, type NodeSearchCriteria,
 } from "./useNodes";
+import { cores } from "../vms/VmSpec";
 
 // Phase 5 · Nodes (slice 1). Tabbed: "My nodes" (owner view over the fleet) and
 // "Search" (public marketplace advertisements with filters).
@@ -90,7 +91,7 @@ function AdCard({ a }: { a: NodeAdvertisement }) {
             </div>
             {a.description && <p style={{ margin: "4px 0 0", color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>{a.description}</p>}
             <div style={{ ...metaRow, marginTop: 6 }}>
-                {cap?.cpuCores != null && <span>{cap.cpuCores} vCPU{cap.cpuModel ? ` · ${cap.cpuModel}` : ""}</span>}
+                {cap?.cpuCores != null && <span>{cores(cap.cpuCores)}{cap.cpuModel ? ` · ${cap.cpuModel}` : ""}</span>}
                 {cap?.hasGpu && <span>GPU{cap.gpuModel ? ` · ${cap.gpuModel}` : ""}</span>}
                 {cap?.hasNvmeStorage && <span>NVMe</span>}
                 <span>Uptime {pct(a.uptimePercentage)}</span>
