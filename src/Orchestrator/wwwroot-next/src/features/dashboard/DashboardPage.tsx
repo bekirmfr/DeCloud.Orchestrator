@@ -125,7 +125,7 @@ export function DashboardPage() {
                                         </div>
                                         {unpaidStopTime(vm.status, vm.unpaidStopAt) && (
                                             <div style={{ fontSize: "var(--text-xs)", color: "var(--warning)", marginTop: 1 }}>
-                                                Balance ran out, stops {unpaidStopTime(vm.status, vm.unpaidStopAt)}
+                                                Credit ran out, stopping since {unpaidStopTime(vm.status, vm.unpaidStopAt)}
                                             </div>
                                         )}
                                         {locality && <div style={{ fontSize: "var(--text-xs)", color: "var(--text-tertiary)", marginTop: 1 }}>{locality}</div>}

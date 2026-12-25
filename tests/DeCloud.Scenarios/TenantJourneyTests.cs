@@ -7,7 +7,7 @@ namespace DeCloud.Scenarios;
 
 /// <summary>
 /// The basic tenant journey, end to end against the local stack:
-/// new wallet → sign in → accept ToS → deposit USDC → VM runs on a node → VM deleted.
+/// new wallet → sign in → accept ToS → buy credits → VM runs on a node → VM deleted.
 /// </summary>
 [Collection(StackCollection.Name)]
 public sealed class TenantJourneyTests
@@ -18,7 +18,7 @@ public sealed class TenantJourneyTests
     public TenantJourneyTests(Stack stack) => _stack = stack;
 
     [Fact]
-    public async Task Deposit_shows_up_in_the_tenant_balance()
+    public async Task Bought_credits_show_up_in_the_tenant_balance()
     {
         var tenant = new Tenant(_stack);
         await tenant.SignInAsync();
@@ -26,17 +26,31 @@ public sealed class TenantJourneyTests
 
         Assert.Equal(0m, await tenant.GetBalanceAsync());
 
-        await tenant.DepositAsync(25m);
+        // No credit, no VM: the server refuses, not only the web page.
+        using var api = tenant.Api();
+        var refused = await api.PostAsJsonAsync("/api/vms", new
+        {
+            name = "scenario-no-credit",
+            spec = new { virtualCpuCores = 1, memoryBytes = 1L << 30, diskBytes = 10L << 30 },
+        });
+        Assert.False(refused.IsSuccessStatusCode, "a VM was created without credit");
+        Assert.Contains("INSUFFICIENT_BALANCE", await refused.Content.ReadAsStringAsync());
 
-        // The balance is read from the chain; give the orchestrator its one confirmation.
-        await Stack.Eventually("deposited balance", TimeSpan.FromSeconds(30), async () =>
+        await tenant.BuyCreditsAsync(25m);
+
+        // The purchase is read from the chain; give the orchestrator its one confirmation.
+        await Stack.Eventually("the credits", TimeSpan.FromSeconds(30), async () =>
             await tenant.GetBalanceAsync() >= 25m);
+
+        // Exactly what was paid, once, however often the chain is read again.
+        await Task.Delay(TimeSpan.FromSeconds(10));
+        Assert.Equal(25m, await tenant.GetBalanceAsync());
     }
 
     [Fact]
     public async Task Vm_is_scheduled_runs_and_is_deleted()
     {
-        var tenant = await Tenant.ReadyWithDepositAsync(_stack, 25m);
+        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
         var vmId = await tenant.CreateSmallVmAsync();
 
         // Ports are opened to this address, so it must never be a made-up one.

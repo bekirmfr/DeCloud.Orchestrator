@@ -122,6 +122,7 @@ services:
         export Payment__ChainId="$$CHAIN_ID"
         export Payment__EscrowContractAddress="$$ESCROW_ADDRESS"
         export Payment__UsdcTokenAddress="$$USDC_ADDRESS"
+        export Payment__CompanyWalletAddress="$$COMPANY_WALLET_ADDRESS"
         export Payment__OrchestratorWalletAddress="$$ORCHESTRATOR_ADDRESS"
         export Admin__WalletAddress="$$ORCHESTRATOR_ADDRESS"
         exec dotnet Orchestrator.dll
@@ -144,8 +145,10 @@ services:
       Billing__PeriodicInterval: "00:00:05"
       Billing__InitialDelay: "00:00:05"
       Billing__MinimumPeriod: "00:00:05"
-      # Stop a VM 30 s after its owner's balance ran out (production default: 24 hours)
-      Billing__UnpaidGracePeriod: "00:00:30"
+      # Warn when the owner's credit lasts less than an hour (production default: 24 hours)
+      Billing__LowCreditWarning: "01:00:00"
+      # Look for credit purchases every few seconds (production default: every 30 s)
+      Billing__PurchaseScanInterval: "00:00:03"
       # Settle every few seconds, however little is owed
       # (appsettings.json: every minute, at least 1 USDC in total)
       Payment__SettlementInterval: "00:00:05"

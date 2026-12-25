@@ -46,7 +46,7 @@ public sealed class NodeTokenTests
     [Fact]
     public async Task Only_the_host_of_a_vm_can_report_its_blocks()
     {
-        var tenant = await Tenant.ReadyWithDepositAsync(_stack, 25m);
+        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
         var vmId = await tenant.CreateSmallVmAsync();
         var vm = await tenant.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.FromMinutes(2));
 

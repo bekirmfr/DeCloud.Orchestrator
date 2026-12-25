@@ -140,6 +140,8 @@ public static class PaymentExtensions
 
         // The ledger of charges and settlements, kept in MongoDB
         services.AddSingleton(sp => new UsageLedger(sp.GetService<IMongoDatabase>()));
+        // Credits bought by users; with the charges above, the whole book
+        services.AddSingleton(sp => new CreditLedger(sp.GetService<IMongoDatabase>()));
 
         // Spending and earnings per day, week or month
         services.AddSingleton<StatisticsService>();
@@ -147,6 +149,7 @@ public static class PaymentExtensions
         // Settlement Service - handles usage tracking and settlements
         services.AddSingleton<ISettlementService, SettlementService>();
         services.AddSingleton<LedgerCheckService>();
+        services.AddSingleton<BooksCheckService>();
 
         // =====================================================
         // BACKGROUND SERVICES (Order matters for dependency resolution)
@@ -154,11 +157,13 @@ public static class PaymentExtensions
 
         // 2. Billing Service — bills users based on node heartbeat liveness.
         //    Pauses billing when the host heartbeat goes stale; resumes when
-        //    fresh heartbeats return. When the balance runs out it warns the owner,
-        //    and stops the VM after BillingOptions.UnpaidGracePeriod.
+        //    fresh heartbeats return. It warns the owner when their credit gets low
+        //    (BillingOptions.LowCreditWarning) and stops the VM when it is used up.
         services.AddSingleton<BillingService>();
         services.AddHostedService(sp => sp.GetRequiredService<BillingService>());
         services.AddHostedService<OnChainSettlementService>();
+        // Reads the chain for USDC sent to the company wallet and adds the credits.
+        services.AddHostedService<CreditPurchaseService>();
 
         // 3. Settlement Service - batches payments to nodes (commented out for now)
         // services.AddHostedService<SettlementService>();

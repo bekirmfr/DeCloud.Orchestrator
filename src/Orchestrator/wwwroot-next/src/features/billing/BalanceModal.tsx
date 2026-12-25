@@ -68,10 +68,10 @@ export function BalanceModal({ onClose }: { onClose: () => void }) {
     <>
       <div onClick={() => !busy && onClose()} style={overlay}>
         <div onClick={(e) => e.stopPropagation()} style={modalCard}>
-          <ModalHeader icon="💵" title="Balance" onClose={onClose} busy={busy} />
+          <ModalHeader icon="💵" title="Credits" onClose={onClose} busy={busy} />
           <div style={modalBody}>
             <div style={{ textAlign: "center" }}>
-              <div style={{ color: "var(--text-tertiary)", fontSize: "var(--text-xs)", letterSpacing: "var(--track-eyebrow)", textTransform: "uppercase" }}>Available balance</div>
+              <div style={{ color: "var(--text-tertiary)", fontSize: "var(--text-xs)", letterSpacing: "var(--track-eyebrow)", textTransform: "uppercase" }}>Credits</div>
               <div style={{ display: "flex", alignItems: "baseline", justifyContent: "center", gap: 8, marginTop: 4 }}>
                 <span style={{ fontSize: "var(--text-xl)", fontFamily: "var(--font-display)", fontWeight: 600 }}>{(bal?.balance ?? 0).toFixed(2)}</span>
                 <span style={{ color: "var(--text-secondary)" }}>{sym}</span>
@@ -80,18 +80,17 @@ export function BalanceModal({ onClose }: { onClose: () => void }) {
 
             <div style={infoCard}>
               <StatRow label="Confirmed" value={money(bal?.confirmedBalance)} />
-              <StatRow label="Unpaid usage" value={money(bal?.unpaidUsage)} tone={(bal?.unpaidUsage ?? 0) > 0 ? "var(--warning)" : undefined} />
               {connected && <StatRow label="Pending earnings" value={money(pendingPayout)} />}
             </div>
 
             {connected ? (
               <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
-                <button className="btn-primary" style={bigBtn} disabled={busy} onClick={() => setDepositOpen(true)}>+ Deposit</button>
+                <button className="btn-primary" style={bigBtn} disabled={busy} onClick={() => setDepositOpen(true)}>+ Buy credits</button>
                 <button className="btn-ghost" style={bigBtn} disabled={busy || pendingPayout <= 0} onClick={onWithdraw}>Withdraw earnings</button>
                 <button className="btn-ghost" style={bigBtn} disabled={busy || !info} onClick={onAddUsdc}>Add USDC to wallet</button>
               </div>
             ) : (
-              <p style={{ margin: 0, color: "var(--text-tertiary)", fontSize: "var(--text-xs)", textAlign: "center" }}>Connect your wallet to deposit or withdraw.</p>
+              <p style={{ margin: 0, color: "var(--text-tertiary)", fontSize: "var(--text-xs)", textAlign: "center" }}>Connect your wallet to buy credits or withdraw earnings.</p>
             )}
 
             {progress && <p style={{ margin: 0, color: "var(--text-accent)", fontSize: "var(--text-sm)", textAlign: "center" }}>{progress}</p>}

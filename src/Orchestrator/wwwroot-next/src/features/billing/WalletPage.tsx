@@ -6,15 +6,14 @@ import {
     useBalance, useDepositInfo, runwayDays, formatRunway, LOW_RUNWAY_DAYS,
 } from "./useBalance";
 import {
-    withdrawEarnings, readOnChain, addUsdcToWallet, withdrawableDeposit, readPlatformFees, withdrawPlatformFees,
+    withdrawEarnings, readOnChain, addUsdcToWallet, readPlatformFees, withdrawPlatformFees,
 } from "./paymentClient";
 import { useMyNodeEarnings } from "../nodes/useNodes";
 import { DepositModal } from "./DepositModal";
-import { WithdrawModal } from "./WithdrawModal";
 import { StatisticsSection } from "./StatisticsSection";
 
 // Phase 6 · Wallet. Balance/runway/usage (read-only, Slice 1) + native on-chain
-// deposit & earnings-withdraw (Slice 2, via paymentClient — see its header for
+// credit purchase & earnings-withdraw (Slice 2, via paymentClient — see its header for
 // the safety guards). The wallet is the final confirmation gate.
 
 const card: CSSProperties = {
@@ -71,7 +70,6 @@ export function WalletPage() {
     });
 
     const [depositOpen, setDepositOpen] = useState(false);
-    const [withdrawOpen, setWithdrawOpen] = useState(false);
     const [busy, setBusy] = useState(false);
     const [progress, setProgress] = useState<string | null>(null);
     const [err, setErr] = useState<string | null>(null);
@@ -82,7 +80,6 @@ export function WalletPage() {
     const lowRunway = days != null && days < LOW_RUNWAY_DAYS;
     const explorerTx = (hash: string) => (info?.explorerUrl ? `${info.explorerUrl}/tx/${hash}` : undefined);
     const pendingPayout = onchain?.pendingPayout ?? 0;
-    const maxWithdraw = onchain && bal ? withdrawableDeposit(onchain.userBalance, bal.balance) : 0;
     // Accruing node revenue not yet settled on-chain — will move to the escrow
     // (withdrawable) at the next settlement. Node share only; per-node reliable.
     const { data: nodeEarnings } = useMyNodeEarnings(api);
@@ -142,7 +139,7 @@ export function WalletPage() {
             <div>
                 <h1 style={{ margin: 0 }}>Wallet</h1>
                 <p style={{ margin: "var(--space-1) 0 0", color: "var(--text-secondary)" }}>
-                    Your deposit balance funds running VMs. Top up before your runway runs out.
+                    Your credits pay for running VMs. Buy more before your runway runs out.
                 </p>
             </div>
 
@@ -156,7 +153,7 @@ export function WalletPage() {
                     <section style={card}>
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "var(--space-3)", flexWrap: "wrap" }}>
                             <div>
-                                <span style={{ color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>Available balance</span>
+                                <span style={{ color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>Credits</span>
                                 <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
                                     <span style={{ fontSize: "var(--text-xl)", fontFamily: "var(--font-display)", fontWeight: 600 }}>{(bal.balance ?? 0).toFixed(2)}</span>
                                     <span style={{ color: "var(--text-secondary)" }}>{sym}</span>
@@ -167,20 +164,18 @@ export function WalletPage() {
                                 </div>
                             </div>
                             <div style={{ display: "flex", gap: 8, whiteSpace: "nowrap", flexWrap: "wrap" }}>
-                                <button className="btn-primary" disabled={!connected || !info || busy} onClick={() => { setErr(null); setDepositOpen(true); }}>Deposit</button>
-                                {connected && <button className="btn-ghost" disabled={!info || busy || maxWithdraw <= 0} onClick={() => { setErr(null); setProgress(null); setWithdrawOpen(true); }}>Withdraw</button>}
+                                <button className="btn-primary" disabled={!connected || !info || busy} onClick={() => { setErr(null); setDepositOpen(true); }}>Buy credits</button>
                                 {connected && <button className="btn-ghost" disabled={!info || busy} onClick={onAddUsdc}>Add USDC to wallet</button>}
                             </div>
                         </div>
 
                         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: "var(--space-3)", borderTop: "1px solid var(--border-subtle)", paddingTop: "var(--space-3)" }}>
-                            <Stat label="Confirmed" value={money(bal.confirmedBalance)} />
-                            <Stat label="Pending deposits" value={money(bal.pendingDeposits)} />
-                            <Stat label="Unpaid usage" value={money(bal.unpaidUsage)} tone={bal.unpaidUsage > 0 ? "var(--warning)" : undefined} />
+                            <Stat label="Available" value={money(bal.balance)} />
+                            <Stat label="Being confirmed" value={money(bal.pendingDeposits)} />
                             <Stat label="Total" value={money(bal.totalBalance)} />
                         </div>
 
-                        {!connected && <p style={{ margin: 0, color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>Connect your wallet to deposit or withdraw.</p>}
+                        {!connected && <p style={{ margin: 0, color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>Connect your wallet to buy credits.</p>}
                     </section>
 
                     {connected && (
@@ -218,7 +213,7 @@ export function WalletPage() {
                     <StatisticsSection api={api} symbol={sym} explorerTx={explorerTx} />
 
                     {bal.pendingDepositsList && bal.pendingDepositsList.length > 0 && (
-                        <Section title="Pending deposits">
+                        <Section title="Purchases being confirmed">
                             <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
                                 {bal.pendingDepositsList.map((d, i) => (
                                     <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: "var(--space-3)", fontSize: "var(--text-sm)", flexWrap: "wrap" }}>
@@ -251,25 +246,22 @@ export function WalletPage() {
             )}
 
             {info && (
-                <Section title="Deposit details">
+                <Section title="Payment details">
                     <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>
                         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                            <span style={{ color: "var(--text-tertiary)", minWidth: 130 }}>Escrow address</span>
+                            <span style={{ color: "var(--text-tertiary)", minWidth: 130 }}>Credits are paid to</span>
                             <span style={{ ...mono, wordBreak: "break-all" }}>
-                                {info.explorerUrl ? <a href={`${info.explorerUrl}/address/${info.escrowContractAddress}`} target="_blank" rel="noreferrer" style={{ color: "var(--accent)" }}>{info.escrowContractAddress}</a> : info.escrowContractAddress}
+                                {info.explorerUrl ? <a href={`${info.explorerUrl}/address/${info.companyWalletAddress}`} target="_blank" rel="noreferrer" style={{ color: "var(--accent)" }}>{info.companyWalletAddress}</a> : info.companyWalletAddress}
                             </span>
                         </div>
                         <div style={{ display: "flex", gap: 8 }}><span style={{ color: "var(--text-tertiary)", minWidth: 130 }}>Network</span><span>{info.chainName}</span></div>
-                        <div style={{ display: "flex", gap: 8 }}><span style={{ color: "var(--text-tertiary)", minWidth: 130 }}>Minimum deposit</span><span>{money(info.minDeposit)}</span></div>
+                        <div style={{ display: "flex", gap: 8 }}><span style={{ color: "var(--text-tertiary)", minWidth: 130 }}>Smallest purchase</span><span>{money(info.minDeposit)}</span></div>
                         <div style={{ display: "flex", gap: 8 }}><span style={{ color: "var(--text-tertiary)", minWidth: 130 }}>Confirmations</span><span>{info.requiredConfirmations}</span></div>
                     </div>
                 </Section>
             )}
 
             {depositOpen && <DepositModal onClose={() => setDepositOpen(false)} />}
-            {withdrawOpen && (
-                <WithdrawModal max={maxWithdraw} unpaid={bal?.unpaidUsage ?? 0} running={(bal?.hourlyBurnRate ?? 0) > 0} sym={sym} onClose={() => setWithdrawOpen(false)} />
-            )}
         </div>
     );
 }

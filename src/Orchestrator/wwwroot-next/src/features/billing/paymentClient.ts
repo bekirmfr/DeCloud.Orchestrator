@@ -1,34 +1,27 @@
 import { Contract, getAddress, parseUnits, formatUnits, type Signer } from "ethers";
 import type { DepositInfoResponse } from "./useBalance";
 
-// Phase 6 · Slice 2. On-chain money flows, ported faithfully from the legacy
-// payment.js. The orchestrator never moves funds — these talk to the escrow
-// directly via the wallet signer.
+// On-chain money flows, through the user's own wallet. The orchestrator never
+// moves a user's funds.
 //
-// SAFETY — every guard from the reference is preserved:
-//   • frozen()/replacementContract — never deposit into a replaced contract.
-//     Withdrawals stay open: the contract keeps them working after a freeze.
-//   • minimum deposit, USDC balance, allowance-then-approve, real decimals.
+//   • Buying credits is a plain USDC transfer to the company wallet.
+//   • Earnings (node and template revenue) are withdrawn from the escrow contract.
+//
+// SAFETY:
+//   • minimum amount, USDC balance, real decimals.
 //   • EIP-1559 gas floors tuned for Polygon (×1.2, min 30 gwei, 50/30 fallback).
 //   • network match — fail CLOSED (ask the user to switch) rather than auto-add
 //     a chain with guessed params.
-// The wallet is the final gate: it shows amount + contract before the user signs.
-// This code cannot be executed here — VERIFY ON POLYGON AMOY BEFORE MAINNET.
+// The wallet is the final gate: it shows amount and receiver before the user signs.
 
 const USDC_ABI = [
-  "function approve(address spender, uint256 amount) returns (bool)",
-  "function allowance(address owner, address spender) view returns (uint256)",
+  "function transfer(address to, uint256 amount) returns (bool)",
   "function balanceOf(address account) view returns (uint256)",
   "function decimals() view returns (uint8)",
 ];
 const ESCROW_ABI = [
-  "function deposit(uint256 amount)",
-  "function withdrawBalance(uint256 amount)",
-  "function userBalances(address) view returns (uint256)",
   "function nodePendingPayouts(address) view returns (uint256)",
   "function nodeWithdraw(uint256 amount)",
-  "function frozen() view returns (bool)",
-  "function replacementContract() view returns (address)",
   "function owner() view returns (address)",
   "function platformFees() view returns (uint256)",
   "function withdrawPlatformFees(address to, uint256 amount)",
@@ -44,19 +37,13 @@ export interface TxProgress {
 type Overrides = { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint };
 interface ContractTx { hash: string; wait(): Promise<unknown> }
 interface UsdcContract {
-  approve(spender: string, amount: bigint, overrides?: Overrides): Promise<ContractTx>;
-  allowance(owner: string, spender: string): Promise<bigint>;
+  transfer(to: string, amount: bigint, overrides?: Overrides): Promise<ContractTx>;
   balanceOf(account: string): Promise<bigint>;
   decimals(): Promise<bigint>;
 }
 interface EscrowContract {
-  deposit(amount: bigint, overrides?: Overrides): Promise<ContractTx>;
-  withdrawBalance(amount: bigint, overrides?: Overrides): Promise<ContractTx>;
-  userBalances(addr: string): Promise<bigint>;
   nodePendingPayouts(addr: string): Promise<bigint>;
   nodeWithdraw(amount: bigint | number, overrides?: Overrides): Promise<ContractTx>;
-  frozen(): Promise<boolean>;
-  replacementContract(): Promise<string>;
   owner(): Promise<string>;
   platformFees(): Promise<bigint>;
   withdrawPlatformFees(to: string, amount: bigint, overrides?: Overrides): Promise<ContractTx>;
@@ -67,18 +54,6 @@ function contracts(signer: Signer, config: DepositInfoResponse): { usdc: UsdcCon
     usdc: new Contract(config.usdcTokenAddress, USDC_ABI, signer) as unknown as UsdcContract,
     escrow: new Contract(config.escrowContractAddress, ESCROW_ABI, signer) as unknown as EscrowContract,
   };
-}
-
-/** Never deposit into a replaced contract. */
-async function assertNotFrozen(escrow: EscrowContract): Promise<void> {
-  const frozen = await escrow.frozen();
-  if (!frozen) return;
-  let replacement = "";
-  try { replacement = await escrow.replacementContract(); } catch { /* best-effort */ }
-  throw new Error(
-    `This escrow contract no longer takes deposits${replacement ? `. It was replaced by ${replacement}` : ""}. ` +
-    `You can still withdraw what you have in it.`
-  );
 }
 
 /** Fail closed on the wrong network — the user switches in their wallet. */
@@ -108,48 +83,45 @@ async function gasOverrides(signer: Signer): Promise<Overrides> {
   return { maxFeePerGas: FALLBACK_MAX, maxPriorityFeePerGas: FALLBACK_PRIO };
 }
 
-/** Deposit USDC into the escrow (approve if needed, then deposit). */
-export async function depositUSDC(
+/**
+ * Buy credits: send USDC from the user's wallet to the company wallet. It is an
+ * ordinary token transfer; the orchestrator sees it on the chain and adds the
+ * credits once it is final. Credits are spent on DeCloud only and are not paid
+ * out again, so the amount is shown to the user before they sign.
+ */
+export async function buyCredits(
   signer: Signer,
   config: DepositInfoResponse,
   amount: string,
   onProgress: (p: TxProgress) => void = () => {},
 ): Promise<{ txHash: string }> {
-  const { usdc, escrow } = contracts(signer, config);
+  // Fail closed: without a company wallet there is nowhere safe to send money.
+  if (!config.companyWalletAddress) throw new Error("Credits cannot be bought right now.");
+  const { usdc } = contracts(signer, config);
 
   onProgress({ message: "Checking network…" });
   await assertNetwork(signer, config);
-  await assertNotFrozen(escrow);
 
   const amountNum = parseFloat(amount);
   if (isNaN(amountNum) || amountNum <= 0) throw new Error("Enter a valid amount.");
   const min = config.minDeposit || 1;
-  if (amountNum < min) throw new Error(`Minimum deposit is ${min} USDC.`);
+  if (amountNum < min) throw new Error(`The smallest purchase is ${min} USDC.`);
 
   const gas = await gasOverrides(signer);
   const decimals = Number(await usdc.decimals());
   const amountWei = parseUnits(amount, decimals);
 
   onProgress({ message: "Checking USDC balance…" });
-  const owner = await signer.getAddress();
-  const held = await usdc.balanceOf(owner);
+  const held = await usdc.balanceOf(await signer.getAddress());
   if (held < amountWei) {
     throw new Error(`Insufficient USDC — you have ${formatUnits(held, decimals)}, need ${amount}.`);
   }
 
-  const allowance = await usdc.allowance(owner, config.escrowContractAddress);
-  if (allowance < amountWei) {
-    onProgress({ message: "Approve USDC spend — confirm in your wallet." });
-    const approveTx = await usdc.approve(config.escrowContractAddress, amountWei, gas);
-    onProgress({ message: "Waiting for approval…", txHash: approveTx.hash });
-    await approveTx.wait();
-  }
-
-  onProgress({ message: "Deposit — confirm in your wallet." });
-  const tx = await escrow.deposit(amountWei, gas);
-  onProgress({ message: "Waiting for deposit confirmation…", txHash: tx.hash });
+  onProgress({ message: "Buy credits — confirm in your wallet." });
+  const tx = await usdc.transfer(getAddress(config.companyWalletAddress), amountWei, gas);
+  onProgress({ message: "Waiting for confirmation…", txHash: tx.hash });
   await tx.wait();
-  onProgress({ message: "Deposit confirmed.", txHash: tx.hash });
+  onProgress({ message: "Payment confirmed.", txHash: tx.hash });
   return { txHash: tx.hash };
 }
 
@@ -167,32 +139,6 @@ export async function withdrawEarnings(
   onProgress({ message: "Waiting for confirmation…", txHash: tx.hash });
   await tx.wait();
   onProgress({ message: "Withdrawal confirmed.", txHash: tx.hash });
-  return { txHash: tx.hash };
-}
-
-/** The part of the deposit that can be taken out: what the contract holds, less
- *  usage that is not billed on chain yet. USDC has 6 decimals; round down. */
-export function withdrawableDeposit(onChain: number, available: number): number {
-  return Math.max(0, Math.floor(Math.min(onChain, available) * 1e6 + 1e-3) / 1e6);
-}
-
-/** Take unused deposit back to the wallet. */
-export async function withdrawDeposit(
-  signer: Signer,
-  config: DepositInfoResponse,
-  amount: string,
-  onProgress: (p: TxProgress) => void = () => {},
-): Promise<{ txHash: string }> {
-  const { usdc, escrow } = contracts(signer, config);
-  await assertNetwork(signer, config);
-  const wei = parseUnits(amount, Number(await usdc.decimals()));
-  // The contract reads 0 as "everything", so an empty amount must never reach it.
-  if (wei <= 0n) throw new Error("Enter a valid amount.");
-  const gas = await gasOverrides(signer);
-  onProgress({ message: "Withdraw — confirm in your wallet." });
-  const tx = await escrow.withdrawBalance(wei, gas);
-  onProgress({ message: "Waiting for confirmation…", txHash: tx.hash });
-  await tx.wait();
   return { txHash: tx.hash };
 }
 
@@ -224,25 +170,18 @@ export async function withdrawPlatformFees(
   return { txHash: tx.hash };
 }
 
-/** On-chain reads for display: deposit balance + pending payout, in USDC units. */
+/** On-chain read for display: earnings that can be withdrawn, in USDC units. */
 export async function readOnChain(
   signer: Signer,
   config: DepositInfoResponse,
-): Promise<{ userBalance: number; pendingPayout: number }> {
+): Promise<{ pendingPayout: number }> {
   const { usdc, escrow } = contracts(signer, config);
   const addr = await signer.getAddress();
   const decimals = Number(await usdc.decimals());
-  const [ub, pp] = await Promise.all([
-    escrow.userBalances(addr),
-    escrow.nodePendingPayouts(addr),
-  ]);
-  return {
-    userBalance: Number(formatUnits(ub, decimals)),
-    pendingPayout: Number(formatUnits(pp, decimals)),
-  };
+  return { pendingPayout: Number(formatUnits(await escrow.nodePendingPayouts(addr), decimals)) };
 }
 
-/** The connected wallet's spendable USDC — NOT the escrow deposit balance. */
+/** The connected wallet's own USDC, which credits can be bought with. */
 export async function readWalletUsdc(
     signer: Signer,
     config: DepositInfoResponse,

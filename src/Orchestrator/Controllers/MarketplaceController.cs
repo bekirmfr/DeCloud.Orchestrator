@@ -590,7 +590,7 @@ public class MarketplaceController : ControllerBase
                 var hasBalance = await _balanceService.HasSufficientBalanceAsync(userId, template.TemplatePrice);
                 if (!hasBalance)
                 {
-                    return BadRequest(ApiResponse<CreateVmResponse>.Fail("INSUFFICIENT_BALANCE", $"This template costs {template.TemplatePrice} USDC per deployment. Please deposit more funds.", new Dictionary<string, object> { ["templatePrice"] = template.TemplatePrice }));
+                    return BadRequest(ApiResponse<CreateVmResponse>.Fail("INSUFFICIENT_BALANCE", $"This template costs {template.TemplatePrice} USDC per deployment. Buy credits to deploy it.", new Dictionary<string, object> { ["templatePrice"] = template.TemplatePrice }));
                 }
             }
 

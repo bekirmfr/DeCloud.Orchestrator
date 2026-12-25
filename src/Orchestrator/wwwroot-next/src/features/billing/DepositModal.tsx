@@ -3,7 +3,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../auth/AuthProvider";
 import { useBalance, useDepositInfo } from "./useBalance";
-import { depositUSDC, readWalletUsdc, type TxProgress } from "./paymentClient";
+import { buyCredits, readWalletUsdc, type TxProgress } from "./paymentClient";
 
 // Shared, polished deposit modal — used by the Wallet page and the sidebar
 // balance modal. Structure mirrors the legacy deposit modal (info card → amount
@@ -55,19 +55,20 @@ export function DepositModal({ onClose }: { onClose: () => void }) {
   const [err, setErr] = useState<string | null>(null);
   const [doneTx, setDoneTx] = useState<string | null>(null);
 
-  const shortAddr = info ? `${info.escrowContractAddress.slice(0, 10)}…${info.escrowContractAddress.slice(-8)}` : "";
+  const payTo = info?.companyWalletAddress ?? "";
+  const shortAddr = payTo ? `${payTo.slice(0, 10)}…${payTo.slice(-8)}` : "";
   const txUrl = info && doneTx ? `${info.explorerUrl}/tx/${doneTx}` : undefined;
 
   async function onDeposit() {
     if (!info) return;
     setBusy(true); setErr(null); setProgress(null); setDoneTx(null);
     try {
-      const { txHash } = await depositUSDC(await getSigner(), info, amount.trim(), (p: TxProgress) => setProgress(p.message));
+      const { txHash } = await buyCredits(await getSigner(), info, amount.trim(), (p: TxProgress) => setProgress(p.message));
       setDoneTx(txHash); setAmount(""); setProgress(null);
       qc.invalidateQueries({ queryKey: ["balance"] });
       qc.invalidateQueries({ queryKey: ["onchain-balances"] });
     } catch (e) {
-      setErr(rejected(e) ? "Cancelled in wallet." : (e as Error).message || "Deposit failed.");
+      setErr(rejected(e) ? "Cancelled in wallet." : (e as Error).message || "Purchase failed.");
     } finally {
       setBusy(false);
     }
@@ -76,7 +77,7 @@ export function DepositModal({ onClose }: { onClose: () => void }) {
   return (
     <div onClick={() => !busy && onClose()} style={overlay}>
       <div onClick={(e) => e.stopPropagation()} style={modalCard}>
-        <ModalHeader icon="💰" title={`Deposit ${sym}`} onClose={onClose} busy={busy} />
+        <ModalHeader icon="💰" title="Buy credits" onClose={onClose} busy={busy} />
         <div style={modalBody}>
           {info && (
             <div style={infoCard}>
@@ -84,14 +85,18 @@ export function DepositModal({ onClose }: { onClose: () => void }) {
                 <div style={infoRow}><span style={infoLabel}>In your wallet</span><strong className="mono">{(walletUsdc ?? 0).toFixed(2)} {sym}</strong></div>
               )}
               <div style={infoRow}><span style={infoLabel}>Network</span><strong>{info.chainName}</strong></div>
-              <div style={infoRow}><span style={infoLabel}>Contract</span>
+              <div style={infoRow}><span style={infoLabel}>Paid to</span>
                 {info.explorerUrl
-                  ? <a href={`${info.explorerUrl}/address/${info.escrowContractAddress}`} target="_blank" rel="noreferrer" style={pill}>{shortAddr}</a>
+                  ? <a href={`${info.explorerUrl}/address/${payTo}`} target="_blank" rel="noreferrer" style={pill}>{shortAddr}</a>
                   : <code style={pill}>{shortAddr}</code>}
               </div>
-              <div style={infoRow}><span style={infoLabel}>Min deposit</span><strong>{info.minDeposit} {sym}</strong></div>
+              <div style={infoRow}><span style={infoLabel}>Smallest purchase</span><strong>{info.minDeposit} {sym}</strong></div>
             </div>
           )}
+
+          <p style={{ margin: 0, color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>
+            Credits pay for your VMs on DeCloud. They cannot be paid out again or sent to someone else.
+          </p>
 
           <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
             <label style={{ fontSize: "var(--text-sm)", fontWeight: "var(--fw-medium)" }}>Amount ({sym})</label>
@@ -101,13 +106,13 @@ export function DepositModal({ onClose }: { onClose: () => void }) {
 
           {doneTx ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              <p style={{ margin: 0, color: "var(--success)", fontWeight: "var(--fw-medium)" }}>✓ Deposit confirmed</p>
+              <p style={{ margin: 0, color: "var(--success)", fontWeight: "var(--fw-medium)" }}>✓ Payment confirmed. Your credits appear in about a minute.</p>
               {txUrl && <a href={txUrl} target="_blank" rel="noreferrer" style={{ color: "var(--accent)", fontSize: "var(--text-sm)" }}>View transaction ↗</a>}
               <button className="btn-ghost" style={{ ...bigBtn, marginTop: 4 }} onClick={onClose}>Done</button>
             </div>
           ) : (
-            <button className="btn-primary" style={bigBtn} disabled={busy || !info || !amount.trim()} onClick={onDeposit}>
-              {busy ? "Working…" : `Deposit ${sym}`}
+            <button className="btn-primary" style={bigBtn} disabled={busy || !info || !payTo || !amount.trim()} onClick={onDeposit}>
+              {busy ? "Working…" : "Buy credits"}
             </button>
           )}
 

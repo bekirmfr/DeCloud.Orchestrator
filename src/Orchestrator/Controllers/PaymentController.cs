@@ -20,6 +20,7 @@ public class PaymentController : ControllerBase
     private readonly UsageLedger _ledger;
     private readonly StatisticsService _statistics;
     private readonly LedgerCheckService _ledgerCheck;
+    private readonly BooksCheckService _booksCheck;
     private readonly IBalanceService _balanceService;
     private readonly PaymentConfig _paymentConfig;
     private readonly ILogger<PaymentController> _logger;
@@ -29,6 +30,7 @@ public class PaymentController : ControllerBase
         UsageLedger ledger,
         StatisticsService statistics,
         LedgerCheckService ledgerCheck,
+        BooksCheckService booksCheck,
         IBalanceService balanceService,
         PaymentConfig paymentConfig,
         ILogger<PaymentController> logger)
@@ -37,6 +39,7 @@ public class PaymentController : ControllerBase
         _ledger = ledger;
         _statistics = statistics;
         _ledgerCheck = ledgerCheck;
+        _booksCheck = booksCheck;
         _balanceService = balanceService;
         _paymentConfig = paymentConfig;
         _logger = logger;
@@ -65,6 +68,7 @@ public class PaymentController : ControllerBase
         var response = new DepositInfoResponse
         {
             EscrowContractAddress = _paymentConfig.EscrowContractAddress,
+            CompanyWalletAddress = _paymentConfig.CompanyWalletAddress,
             UsdcTokenAddress = _paymentConfig.UsdcTokenAddress,
             ChainId = _paymentConfig.ChainId,
             ChainName = GetChainName(_paymentConfig.ChainId),
@@ -231,6 +235,16 @@ public class PaymentController : ControllerBase
     public ActionResult<ApiResponse<LedgerCheck?>> GetLedgerCheck() =>
         Ok(ApiResponse<LedgerCheck?>.Ok(_ledgerCheck.Last));
 
+    /// <summary>
+    /// The last check of the books: credits added, charges, what is owed to
+    /// payees, and anything that does not add up. It is made before every
+    /// settlement run; null when none has completed yet.
+    /// </summary>
+    [HttpGet("books-check")]
+    [Authorize(Roles = "Admin")]
+    public ActionResult<ApiResponse<BooksCheck?>> GetBooksCheck() =>
+        Ok(ApiResponse<BooksCheck?>.Ok(_booksCheck.Last));
+
     // ═══════════════════════════════════════════════════════════════════
     // HELPER METHODS
     // ═══════════════════════════════════════════════════════════════════
@@ -282,6 +296,8 @@ public class PaymentController : ControllerBase
 public record DepositInfoResponse
 {
     public string EscrowContractAddress { get; init; } = string.Empty;
+    /// <summary>Where USDC is sent to buy credits. Empty when credits cannot be bought.</summary>
+    public string CompanyWalletAddress { get; init; } = string.Empty;
     public string UsdcTokenAddress { get; init; } = string.Empty;
     public string ChainId { get; init; } = string.Empty;
     public string ChainName { get; init; } = string.Empty;

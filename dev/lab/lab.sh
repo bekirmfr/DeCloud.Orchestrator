@@ -188,14 +188,13 @@ Timestamp: $ts")"
     api POST /api/tos/accept "$(jq -n --arg v "$version" --arg h "$hash" --arg s "$signature" --argjson t "$ts" \
         '{version:$v, hash:$h, timestamp:$t, signature:$s}')" >/dev/null || die "ToS acceptance failed"
 
-    # 25 test USDC (6 decimals), and gas money (anvil only).
-    local usdc escrow amount=25000000
-    usdc="$(jq -r '.usdcTokenAddress' <<<"$info")"; escrow="$(jq -r '.escrowContractAddress' <<<"$info")"
+    # 25 test USDC (6 decimals) of credits, and gas money (anvil only).
+    local usdc company amount=25000000
+    usdc="$(jq -r '.usdcTokenAddress' <<<"$info")"; company="$(jq -r '.companyWalletAddress' <<<"$info")"
     cast rpc --rpc-url "$RPC" anvil_setBalance "$TENANT" 0x3635c9adc5dea00000 >/dev/null
     cast send -q --rpc-url "$RPC" --private-key "$TENANT_KEY" "$usdc" "faucet(address,uint256)" "$TENANT" "$amount"
-    cast send -q --rpc-url "$RPC" --private-key "$TENANT_KEY" "$usdc" "approve(address,uint256)" "$escrow" "$amount"
-    cast send -q --rpc-url "$RPC" --private-key "$TENANT_KEY" "$escrow" "deposit(uint256)" "$amount"
-    wait_for 60 "the deposit to show in the tenant balance" has_balance
+    cast send -q --rpc-url "$RPC" --private-key "$TENANT_KEY" "$usdc" "transfer(address,uint256)" "$company" "$amount"
+    wait_for 60 "the credits to show in the tenant balance" has_balance
 }
 has_balance() { api GET /api/payment/balance 2>/dev/null | jq -e '.balance >= 25' >/dev/null; }
 
