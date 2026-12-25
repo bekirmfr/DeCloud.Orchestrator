@@ -71,6 +71,7 @@ export function DepositModal({ onClose }: { onClose: () => void }) {
       setDoneTx(txHash); setAmount(""); setProgress(null);
       qc.invalidateQueries({ queryKey: ["balance"] });
       qc.invalidateQueries({ queryKey: ["onchain-balances"] });
+      qc.invalidateQueries({ queryKey: ["wallet-usdc"] });
     } catch (e) {
       setErr(rejected(e) ? "Cancelled in wallet." : (e as Error).message || "Purchase failed.");
     } finally {
