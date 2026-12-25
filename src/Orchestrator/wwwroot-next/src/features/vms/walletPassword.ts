@@ -1,4 +1,5 @@
 import type { Api } from "../../api/client";
+import { AppError } from "../../api/errors";
 import { createWalletCrypto } from "../../auth/walletCrypto";
 
 // VM root password, wallet-secured. The password is shown once at deploy; the
@@ -29,6 +30,8 @@ export async function saveEncryptedPassword(
   });
 }
 
+const NOT_SAVED = "No saved password for this VM — it was only shown once, at deploy time.";
+
 /** Fetch the stored envelope and decrypt it with the wallet. Throws a friendly
  *  message if the VM has no saved password (it was only shown at deploy time). */
 export async function revealPassword(
@@ -39,12 +42,13 @@ export async function revealPassword(
   let res: EncryptedPasswordResponse;
   try {
     res = await api<EncryptedPasswordResponse>(`/api/vms/${vmId}/encrypted-password`);
-  } catch {
-    // The endpoint 400s when nothing is stored — treat as "not saved".
-    throw new Error("No saved password for this VM — it was only shown once, at deploy time.");
+  } catch (e) {
+    // The endpoint answers 400 only when nothing is stored.
+    if (e instanceof AppError && e.status === 400) throw new Error(NOT_SAVED);
+    throw new Error("Couldn't get the saved password from the server. Try again in a moment.");
   }
   if (!res.isSecured || !res.encryptedPassword) {
-    throw new Error("No saved password for this VM — it was only shown once, at deploy time.");
+    throw new Error(NOT_SAVED);
   }
   const wc = createWalletCrypto();
   await wc.init(signMessage);

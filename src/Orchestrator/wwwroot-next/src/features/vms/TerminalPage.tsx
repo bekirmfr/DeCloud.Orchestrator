@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { tokenStore } from "../../auth/tokenStore";
+import { useAuth } from "../../auth/AuthProvider";
+import { ConnectForm, Disconnected, type Login } from "./ConnectForm";
+import { proxyUrl } from "./proxyUrl";
 import "@xterm/xterm/css/xterm.css";
 
 // Phase 3 tail · full-page in-app terminal (opened in a new tab from the VM
@@ -10,22 +12,20 @@ import "@xterm/xterm/css/xterm.css";
 // the legacy terminal.html: /api/terminal-proxy/{vmId}?user=&password=&token=,
 // with no /access call and no ephemeral key. The JWT rides in the `token` query
 // param (a WebSocket can't send an auth header). Keystrokes are raw frames,
-// resize is a {type:"resize",cols,rows} JSON frame, and the node may send text
-// OR Blob frames (handle both). Reveal the VM password on the VM page if needed.
+// resize is a {type:"resize",cols,rows} JSON frame. Output is raw bytes, cut
+// anywhere: the terminal joins characters that were split over two frames.
 
 export function TerminalPage() {
   const { id = "" } = useParams();
-  const [phase, setPhase] = useState<"form" | "live">("form");
-  const [username, setUsername] = useState("root");
-  const [password, setPassword] = useState("");
+  const { getFreshToken } = useAuth();
+  const [login, setLogin] = useState<Login | null>(null);
+  const [live, setLive] = useState(false);
   const [status, setStatus] = useState("");
+  const [lost, setLost] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (phase !== "live" || !containerRef.current) return;
-
-    const token = tokenStore.get();
-    if (!token) { setStatus("Not authenticated — sign in again."); return; }
+    if (!live || !login || !containerRef.current) return;
 
     const term = new Terminal({
       cursorBlink: true,
@@ -38,39 +38,38 @@ export function TerminalPage() {
     term.open(containerRef.current);
     fit.fit();
 
-    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const url = `${proto}//${window.location.host}/api/terminal-proxy/${id}`
-      + `?user=${encodeURIComponent(username)}`
-      + `&password=${encodeURIComponent(password)}`
-      + `&token=${encodeURIComponent(token)}`;
+    let ws: WebSocket | null = null;
+    let left = false;
+    let opened = false;
 
-    const ws = new WebSocket(url);
+    const send = (data: string) => { if (ws?.readyState === WebSocket.OPEN) ws.send(data); };
+    const sendResize = () => send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+    const ended = (reason: string) => { if (!left) { setStatus("disconnected"); setLost(reason); } };
+
     setStatus("connecting…");
+    void getFreshToken().catch(() => null).then((token) => {
+      if (left) return;
+      if (!token) { ended("Your sign-in couldn't be checked. Sign in and try again."); return; }
+      ws = new WebSocket(proxyUrl("terminal-proxy", id, login, token));
+      ws.binaryType = "arraybuffer";
+      ws.onopen = () => { opened = true; setStatus("connected"); fit.fit(); sendResize(); term.focus(); };
+      ws.onmessage = (e) => term.write(typeof e.data === "string" ? e.data : new Uint8Array(e.data as ArrayBuffer));
+      // The node writes its own reason, such as a wrong password, into the terminal.
+      ws.onclose = () => ended(opened ? "The connection to the VM has ended." : "Couldn't connect to the VM. Check that it is running.");
+    });
 
-    const sendResize = () => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
-      }
-    };
-    ws.onopen = () => { setStatus("connected"); fit.fit(); sendResize(); term.focus(); };
-    ws.onmessage = (e) => {
-      if (e.data instanceof Blob) e.data.text().then((t) => term.write(t));
-      else term.write(e.data as string);
-    };
-    ws.onclose = (e) => setStatus(`disconnected (code ${e.code})`);
-    ws.onerror = () => setStatus("connection error");
-
-    const dataSub = term.onData((d) => { if (ws.readyState === WebSocket.OPEN) ws.send(d); });
+    const dataSub = term.onData(send);
     const onWinResize = () => { fit.fit(); sendResize(); };
     window.addEventListener("resize", onWinResize);
 
     return () => {
+      left = true;
       window.removeEventListener("resize", onWinResize);
       dataSub.dispose();
-      ws.close();
+      ws?.close();
       term.dispose();
     };
-  }, [phase, id, username, password]);
+  }, [live, id, login, getFreshToken]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100dvh", padding: "var(--space-3)", gap: "var(--space-2)", boxSizing: "border-box" }}>
@@ -79,27 +78,10 @@ export function TerminalPage() {
         <span style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)", fontFamily: "var(--font-mono)" }}>{status}</span>
       </div>
 
-      {phase === "form" ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)", maxWidth: 420 }}>
-          <p style={{ margin: 0, color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
-            Connect over SSH (password auth). Reveal the VM password on the VM page if you need it.
-          </p>
-          <label className="field">
-            <span>Username</span>
-            <input value={username} onChange={(e) => setUsername(e.target.value)} />
-          </label>
-          <label className="field">
-            <span>Password</span>
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && password) setPhase("live"); }} />
-          </label>
-          <button className="btn-primary" disabled={!password} onClick={() => setPhase("live")} style={{ alignSelf: "start" }}>
-            Connect
-          </button>
-        </div>
-      ) : (
-        <div ref={containerRef} style={{ flex: 1, minHeight: 0, background: "#0b0f14", borderRadius: "var(--radius-sm)", padding: 8 }} />
-      )}
+      {lost && <Disconnected reason={lost} onReconnect={() => { setLost(null); setStatus(""); setLive(false); }} />}
+      {live
+        ? <div ref={containerRef} style={{ flex: 1, minHeight: 0, background: "#0b0f14", borderRadius: "var(--radius-sm)", padding: 8 }} />
+        : <ConnectForm via="SSH" last={login} onConnect={(l) => { setLogin(l); setLive(true); }} />}
     </div>
   );
 }

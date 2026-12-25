@@ -17,6 +17,11 @@ import { useAuth } from "../auth/AuthProvider";
 // during a gap is gone for good, not delayed. On reconnect we therefore re-sync
 // from REST rather than assume nothing moved.
 
+// The library gives up after four tries (42 seconds) and never retries a failed
+// first start. An update of the server can take longer, so this keeps trying.
+const RETRY_DELAYS = [0, 2_000, 10_000];
+export const retryDelay = (tries: number) => RETRY_DELAYS[tries] ?? 30_000;
+
 interface HubContextValue {
     connection: HubConnection | null;
     ready: boolean;
@@ -44,20 +49,25 @@ export function HubProvider({ children }: { children: ReactNode }) {
                 // it often has by then: a laptop that slept reconnects before any request.
                 accessTokenFactory: async () => (await getFreshToken()) ?? "",
             })
-            .withAutomaticReconnect()
+            .withAutomaticReconnect({ nextRetryDelayInMilliseconds: (c) => retryDelay(c.previousRetryCount) })
             .configureLogging(LogLevel.Warning)
             .build();
 
         connRef.current = connection;
         let cancelled = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
 
-        connection
-            .start()
-            .then(() => { if (!cancelled) setReady(true); })
-            .catch((e) => { console.warn("[hub] start failed:", e); });
+        const start = (tries: number) => {
+            connection.start().then(
+                () => { if (!cancelled) { if (tries > 0) resync(); setReady(true); } },
+                (e) => {
+                    if (cancelled) return;
+                    console.warn("[hub] start failed:", e);
+                    timer = setTimeout(() => start(tries + 1), retryDelay(tries + 1));
+                });
+        };
 
-        connection.onreconnected(() => {
-            setReady(true);
+        const resync = () => {
             // Re-sync everything the hub feeds. Cheap (a handful of cached queries)
             // against the alternative: a cockpit silently stuck on a status the VM
             // left while the socket was down.
@@ -65,12 +75,21 @@ export function HubProvider({ children }: { children: ReactNode }) {
             qc.invalidateQueries({ queryKey: ["vms"] });
             qc.invalidateQueries({ queryKey: ["vm-metrics"] });
             qc.invalidateQueries({ queryKey: ["balance"] });
-        });
+        };
+
+        connection.onreconnected(() => { setReady(true); resync(); });
         connection.onreconnecting(() => setReady(false));
-        connection.onclose(() => setReady(false));
+        // The server ended it for good, or this effect did (then `cancelled` is set).
+        connection.onclose(() => {
+            if (cancelled) return;
+            setReady(false);
+            timer = setTimeout(() => start(1), retryDelay(1));
+        });
+        start(0);
 
         return () => {
             cancelled = true;
+            clearTimeout(timer);
             setReady(false);
             connRef.current = null;
             // stop() is fire-and-forget on unmount; guard state to avoid double-stop.
