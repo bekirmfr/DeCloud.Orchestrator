@@ -1,31 +1,23 @@
-﻿// src/Orchestrator/Services/Balance/IBalanceService.cs
-// Balance calculation service - completely stateless
-
-using Orchestrator.Models;
+﻿using Orchestrator.Models;
 
 namespace Orchestrator.Services.Balance;
 
 /// <summary>
-/// Service for calculating user balances (stateless)
-/// Orchestrates: BlockchainService + SettlementService + UserService
-/// NO state storage - pure calculation from source data
+/// What a user can spend. Credits are bought with USDC sent to the company
+/// wallet and used up by charges; nothing is stored, it is worked out from the
+/// ledgers each time.
 /// </summary>
 public interface IBalanceService
 {
     /// <summary>
-    /// Get complete balance information for user (stateless calculation)
-    /// Formula: Available = OnChain - Unpaid, Total = OnChain + Pending - Unpaid
+    /// The user's credit, and purchases that are not final yet.
+    /// Available = credits added - everything charged, never below zero.
     /// </summary>
     Task<BalanceInfo> GetBalanceInfoAsync(string userId);
 
-    /// <summary>
-    /// Check if user has sufficient available balance
-    /// Used by BillingService before recording usage
-    /// </summary>
+    /// <summary>True when the available credit covers the amount. False when it cannot be read.</summary>
     Task<bool> HasSufficientBalanceAsync(string userId, decimal requiredAmount);
 
-    /// <summary>
-    /// Get available balance only (shortcut method)
-    /// </summary>
+    /// <summary>The available credit only. Throws when it cannot be read.</summary>
     Task<decimal> GetAvailableBalanceAsync(string userId);
 }

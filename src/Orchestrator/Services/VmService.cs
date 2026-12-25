@@ -8,6 +8,7 @@ using Orchestrator.Interfaces.VmScheduling;
 using Orchestrator.Models;
 using Orchestrator.Models.Payment;
 using Orchestrator.Persistence;
+using Orchestrator.Services.Balance;
 using Orchestrator.Services.Payment;
 using Orchestrator.Services.SystemVm;
 using Orchestrator.Services.VmScheduling;
@@ -33,6 +34,7 @@ public class VmService : IVmService
     private readonly ICloudInitRenderer _cloudInitRenderer;
     private readonly ITosService _tosService;
     private readonly IWalletBlocklistService _blocklistService;
+    private readonly IBalanceService _balanceService;
     private readonly ILogger<VmService> _logger;
     private readonly IServiceProvider _serviceProvider;
 
@@ -52,6 +54,7 @@ public class VmService : IVmService
     ICloudInitRenderer cloudInitRenderer,
     ITosService tosService,
     IWalletBlocklistService blocklistService,
+    IBalanceService balanceService,
     ILogger<VmService> logger,
     IServiceProvider serviceProvider)
     {
@@ -70,6 +73,7 @@ public class VmService : IVmService
         _cloudInitRenderer = cloudInitRenderer;
         _tosService = tosService;
         _blocklistService = blocklistService;
+        _balanceService = balanceService;
         _logger = logger;
         _serviceProvider = serviceProvider;
     }
@@ -141,6 +145,18 @@ public class VmService : IVmService
             return new CreateVmResponse(string.Empty, VmStatus.Pending,
                 "You must accept the current Terms of Service before deploying.",
                 "TOS_NOT_ACCEPTED");
+        }
+
+        // ── Credit gate (tenant VMs only) ────────────────────────────────────────────
+        // A VM is paid for from credits bought in advance. The web app checks this
+        // too, but only the server can refuse a direct API call. The price is known
+        // once a node is chosen, so this asks only for some credit; billing stops
+        // the VM when it is used up. If the credit cannot be read this throws and
+        // nothing is created.
+        if (!isSystemVm && await _balanceService.GetAvailableBalanceAsync(userId) <= 0m)
+        {
+            return new CreateVmResponse(string.Empty, VmStatus.Pending,
+                "You have no credit. Buy credits to deploy a VM.", "INSUFFICIENT_BALANCE");
         }
 
         // Check quotas

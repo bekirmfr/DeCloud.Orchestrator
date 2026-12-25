@@ -135,7 +135,7 @@ function Transactions({ api, kind, period, range, symbol, explorerTx }: {
         <>
           <div className="stats-details-bar">
             <p className="stats-note">
-              {kind === "spending" ? "Taken from your deposit" : "Paid to you, after the platform fee"}, {range}, in {symbol}.
+              {kind === "spending" ? "Charged to your credits" : "Paid to you, after the platform fee"}, {range}, in {symbol}.
             </p>
             <span role="status" className="stats-note">{copied ? "Copied" : ""}</span>
             <button type="button" title="Copy" aria-label="Copy the transactions" onClick={copy}>

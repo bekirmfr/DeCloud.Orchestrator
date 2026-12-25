@@ -11,14 +11,15 @@ namespace DeCloud.Scenarios;
 
 /// <summary>
 /// A tenant with a brand-new throwaway wallet, doing what the web app and the
-/// wallet do: Sign-In With Ethereum, ToS acceptance, USDC deposit into the escrow.
+/// wallet do: Sign-In With Ethereum, ToS acceptance, buying credits with USDC.
 /// </summary>
 public sealed class Tenant
 {
     // Minimal ABIs: only the calls a tenant's wallet makes.
     private const string UsdcAbi = """
         [{"type":"function","name":"faucet","stateMutability":"nonpayable","inputs":[{"name":"to","type":"address"},{"name":"amount","type":"uint256"}],"outputs":[]},
-         {"type":"function","name":"approve","stateMutability":"nonpayable","inputs":[{"name":"spender","type":"address"},{"name":"amount","type":"uint256"}],"outputs":[{"type":"bool"}]}]
+         {"type":"function","name":"approve","stateMutability":"nonpayable","inputs":[{"name":"spender","type":"address"},{"name":"amount","type":"uint256"}],"outputs":[{"type":"bool"}]},
+         {"type":"function","name":"transfer","stateMutability":"nonpayable","inputs":[{"name":"to","type":"address"},{"name":"amount","type":"uint256"}],"outputs":[{"type":"bool"}]}]
         """;
     private const string EscrowAbi = """
         [{"type":"function","name":"deposit","stateMutability":"nonpayable","inputs":[{"name":"amount","type":"uint256"}],"outputs":[]},
@@ -44,6 +45,16 @@ public sealed class Tenant
         Environment.GetEnvironmentVariable("DECLOUD_ADMIN_KEY") is { Length: > 0 } key
             ? key
             : throw new InvalidOperationException("DECLOUD_ADMIN_KEY is not set. Run the tests with dev/decloud-dev test.")));
+
+    /// <summary>
+    /// The stack's company wallet: the throwaway key that deployed the contracts
+    /// (dev/chain/deploy.sh). Credits are bought from it, and it pays every
+    /// settlement out of the float it keeps in the escrow.
+    /// </summary>
+    public static Tenant Company(Stack stack) => new(stack, new EthECKey(
+        Environment.GetEnvironmentVariable("DECLOUD_COMPANY_KEY") is { Length: > 0 } key
+            ? key
+            : throw new InvalidOperationException("DECLOUD_COMPANY_KEY is not set. Run the tests with dev/decloud-dev test.")));
 
     private Tenant(Stack stack, EthECKey key)
     {
@@ -119,10 +130,27 @@ public sealed class Tenant
     }
 
     /// <summary>
-    /// Get test USDC from the MockUSDC faucet and deposit it into the real escrow
-    /// contract: the same two transactions (approve, deposit) the web app sends.
+    /// Get test USDC from the MockUSDC faucet and buy credits with it: the same
+    /// transaction the web app sends, a plain transfer to the company wallet.
     /// </summary>
-    public async Task DepositAsync(decimal usdc)
+    public async Task BuyCreditsAsync(decimal usdc)
+    {
+        var amount = await FaucetAsync(usdc);
+        var usdcContract = _web3.Eth.GetContract(UsdcAbi, _stack.UsdcAddress);
+        await SendAsync(usdcContract.GetFunction("transfer"), "transfer", _stack.CompanyWallet, amount);
+    }
+
+    /// <summary>As the company wallet: put test USDC into the escrow, where payouts are taken from.</summary>
+    public async Task DepositFloatAsync(decimal usdc)
+    {
+        var amount = await FaucetAsync(usdc);
+        var usdcContract = _web3.Eth.GetContract(UsdcAbi, _stack.UsdcAddress);
+        var escrow = _web3.Eth.GetContract(EscrowAbi, _stack.EscrowAddress);
+        await SendAsync(usdcContract.GetFunction("approve"), "approve", _stack.EscrowAddress, amount);
+        await SendAsync(escrow.GetFunction("deposit"), "deposit", amount);
+    }
+
+    private async Task<BigInteger> FaucetAsync(decimal usdc)
     {
         var amount = new BigInteger(usdc * 1_000_000m); // USDC has 6 decimals
 
@@ -130,25 +158,20 @@ public sealed class Tenant
         await _web3.Client.SendRequestAsync<object>("anvil_setBalance", null,
             Address, "0x" + BigInteger.Pow(10, 21).ToString("x"));
 
-        var usdcContract = _web3.Eth.GetContract(UsdcAbi, _stack.UsdcAddress);
-        var escrow = _web3.Eth.GetContract(EscrowAbi, _stack.EscrowAddress);
-
-        await SendAsync(usdcContract.GetFunction("faucet"), "faucet", Address, amount);
-        await SendAsync(usdcContract.GetFunction("approve"), "approve", _stack.EscrowAddress, amount);
-        await SendAsync(escrow.GetFunction("deposit"), "deposit", amount);
+        await SendAsync(_web3.Eth.GetContract(UsdcAbi, _stack.UsdcAddress).GetFunction("faucet"), "faucet", Address, amount);
+        return amount;
     }
 
     /// <summary>
-    /// Send, without waiting for it to be mined, a transaction that withdraws the whole
-    /// escrow balance. Give a gas price to outbid something waiting for the next block.
-    /// Keep it close: later transactions base their own price on the recent ones.
+    /// As the company wallet: send, without waiting for it to be mined, a transaction
+    /// that takes the whole float out of the escrow. Give a gas price to outbid something
+    /// waiting for the next block. Keep it close: later transactions base their own price
+    /// on the recent ones.
     /// </summary>
-    public async Task SendWithdrawAllAsync(BigInteger? gasPrice = null)
+    public async Task SendWithdrawFloatAsync(BigInteger gasPrice)
     {
         var withdraw = _web3.Eth.GetContract(EscrowAbi, _stack.EscrowAddress).GetFunction("withdrawBalance");
-        await (gasPrice == null
-            ? withdraw.SendTransactionAsync(Address, Gas, null, BigInteger.Zero)
-            : withdraw.SendTransactionAsync(Address, Gas, new HexBigInteger(gasPrice.Value), null, BigInteger.Zero));
+        await withdraw.SendTransactionAsync(Address, Gas, new HexBigInteger(gasPrice), null, BigInteger.Zero);
     }
 
     /// <summary>
@@ -164,14 +187,14 @@ public sealed class Tenant
         if (receipt.Status.Value != 1) throw new InvalidOperationException("direct settlement failed");
     }
 
-    /// <summary>Signed in, ToS accepted, and <paramref name="usdc"/> deposited and visible.</summary>
-    public static async Task<Tenant> ReadyWithDepositAsync(Stack stack, decimal usdc)
+    /// <summary>Signed in, ToS accepted, and <paramref name="usdc"/> of credits bought and visible.</summary>
+    public static async Task<Tenant> ReadyWithCreditsAsync(Stack stack, decimal usdc)
     {
         var tenant = new Tenant(stack);
         await tenant.SignInAsync();
         await tenant.AcceptTosAsync();
-        await tenant.DepositAsync(usdc);
-        await Stack.Eventually("deposited balance", TimeSpan.FromSeconds(30), async () =>
+        await tenant.BuyCreditsAsync(usdc);
+        await Stack.Eventually("the credits", TimeSpan.FromSeconds(30), async () =>
             await tenant.GetBalanceAsync() >= usdc);
         return tenant;
     }

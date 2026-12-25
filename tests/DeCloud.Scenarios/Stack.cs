@@ -22,6 +22,8 @@ public sealed class Stack : IAsyncLifetime
     public long ChainId { get; private set; }
     public string UsdcAddress { get; private set; } = "";
     public string EscrowAddress { get; private set; } = "";
+    /// <summary>Where customers send USDC to buy credits; it also pays every settlement out of its escrow balance.</summary>
+    public string CompanyWallet { get; private set; } = "";
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -55,6 +57,9 @@ public sealed class Stack : IAsyncLifetime
         ChainId = long.Parse(data.GetProperty("chainId").ToString()); // served as a string
         UsdcAddress = data.GetProperty("usdcTokenAddress").GetString()!;
         EscrowAddress = data.GetProperty("escrowContractAddress").GetString()!;
+        CompanyWallet = data.GetProperty("companyWalletAddress").GetString()!;
+        if (CompanyWallet.Length == 0)
+            throw new InvalidOperationException("The orchestrator has no company wallet (Payment__CompanyWalletAddress).");
 
         var chainId = (long)(await web3.Eth.ChainId.SendRequestAsync()).Value;
         if (chainId != ChainId)
@@ -84,13 +89,16 @@ public sealed class Stack : IAsyncLifetime
         return Web3.Convert.FromWei(raw, 6);
     }
 
-    /// <summary>What the escrow took from a user for each payee, fee included, from the contract's own events.</summary>
-    public async Task<Dictionary<string, decimal>> GetPaymentsAsync(string user)
+    /// <summary>
+    /// What the escrow took from the company wallet for a VM, per payee, fee included,
+    /// from the contract's own events.
+    /// </summary>
+    public async Task<Dictionary<string, decimal>> GetPaymentsAsync(string vmId)
     {
         var usage = new Web3(RpcUrl).Eth.GetEvent<UsageReportedEvent>(EscrowAddress);
         var events = await usage.GetAllChangesAsync(usage.CreateFilterInput<string>(
-            user, BlockParameter.CreateEarliest(), BlockParameter.CreateLatest()));
-        return events.GroupBy(e => e.Event.Node)
+            CompanyWallet, BlockParameter.CreateEarliest(), BlockParameter.CreateLatest()));
+        return events.Where(e => e.Event.VmId == vmId).GroupBy(e => e.Event.Node)
             .ToDictionary(g => g.Key, g => g.Sum(e => Web3.Convert.FromWei(e.Event.Amount, 6)));
     }
 

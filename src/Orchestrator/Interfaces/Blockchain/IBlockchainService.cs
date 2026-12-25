@@ -17,28 +17,22 @@ public interface IBlockchainService
     // ═══════════════════════════════════════════════════════════════════════════
 
     /// <summary>
-    /// Get confirmed balance from escrow contract
-    /// Source of truth for user balance on-chain
+    /// What a wallet holds in the escrow contract, in USDC. For the company
+    /// wallet this is the money settlements are paid from.
     /// </summary>
-    /// <param name="walletAddress">User's wallet address</param>
-    /// <returns>Balance in USDC (decimal format)</returns>
     Task<decimal> GetEscrowBalanceAsync(string walletAddress);
-
-    /// <summary>
-    /// Get pending deposits from blockchain events
-    /// Queries recent Deposited events and filters by confirmations
-    /// </summary>
-    /// <param name="walletAddress">User's wallet address</param>
-    /// <param name="lookbackBlocks">How many blocks to scan (default: 100)</param>
-    /// <returns>List of pending deposits with confirmation counts</returns>
-    Task<List<PendingDepositInfo>> GetPendingDepositsAsync(
-        string walletAddress,
-        int lookbackBlocks = 100);
 
     /// <summary>
     /// Get current block number
     /// </summary>
     Task<long> GetCurrentBlockAsync();
+
+    /// <summary>
+    /// USDC transfers into the company wallet in these blocks (both included),
+    /// oldest first. Throws when the chain cannot be read: a missed purchase
+    /// must not look like "none".
+    /// </summary>
+    Task<List<UsdcTransfer>> GetCreditPurchasesAsync(long fromBlock, long toBlock);
 
     /// <summary>
     /// Share of each settled charge the escrow contract keeps for the platform

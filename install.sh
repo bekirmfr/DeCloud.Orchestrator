@@ -89,6 +89,7 @@ MONGODB_URI=""
 BLOCKCHAIN_CHAIN_ID=""              # 80002=Polygon Amoy (testnet), 137=Polygon (mainnet)
 BLOCKCHAIN_RPC_URL=""               # Alchemy/Infura RPC endpoint
 ESCROW_CONTRACT_ADDRESS=""          # Deployed escrow contract
+COMPANY_WALLET_ADDRESS=""           # Where customers send USDC to buy credits; it also pays the payouts
 USDC_TOKEN_ADDRESS=""               # USDC token on selected chain
 
 # Orchestrator wallet (SECURITY CRITICAL)
@@ -211,6 +212,10 @@ parse_args() {
                 ;;
             --escrow-contract)
                 ESCROW_CONTRACT_ADDRESS="$2"
+                shift 2
+                ;;
+            --company-wallet)
+                COMPANY_WALLET_ADDRESS="$2"
                 shift 2
                 ;;
             --usdc-token)
@@ -350,6 +355,7 @@ ${CYAN}Blockchain Configuration (Required for production):${NC}
   --blockchain-chain-id <id>         Chain ID (80002=Amoy testnet, 137=Polygon mainnet)
   --blockchain-rpc <url>             RPC endpoint (Alchemy/Infura)
   --escrow-contract <address>        Deployed escrow contract address
+  --company-wallet <address>         Wallet customers pay to when they buy credits
   --usdc-token <address>             USDC token address on selected chain
 
 ${CYAN}Blockchain Configuration (Optional):${NC}
@@ -521,6 +527,16 @@ check_blockchain_config() {
             exit 1
         fi
         log_success "Escrow contract address validated"
+    fi
+
+    # Without it no credits can be bought and no payouts are made (the orchestrator fails closed).
+    if [ -n "$COMPANY_WALLET_ADDRESS" ]; then
+        if ! validate_wallet_address "$COMPANY_WALLET_ADDRESS" "Company wallet address"; then
+            exit 1
+        fi
+        log_success "Company wallet address validated"
+    else
+        log_warn "No company wallet address (COMPANY_WALLET_ADDRESS): credits cannot be bought and nobody is paid out"
     fi
     
     if [ -n "$USDC_TOKEN_ADDRESS" ]; then
@@ -1424,6 +1440,7 @@ Cloudflare__ZoneId=$CLOUDFLARE_ZONE_ID
 Payment__ChainId=$BLOCKCHAIN_CHAIN_ID
 Payment__RpcUrl=$BLOCKCHAIN_RPC_URL
 Payment__EscrowContractAddress=$ESCROW_CONTRACT_ADDRESS
+Payment__CompanyWalletAddress=$COMPANY_WALLET_ADDRESS
 Payment__UsdcTokenAddress=$USDC_TOKEN_ADDRESS
 
 # Orchestrator Wallet (for signing settlement transactions)
@@ -1513,6 +1530,7 @@ create_configuration() {
     "ChainId": "",
     "RpcUrl": "",
     "EscrowContractAddress": "",
+    "CompanyWalletAddress": "",
     "UsdcTokenAddress": "",
     "OrchestratorWalletAddress": "",
     "OrchestratorPrivateKey": "",
@@ -1768,6 +1786,7 @@ print_summary() {
     fi
     echo "    Wallet:          ${ORCHESTRATOR_WALLET_ADDRESS}"
     echo "    Escrow:          ${ESCROW_CONTRACT_ADDRESS:-Not configured}"
+    echo "    Company wallet:  ${COMPANY_WALLET_ADDRESS:-Not configured}"
     echo "    USDC Token:      ${USDC_TOKEN_ADDRESS:-Not configured}"
     echo "    Confirmations:   ${REQUIRED_CONFIRMATIONS} blocks"
     echo ""

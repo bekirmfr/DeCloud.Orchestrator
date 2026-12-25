@@ -20,7 +20,7 @@ public sealed class LostVmTests
     [Fact]
     public async Task A_vm_its_node_no_longer_has_is_marked_lost_and_not_restarted_forever()
     {
-        var tenant = await Tenant.ReadyWithDepositAsync(_stack, 25m);
+        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
         var vmId = await tenant.CreateSmallVmAsync(); // replicationFactor 0: no replica by design
         await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
 
