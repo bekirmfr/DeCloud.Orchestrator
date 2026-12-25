@@ -3,37 +3,35 @@ import { useParams } from "react-router-dom";
 import { MOBILE_QUERY, useMediaQuery } from "../../app/useMediaQuery";
 import { useAuth } from "../../auth/AuthProvider";
 import { ConnectForm, Disconnected, type Login } from "./ConnectForm";
-import { FileSession, type Reply } from "./fileSession";
-import { proxyUrl } from "./proxyUrl";
+import { openFileConnection, WRONG_LOGIN } from "./fileConnection";
+import { formatSize } from "./fileFormat";
+import type { FileSession } from "./fileSession";
+import { TransferPanel } from "./TransferPanel";
+import { isOpen, TransferQueue, type Transfer } from "./transferQueue";
+import { joinPath, pickedFromDrop, pickedFromInput, planUpload, type Picked, type UploadPlan } from "./uploadPlan";
 
 // Phase 3 tail · full-page in-app file browser (new tab), a faithful rebuild of
 // the legacy file-browser.html: toolbar + breadcrumb, a columned file list with
 // single-click select / double-click open / right-click (or "⋯") menu, a toggleable
-// transfer panel with per-file progress (concurrent up+down), and modal dialogs.
+// transfer panel (see transferQueue.ts), and modal dialogs.
 // On a phone, size and date fold under the name, and one tap opens a folder or a
 // file's menu, because double-click and right-click don't exist there.
 // Transport: WebSocket through the orchestrator proxy —
-// /api/sftp-proxy/{vmId}?user=&password=&token= (password path, proven). JSON
-// protocol, see fileSession.ts.
+// /api/sftp-proxy/{vmId}?user=&password=&token= (password path, proven), see
+// fileConnection.ts and fileSession.ts.
+
+const MAX_UPLOAD = 500 * 1024 * 1024; // the node's limit
+/** The node's temporary file while an upload runs (SftpUpload.cs). */
+const UNFINISHED = /^\.decloud-upload-[0-9a-f]{8}$/;
 
 interface Entry { name: string; path: string; size: number; isDirectory: boolean; modified?: string | number; permissions?: string }
-interface Transfer { id: string; type: "download" | "upload"; name: string; size: number; done: number; state: "active" | "done" | "error"; error?: string }
 
-const fmtSize = (n: number) => {
-  if (!n && n !== 0) return "";
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KB`;
-  if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`;
-  return `${(n / 1024 ** 3).toFixed(1)} GB`;
-};
 const fmtDate = (m?: string | number) => {
   if (!m) return "";
   const d = new Date(typeof m === "number" ? (m < 1e12 ? m * 1000 : m) : m);
   return isNaN(d.getTime()) ? String(m) : d.toLocaleString();
 };
 const parentOf = (p: string) => { const t = p.replace(/\/+$/, ""); const i = t.lastIndexOf("/"); return i <= 0 ? "/" : t.slice(0, i); };
-const join = (dir: string, name: string) => `${dir}/${name}`.replace(/\/+/g, "/");
-const rid = () => Math.random().toString(36).slice(2, 9);
 
 export function FileBrowserPage() {
   const { id = "" } = useParams();
@@ -52,12 +50,17 @@ export function FileBrowserPage() {
   const [showTransfers, setShowTransfers] = useState(false);
   const [modal, setModal] = useState<{ kind: "newfolder" | "rename" | "delete"; entry?: Entry; value: string } | null>(null);
 
+  const [question, setQuestion] = useState<UploadPlan | null>(null); // files that would be replaced
+
   const sessionRef = useRef<FileSession | null>(null);
   const pathRef = useRef("/root");
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const loginRef = useRef<Login | null>(null);
+  const queueRef = useRef<TransferQueue | null>(null);
+  const refreshTimer = useRef<number>();
 
   const setPath = (p: string) => { pathRef.current = p; setPathState(p); };
-  const patchTransfer = (tid: string, patch: Partial<Transfer>) => setTransfers((prev) => prev.map((t) => (t.id === tid ? { ...t, ...patch } : t)));
 
   /** Run something on the VM; a refusal is shown with the node's reason. */
   const run = async (action: (s: FileSession) => Promise<unknown>) => {
@@ -76,45 +79,61 @@ export function FileBrowserPage() {
   /** Change something, then show the folder as it is now. */
   const change = (cmd: Record<string, unknown>) => run(async (s) => { await s.request(cmd); await list(pathRef.current); });
 
+  /** After a transfer: the open folder again, once for many files, without touching the selection. */
+  const refreshSoon = () => {
+    window.clearTimeout(refreshTimer.current);
+    refreshTimer.current = window.setTimeout(() => {
+      const folder = pathRef.current;
+      sessionRef.current?.request({ type: "list", path: folder })
+        .then((r) => { if (pathRef.current === folder) setFiles((r.files as Entry[]) ?? []); })
+        .catch(() => { /* a lost connection is shown by itself */ });
+    }, 400);
+  };
+
   useEffect(() => {
     if (!live || !login) return;
-    let ws: WebSocket | null = null;
-    let left = false;
     let connected = false;
-    let reason = "";
-    const session = new FileSession((cmd) => ws?.send(JSON.stringify(cmd)));
-
-    const ended = (why: string) => {
-      session.close(why);
-      if (left) return;
+    setStatus("connecting…");
+    const connection = openFileConnection(id, login, getFreshToken, (why) => {
       sessionRef.current = null;
       setStatus("disconnected");
       setLost(why);
-      // Never got in, such as after a wrong password: back to the form.
-      if (!connected) setLive(false);
-    };
-
-    setStatus("connecting…");
-    void getFreshToken().catch(() => null).then((token) => {
-      if (left) return;
-      if (!token) { ended("Your sign-in couldn't be checked. Sign in and try again."); return; }
-      ws = new WebSocket(proxyUrl("sftp-proxy", id, login, token));
-      ws.onmessage = (e) => {
-        let r: Reply;
-        try { r = JSON.parse(e.data as string) as Reply; } catch { return; }
-        if (r.type === "connected") {
-          connected = true; sessionRef.current = session;
-          setStatus("connected"); void list(pathRef.current);
-        } else if (r.errorCode === "SESSION_ERROR") reason = r.message ?? ""; // the node closes after this
-        else session.receive(r);
-      };
-      ws.onclose = () => ended(reason || (connected ? "The connection to the VM was lost." : "Couldn't connect to the VM. Check that it is running."));
+      if (connected) return;
+      // Never got in: back to the form, without a wrong password.
+      setLive(false);
+      if (why === WRONG_LOGIN) setLogin({ ...login, password: "" });
     });
-
-    return () => { left = true; sessionRef.current = null; ws?.close(); session.close("Closed."); };
+    connection.ready.then((session) => {
+      connected = true; sessionRef.current = session; loginRef.current = login;
+      setStatus("connected"); void list(pathRef.current);
+    }, () => { /* shown above */ });
+    return () => { sessionRef.current = null; connection.close(); };
     // `list` only reads refs; adding it would reconnect on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live, id, login, getFreshToken]);
+
+  // The queue outlives a lost browsing connection, but not the page.
+  useEffect(() => {
+    let timer: number | undefined;
+    let latest: Transfer[] = [];
+    // Progress comes many times a second; the screen needs it five times.
+    const show = (all: Transfer[]) => {
+      latest = all;
+      timer ??= window.setTimeout(() => { timer = undefined; setTransfers(latest); }, 200);
+    };
+    const queue = new TransferQueue(() => openFileConnection(id, loginRef.current!, getFreshToken), show,
+      (t) => { if (t.type === "upload") refreshSoon(); });
+    queueRef.current = queue;
+    return () => { queue.cancelAll(); window.clearTimeout(timer); window.clearTimeout(refreshTimer.current); };
+  }, [id, getFreshToken]);
+
+  const running = transfers.some(isOpen);
+  useEffect(() => {
+    if (!running) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; }; // the browser words the question
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [running]);
 
   function saveBlob(data: Blob, fileName: string) {
     const url = URL.createObjectURL(data);
@@ -122,37 +141,45 @@ export function FileBrowserPage() {
     document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
   }
 
-  async function transfer(type: Transfer["type"], name: string, size: number, work: (s: FileSession, progress: (bytes: number) => void) => Promise<void>) {
-    const session = sessionRef.current;
-    if (!session) return;
-    const tid = rid();
-    setTransfers((p) => [...p, { id: tid, type, name, size, done: 0, state: "active" }]);
+  function download(entry: Entry) {
     setShowTransfers(true);
-    try {
-      await work(session, (done) => patchTransfer(tid, { done }));
-      patchTransfer(tid, { state: "done" });
-    } catch (e) {
-      patchTransfer(tid, { state: "error", error: (e as Error).message });
-    }
+    queueRef.current?.add([{
+      type: "download", name: entry.name, path: entry.path, size: entry.size,
+      work: async (s, progress) => { const { data, fileName } = await s.download(entry.path, progress); saveBlob(data, fileName); },
+    }]);
   }
-  const download = (entry: Entry) => transfer("download", entry.name, entry.size, async (s, progress) => {
-    const { data, fileName } = await s.download(entry.path, progress);
-    saveBlob(data, fileName);
+
+  /** Looks what is there first, and asks before anything is replaced. */
+  const upload = (picking: Picked | Promise<Picked>) => run(async (s) => {
+    const folder = pathRef.current;
+    const plan = await planUpload(s, folder, await picking, queueRef.current?.uploading() ?? []);
+    if (plan.files.some((f) => f.exists)) setQuestion(plan);
+    else await startUpload(s, plan);
   });
-  function startUpload(file: File) {
-    if (file.size > 500 * 1024 * 1024) { setProblem(`${file.name} is too large (max 500 MB).`); return; }
-    const folder = path;
-    void transfer("upload", file.name, file.size, async (s, progress) => {
-      await s.upload(file, join(folder, file.name), progress);
-      if (pathRef.current === folder) void list(folder);
-    });
+  async function startUpload(s: FileSession, plan: UploadPlan) {
+    for (const folder of plan.newFolders) await s.request({ type: "mkdir", path: folder });
+    if (plan.newFolders.length > 0) refreshSoon();
+
+    const tooLarge = plan.files.filter((f) => f.file.size > MAX_UPLOAD).map((f) => f.file.name);
+    if (tooLarge.length > 0) setProblem(`Not uploaded, larger than 500 MB: ${tooLarge.join(", ")}`);
+    const files = plan.files.filter((f) => f.file.size <= MAX_UPLOAD);
+    if (files.length === 0) return;
+    setShowTransfers(true);
+    queueRef.current?.add(files.map(({ file, path: to }) => ({
+      type: "upload" as const, name: file.name, path: to, size: file.size, work: (session, progress) => session.upload(file, to, progress),
+    })));
   }
-  function openItem(entry: Entry) { if (entry.isDirectory) void list(entry.path); else void download(entry); }
+  function answerQuestion(replace: boolean) {
+    const plan = question;
+    setQuestion(null);
+    if (plan) void run((s) => startUpload(s, replace ? plan : { ...plan, files: plan.files.filter((f) => !f.exists) }));
+  }
+  function openItem(entry: Entry) { if (entry.isDirectory) void list(entry.path); else download(entry); }
   function submitModal() {
     if (!modal) return;
     const name = modal.value.trim();
-    if (modal.kind === "newfolder" && name && !name.includes("/")) void change({ type: "mkdir", path: join(path, name) });
-    else if (modal.kind === "rename" && modal.entry && name && !name.includes("/")) void change({ type: "rename", path: modal.entry.path, newPath: join(parentOf(modal.entry.path), name) });
+    if (modal.kind === "newfolder" && name && !name.includes("/")) void change({ type: "mkdir", path: joinPath(path, name) });
+    else if (modal.kind === "rename" && modal.entry && name && !name.includes("/")) void change({ type: "rename", path: modal.entry.path, newPath: joinPath(parentOf(modal.entry.path), name) });
     else if (modal.kind === "delete" && modal.entry) void change({ type: "delete", path: modal.entry.path });
     setModal(null);
   }
@@ -163,6 +190,7 @@ export function FileBrowserPage() {
   const tbtn: CSSProperties = { fontSize: "var(--text-sm)" };
   const col: CSSProperties = { padding: "6px 10px", fontSize: "var(--text-sm)", borderBottom: "1px solid var(--border-subtle)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
   const gridCols = mobile ? "minmax(0,1fr) 48px" : "minmax(160px,1fr) 90px 160px 110px 44px";
+  const unfinished = (entry: Entry) => UNFINISHED.test(entry.name) && <span style={{ color: "var(--text-secondary)" }}> (unfinished upload)</span>;
   const openMenu = (x: number, y: number, entry: Entry) => {
     setSelected(entry.path);
     // Keep the whole menu on screen.
@@ -187,12 +215,16 @@ export function FileBrowserPage() {
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <button className="btn-ghost" style={tbtn} onClick={() => list(parentOf(path))} disabled={path === "/"}>↑ Up</button>
             <button className="btn-ghost" style={tbtn} onClick={() => list(path)}>↻ Refresh</button>
-            <button className="btn-primary" style={tbtn} onClick={() => fileInputRef.current?.click()}>⬆ Upload</button>
+            <button className="btn-primary" style={tbtn} onClick={() => fileInputRef.current?.click()}>⬆ Upload files</button>
             <input ref={fileInputRef} type="file" multiple style={{ display: "none" }}
-              onChange={(e) => { for (const f of Array.from(e.target.files ?? [])) startUpload(f); e.target.value = ""; }} />
+              onChange={(e) => { if (e.target.files?.length) void upload(pickedFromInput(e.target.files)); e.target.value = ""; }} />
+            {/* Phones can't choose a folder. */}
+            {!mobile && <button className="btn-ghost" style={tbtn} onClick={() => folderInputRef.current?.click()}>⬆ Upload folder</button>}
+            <input ref={(el) => { folderInputRef.current = el; el?.setAttribute("webkitdirectory", ""); }} type="file" style={{ display: "none" }}
+              onChange={(e) => { if (e.target.files?.length) void upload(pickedFromInput(e.target.files)); e.target.value = ""; }} />
             <button className="btn-ghost" style={tbtn} onClick={() => setModal({ kind: "newfolder", value: "" })}>+ New folder</button>
             <button className="btn-ghost" style={tbtn} onClick={() => setShowTransfers((s) => !s)}>
-              Transfers{transfers.some((t) => t.state === "active") ? ` (${transfers.filter((t) => t.state === "active").length})` : ""}
+              Transfers{running ? ` (${transfers.filter(isOpen).length})` : ""}
             </button>
           </div>
 
@@ -215,7 +247,7 @@ export function FileBrowserPage() {
             {/* File list */}
             <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: "flex", flexDirection: "column", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", overflow: "hidden" }}
               onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => { e.preventDefault(); for (const f of Array.from(e.dataTransfer.files)) startUpload(f); }}>
+              onDrop={(e) => { e.preventDefault(); void upload(pickedFromDrop(e.dataTransfer)); }}>
               <div style={{ display: "grid", gridTemplateColumns: gridCols, background: "var(--surface-1)", color: "var(--text-secondary)", fontSize: "var(--text-xs)", fontWeight: "var(--fw-medium)" }}>
                 <span style={{ padding: "6px 10px" }}>Name</span>
                 {!mobile && <><span style={{ padding: "6px 10px", textAlign: "right" }}>Size</span><span style={{ padding: "6px 10px" }}>Modified</span><span style={{ padding: "6px 10px" }}>Perms</span></>}
@@ -235,14 +267,14 @@ export function FileBrowserPage() {
                     onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, entry); }}>
                     {mobile ? (
                       <span style={{ ...col, padding: "10px", whiteSpace: "normal", overflowWrap: "anywhere" }}>
-                        {entry.isDirectory ? "📁" : "📄"}&nbsp; {entry.name}
+                        {entry.isDirectory ? "📁" : "📄"}&nbsp; {entry.name}{unfinished(entry)}
                         <span style={{ display: "block", marginTop: 2, fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>
-                          {[entry.isDirectory ? "" : fmtSize(entry.size), fmtDate(entry.modified)].filter(Boolean).join(" · ")}
+                          {[entry.isDirectory ? "" : formatSize(entry.size), fmtDate(entry.modified)].filter(Boolean).join(" · ")}
                         </span>
                       </span>
                     ) : (<>
-                    <span style={{ ...col }}>{entry.isDirectory ? "📁" : "📄"}&nbsp; {entry.name}</span>
-                    <span style={{ ...col, textAlign: "right", fontFamily: "var(--font-mono)", color: "var(--text-secondary)" }}>{entry.isDirectory ? "--" : fmtSize(entry.size)}</span>
+                    <span style={{ ...col }}>{entry.isDirectory ? "📁" : "📄"}&nbsp; {entry.name}{unfinished(entry)}</span>
+                    <span style={{ ...col, textAlign: "right", fontFamily: "var(--font-mono)", color: "var(--text-secondary)" }}>{entry.isDirectory ? "--" : formatSize(entry.size)}</span>
                     <span style={{ ...col, color: "var(--text-secondary)" }}>{fmtDate(entry.modified)}</span>
                     <span style={{ ...col, fontFamily: "var(--font-mono)", color: "var(--text-tertiary)" }}>{entry.permissions ?? ""}</span>
                     </>)}
@@ -260,30 +292,8 @@ export function FileBrowserPage() {
 
             {/* Transfer panel */}
             {showTransfers && (
-              <aside style={{ ...(mobile ? { maxHeight: "40%" } : { width: 280 }), flex: "none", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", display: "flex", flexDirection: "column", overflow: "hidden" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 10px", background: "var(--surface-1)", fontSize: "var(--text-sm)", fontWeight: "var(--fw-medium)" }}>
-                  <span>Transfers</span>
-                  <button className="btn-ghost" style={{ fontSize: "var(--text-xs)" }} onClick={() => setTransfers((p) => p.filter((t) => t.state === "active"))}>Clear done</button>
-                </div>
-                <div style={{ overflow: "auto", flex: 1, padding: "var(--space-2)", display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
-                  {transfers.length === 0 && <span style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>No transfers.</span>}
-                  {transfers.map((t) => {
-                    const pct = t.state === "done" ? 100 : t.size > 0 ? Math.min(100, Math.round((t.done / t.size) * 100)) : 0;
-                    return (
-                      <div key={t.id} style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: "var(--text-xs)", gap: 6 }}>
-                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.type === "upload" ? "⬆" : "⬇"} {t.name}</span>
-                          <span style={{ color: "var(--text-secondary)", fontFamily: "var(--font-mono)" }}>{fmtSize(t.size)}</span>
-                        </div>
-                        <div style={{ height: 4, background: "var(--surface-2)", borderRadius: 2, overflow: "hidden" }}>
-                          <div style={{ width: `${pct}%`, height: "100%", background: t.state === "error" ? "var(--danger)" : "var(--accent)" }} />
-                        </div>
-                        <span style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>{t.state === "done" ? "Done" : t.state === "error" ? `Failed: ${t.error}` : `${pct}%`}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </aside>
+              <TransferPanel transfers={transfers} mobile={mobile} onCancel={(t) => queueRef.current?.cancel(t)}
+                onCancelAll={() => queueRef.current?.cancelAll()} onClear={() => queueRef.current?.clear()} />
             )}
           </div>
         </>
@@ -297,6 +307,8 @@ export function FileBrowserPage() {
           <MenuItem label="Delete" danger onClick={() => { setModal({ kind: "delete", entry: ctx.entry, value: "" }); setCtx(null); }} />
         </div>
       )}
+
+      {question && <ReplaceDialog plan={question} onAnswer={answerQuestion} onCancel={() => setQuestion(null)} />}
 
       {/* Modal */}
       {modal && (
@@ -320,6 +332,30 @@ export function FileBrowserPage() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function ReplaceDialog({ plan, onAnswer, onCancel }: { plan: UploadPlan; onAnswer: (replace: boolean) => void; onCancel: () => void }) {
+  const existing = plan.files.filter((f) => f.exists);
+  const others = plan.files.length - existing.length;
+  return (
+    <div className="dialog-overlay" style={{ display: "grid", placeItems: "center", zIndex: 60 }} onClick={onCancel}>
+      <div role="dialog" aria-modal="true" aria-labelledby="replace-title" className="dialog-content" style={{ position: "static", transform: "none", maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
+        <h2 id="replace-title" style={{ fontFamily: "var(--font-display)", fontWeight: 600, margin: 0 }}>
+          {existing.length === 1 ? "Replace this file?" : `Replace ${existing.length} files?`}
+        </h2>
+        <p style={{ margin: 0, color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>Already in the VM. Replacing can’t be undone.</p>
+        <ul style={{ margin: 0, paddingLeft: "var(--space-4)", fontSize: "var(--text-sm)", overflowWrap: "anywhere" }}>
+          {existing.slice(0, 5).map((f) => <li key={f.path}>{f.path}</li>)}
+          {existing.length > 5 && <li>and {existing.length - 5} more</li>}
+        </ul>
+        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
+          <button className="btn-ghost" autoFocus onClick={onCancel}>Cancel</button>
+          {others > 0 && <button className="btn-ghost" onClick={() => onAnswer(false)}>Upload only the {others === 1 ? "new one" : `${others} new ones`}</button>}
+          <button className="btn-primary" style={{ background: "var(--danger)" }} onClick={() => onAnswer(true)}>Replace</button>
+        </div>
+      </div>
     </div>
   );
 }
