@@ -74,7 +74,13 @@ public class RelayHealthMonitor : BackgroundService
 
     private async Task CheckAllRelaysAsync(CancellationToken ct)
     {
-        var relayNodes = _dataStore.GetActiveNodes()
+        // The nodes in memory are only those that send heartbeats. A dead server's relay is
+        // in the database, and it is the one to notice; once it is Offline there is no
+        // more to learn until its node is back.
+        var active = _dataStore.GetActiveNodes().ToDictionary(n => n.Id);
+        var silentNodes = (await _dataStore.GetAllNodesAsync())
+            .Where(n => !active.ContainsKey(n.Id) && n.RelayInfo?.Status != RelayStatus.Offline);
+        var relayNodes = active.Values.Concat(silentNodes)
             .Where(n => n.RelayInfo != null &&
                         n.RelayInfo.Status != RelayStatus.Initializing)
             .ToList();
@@ -198,7 +204,10 @@ public class RelayHealthMonitor : BackgroundService
             _logger.LogInformation("✓ Added relay {RelayId} as WireGuard peer (self-healing)", relay.Id);
         }
 
-        relay.RelayInfo!.Status = silence >= SilenceLimit ? RelayStatus.Offline : RelayStatus.Degraded;
+        // Its node may have come back during the check: don't save over what it reported.
+        relay = await _dataStore.GetNodeAsync(relay.Id) ?? relay;
+        if (relay.RelayInfo == null) return;
+        relay.RelayInfo.Status = silence >= SilenceLimit ? RelayStatus.Offline : RelayStatus.Degraded;
         relay.RelayInfo.LastHealthCheck = DateTime.UtcNow;
         await _dataStore.SaveNodeAsync(relay);
     }
