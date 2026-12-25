@@ -338,7 +338,6 @@ export function FileBrowserPage() {
 
 function ReplaceDialog({ plan, onAnswer, onCancel }: { plan: UploadPlan; onAnswer: (replace: boolean) => void; onCancel: () => void }) {
   const existing = plan.files.filter((f) => f.exists);
-  const others = plan.files.length - existing.length;
   return (
     <div className="dialog-overlay" style={{ display: "grid", placeItems: "center", zIndex: 60 }} onClick={onCancel}>
       <div role="dialog" aria-modal="true" aria-labelledby="replace-title" className="dialog-content" style={{ position: "static", transform: "none", maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
@@ -350,9 +349,9 @@ function ReplaceDialog({ plan, onAnswer, onCancel }: { plan: UploadPlan; onAnswe
           {existing.slice(0, 5).map((f) => <li key={f.path}>{f.path}</li>)}
           {existing.length > 5 && <li>and {existing.length - 5} more</li>}
         </ul>
-        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
-          <button className="btn-ghost" autoFocus onClick={onCancel}>Cancel</button>
-          {others > 0 && <button className="btn-ghost" onClick={() => onAnswer(false)}>Upload only the {others === 1 ? "new one" : `${others} new ones`}</button>}
+        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+          <button className="btn-ghost" autoFocus style={{ marginRight: "auto" }} onClick={onCancel}>Cancel</button>
+          {existing.length < plan.files.length && <button className="btn-ghost" onClick={() => onAnswer(false)}>Skip existing</button>}
           <button className="btn-primary" style={{ background: "var(--danger)" }} onClick={() => onAnswer(true)}>Replace</button>
         </div>
       </div>
