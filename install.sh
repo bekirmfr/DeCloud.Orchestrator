@@ -89,7 +89,7 @@ MONGODB_URI=""
 BLOCKCHAIN_CHAIN_ID=""              # 80002=Polygon Amoy (testnet), 137=Polygon (mainnet)
 BLOCKCHAIN_RPC_URL=""               # Alchemy/Infura RPC endpoint
 ESCROW_CONTRACT_ADDRESS=""          # Deployed escrow contract
-COMPANY_WALLET_ADDRESS=""           # Where customers send USDC to buy credits; it also pays the payouts
+COMPANY_WALLET_ADDRESS=""           # Where customers send USDC to buy credits (default: the orchestrator wallet)
 USDC_TOKEN_ADDRESS=""               # USDC token on selected chain
 
 # Orchestrator wallet (SECURITY CRITICAL)
@@ -355,7 +355,7 @@ ${CYAN}Blockchain Configuration (Required for production):${NC}
   --blockchain-chain-id <id>         Chain ID (80002=Amoy testnet, 137=Polygon mainnet)
   --blockchain-rpc <url>             RPC endpoint (Alchemy/Infura)
   --escrow-contract <address>        Deployed escrow contract address
-  --company-wallet <address>         Wallet customers pay to when they buy credits
+  --company-wallet <address>         Wallet customers pay to (default: the orchestrator wallet; required on mainnet)
   --usdc-token <address>             USDC token address on selected chain
 
 ${CYAN}Blockchain Configuration (Optional):${NC}
@@ -529,15 +529,19 @@ check_blockchain_config() {
         log_success "Escrow contract address validated"
     fi
 
-    # Without it no credits can be bought and no payouts are made (the orchestrator fails closed).
-    if [ -n "$COMPANY_WALLET_ADDRESS" ]; then
-        if ! validate_wallet_address "$COMPANY_WALLET_ADDRESS" "Company wallet address"; then
+    # Customers' payments go to the orchestrator wallet unless another one is named.
+    # Not with real money: this server holds the orchestrator wallet's key.
+    if [ -z "$COMPANY_WALLET_ADDRESS" ]; then
+        if [ "$BLOCKCHAIN_CHAIN_ID" == "137" ]; then
+            log_error "On mainnet COMPANY_WALLET_ADDRESS is required: the wallet customers pay to must not be one whose key is on this server"
             exit 1
         fi
-        log_success "Company wallet address validated"
-    else
-        log_warn "No company wallet address (COMPANY_WALLET_ADDRESS): credits cannot be bought, VMs cannot be created or billed, and nobody is paid out"
+        COMPANY_WALLET_ADDRESS="$ORCHESTRATOR_WALLET_ADDRESS"
     fi
+    if ! validate_wallet_address "$COMPANY_WALLET_ADDRESS" "Company wallet address"; then
+        exit 1
+    fi
+    log_success "Company wallet address validated"
     
     if [ -n "$USDC_TOKEN_ADDRESS" ]; then
         if ! validate_wallet_address "$USDC_TOKEN_ADDRESS" "USDC token address"; then
