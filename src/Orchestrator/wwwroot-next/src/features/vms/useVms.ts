@@ -178,7 +178,10 @@ export function useVmAction(api: Api) {
         method: "POST",
         body: JSON.stringify({ action: vmActionOrdinal(action) }),
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["vms"] }),
+    onSuccess: (_result, { id }) => Promise.all([
+      qc.invalidateQueries({ queryKey: ["vms"] }),
+      qc.invalidateQueries({ queryKey: ["vm", id] }),
+    ]),
   });
 }
 

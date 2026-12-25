@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useParams } from "react-router-dom";
 import { MOBILE_QUERY, useMediaQuery } from "../../app/useMediaQuery";
-import { tokenStore } from "../../auth/tokenStore";
+import { useAuth } from "../../auth/AuthProvider";
+import { ConnectForm, Disconnected, type Login } from "./ConnectForm";
+import { FileSession, type Reply } from "./fileSession";
+import { proxyUrl } from "./proxyUrl";
 
 // Phase 3 tail · full-page in-app file browser (new tab), a faithful rebuild of
 // the legacy file-browser.html: toolbar + breadcrumb, a columned file list with
@@ -11,10 +14,10 @@ import { tokenStore } from "../../auth/tokenStore";
 // file's menu, because double-click and right-click don't exist there.
 // Transport: WebSocket through the orchestrator proxy —
 // /api/sftp-proxy/{vmId}?user=&password=&token= (password path, proven). JSON
-// protocol; download and upload are chunked (base64, 64 KB).
+// protocol, see fileSession.ts.
 
 interface Entry { name: string; path: string; size: number; isDirectory: boolean; modified?: string | number; permissions?: string }
-interface Transfer { id: string; type: "download" | "upload"; name: string; size: number; done: number; state: "active" | "done" | "error" }
+interface Transfer { id: string; type: "download" | "upload"; name: string; size: number; done: number; state: "active" | "done" | "error"; error?: string }
 
 const fmtSize = (n: number) => {
   if (!n && n !== 0) return "";
@@ -35,9 +38,11 @@ const rid = () => Math.random().toString(36).slice(2, 9);
 export function FileBrowserPage() {
   const { id = "" } = useParams();
   const mobile = useMediaQuery(MOBILE_QUERY);
-  const [phase, setPhase] = useState<"form" | "live">("form");
-  const [username, setUsername] = useState("root");
-  const [password, setPassword] = useState("");
+  const { getFreshToken } = useAuth();
+  const [login, setLogin] = useState<Login | null>(null);
+  const [live, setLive] = useState(false);
+  const [lost, setLost] = useState<string | null>(null);     // why the connection ended
+  const [problem, setProblem] = useState<string | null>(null); // the last thing that was refused
   const [status, setStatus] = useState("");
   const [path, setPathState] = useState("/root");
   const [files, setFiles] = useState<Entry[]>([]);
@@ -47,123 +52,108 @@ export function FileBrowserPage() {
   const [showTransfers, setShowTransfers] = useState(false);
   const [modal, setModal] = useState<{ kind: "newfolder" | "rename" | "delete"; entry?: Entry; value: string } | null>(null);
 
-  const wsRef = useRef<WebSocket | null>(null);
+  const sessionRef = useRef<FileSession | null>(null);
   const pathRef = useRef("/root");
-  const dlRef = useRef<Map<string, { id: string; chunks: string[] }>>(new Map());
-  const ulPendingRef = useRef<Map<string, { file: File; id: string }>>(new Map());
-  const ulSessionRef = useRef<Map<string, string>>(new Map());       // sessionId → transfer id
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const setPath = (p: string) => { pathRef.current = p; setPathState(p); };
-  const send = (cmd: Record<string, unknown>) => { const ws = wsRef.current; if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(cmd)); };
-  const list = (p: string) => { setSelected(null); send({ type: "list", path: p }); };
   const patchTransfer = (tid: string, patch: Partial<Transfer>) => setTransfers((prev) => prev.map((t) => (t.id === tid ? { ...t, ...patch } : t)));
 
+  /** Run something on the VM; a refusal is shown with the node's reason. */
+  const run = async (action: (s: FileSession) => Promise<unknown>) => {
+    const session = sessionRef.current;
+    if (!session) return;
+    setProblem(null);
+    try { await action(session); }
+    catch (e) { if (sessionRef.current === session) setProblem((e as Error).message); }
+  };
+  const list = (p: string) => run(async (s) => {
+    setSelected(null);
+    const r = await s.request({ type: "list", path: p });
+    setPath(r.path ?? p);
+    setFiles((r.files as Entry[]) ?? []);
+  });
+  /** Change something, then show the folder as it is now. */
+  const change = (cmd: Record<string, unknown>) => run(async (s) => { await s.request(cmd); await list(pathRef.current); });
+
   useEffect(() => {
-    if (phase !== "live") return;
-    const token = tokenStore.get();
-    if (!token) { setStatus("Not authenticated — sign in again."); return; }
+    if (!live || !login) return;
+    let ws: WebSocket | null = null;
+    let left = false;
+    let connected = false;
+    let reason = "";
+    const session = new FileSession((cmd) => ws?.send(JSON.stringify(cmd)));
 
-    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const url = `${proto}//${window.location.host}/api/sftp-proxy/${id}`
-      + `?user=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}&token=${encodeURIComponent(token)}`;
-    const ws = new WebSocket(url);
-    wsRef.current = ws;
-    setStatus("connecting…");
-
-    const handle = (r: Record<string, unknown>) => {
-      const type = r.type as string;
-      switch (type) {
-        case "connected": setStatus("connected"); list(pathRef.current); break;
-        case "list":
-          if (r.success) { setPath(r.path as string); setFiles((r.files as Entry[]) ?? []); }
-          else setStatus((r.message as string) || "Failed to list directory");
-          break;
-        case "download_start": { const d = dlRef.current.get(r.path as string); if (d) d.chunks = []; break; }
-        case "download_chunk": {
-          const d = dlRef.current.get(r.path as string);
-          if (d) { d.chunks.push(r.chunkData as string); patchTransfer(d.id, { done: (r.bytesSent as number) ?? 0 }); }
-          break;
-        }
-        case "download_complete": {
-          const d = dlRef.current.get(r.path as string);
-          if (d) { saveBlob(d.chunks, (r.fileName as string) || "download"); patchTransfer(d.id, { state: "done" }); dlRef.current.delete(r.path as string); }
-          break;
-        }
-        case "upload_ready": {
-          const pend = ulPendingRef.current.get(r.path as string);
-          if (pend) { ulPendingRef.current.delete(r.path as string); ulSessionRef.current.set(r.sessionId as string, pend.id); sendChunks(pend.file, r.sessionId as string); }
-          break;
-        }
-        case "upload_progress": { const tid = ulSessionRef.current.get(r.sessionId as string); if (tid) patchTransfer(tid, { done: (r.bytesReceived as number) ?? 0 }); break; }
-        case "upload_complete": {
-          const tid = ulSessionRef.current.get(r.sessionId as string);
-          if (tid) patchTransfer(tid, { state: "done" });
-          ulSessionRef.current.delete(r.sessionId as string);
-          list(pathRef.current);
-          break;
-        }
-        case "mkdir": case "delete": case "rename":
-          if (r.success) list(pathRef.current); else setStatus((r.message as string) || `${type} failed`);
-          break;
-      }
+    const ended = (why: string) => {
+      session.close(why);
+      if (left) return;
+      sessionRef.current = null;
+      setStatus("disconnected");
+      setLost(why);
+      // Never got in, such as after a wrong password: back to the form.
+      if (!connected) setLive(false);
     };
 
-    ws.onmessage = (e) => { try { handle(JSON.parse(e.data)); } catch { /* ignore */ } };
-    ws.onclose = (e) => setStatus(`disconnected (code ${e.code})`);
-    ws.onerror = () => setStatus("connection error");
-      return () => { ws.close(); wsRef.current = null; };
-      // list/sendChunks are stable helpers driven by the once-bound socket; adding
-      // them would reconnect on every render. Intentional fixed deps.
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, id, username, password]);
+    setStatus("connecting…");
+    void getFreshToken().catch(() => null).then((token) => {
+      if (left) return;
+      if (!token) { ended("Your sign-in couldn't be checked. Sign in and try again."); return; }
+      ws = new WebSocket(proxyUrl("sftp-proxy", id, login, token));
+      ws.onmessage = (e) => {
+        let r: Reply;
+        try { r = JSON.parse(e.data as string) as Reply; } catch { return; }
+        if (r.type === "connected") {
+          connected = true; sessionRef.current = session;
+          setStatus("connected"); void list(pathRef.current);
+        } else if (r.errorCode === "SESSION_ERROR") reason = r.message ?? ""; // the node closes after this
+        else session.receive(r);
+      };
+      ws.onclose = () => ended(reason || (connected ? "The connection to the VM was lost." : "Couldn't connect to the VM. Check that it is running."));
+    });
 
-  function saveBlob(chunksB64: string[], fileName: string) {
-    const parts = chunksB64.map((c) => { const b = atob(c); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; });
-    const url = URL.createObjectURL(new Blob(parts));
+    return () => { left = true; sessionRef.current = null; ws?.close(); session.close("Closed."); };
+    // `list` only reads refs; adding it would reconnect on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, id, login, getFreshToken]);
+
+  function saveBlob(data: Blob, fileName: string) {
+    const url = URL.createObjectURL(data);
     const a = document.createElement("a"); a.href = url; a.download = fileName;
     document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
   }
-  function abToB64(buf: ArrayBuffer): string {
-    const bytes = new Uint8Array(buf); let bin = "";
-    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return btoa(bin);
-  }
-  function sendChunks(file: File, sessionId: string) {
-    const chunkSize = 64 * 1024; let offset = 0; const reader = new FileReader();
-    const next = () => reader.readAsArrayBuffer(file.slice(offset, offset + chunkSize));
-    reader.onload = (e) => {
-      const buf = e.target!.result as ArrayBuffer;
-      send({ type: "upload_chunk", sessionId, chunkData: abToB64(buf) });
-      offset += buf.byteLength;
-      if (offset < file.size) setTimeout(next, 0); else send({ type: "upload_complete", sessionId });
-    };
-    reader.onerror = () => setStatus(`upload failed: ${file.name}`);
-    next();
-  }
 
-  function download(entry: Entry) {
+  async function transfer(type: Transfer["type"], name: string, size: number, work: (s: FileSession, progress: (bytes: number) => void) => Promise<void>) {
+    const session = sessionRef.current;
+    if (!session) return;
     const tid = rid();
-    dlRef.current.set(entry.path, { id: tid, chunks: [] });
-    setTransfers((p) => [...p, { id: tid, type: "download", name: entry.name, size: entry.size, done: 0, state: "active" }]);
+    setTransfers((p) => [...p, { id: tid, type, name, size, done: 0, state: "active" }]);
     setShowTransfers(true);
-    send({ type: "download", path: entry.path });
+    try {
+      await work(session, (done) => patchTransfer(tid, { done }));
+      patchTransfer(tid, { state: "done" });
+    } catch (e) {
+      patchTransfer(tid, { state: "error", error: (e as Error).message });
+    }
   }
+  const download = (entry: Entry) => transfer("download", entry.name, entry.size, async (s, progress) => {
+    const { data, fileName } = await s.download(entry.path, progress);
+    saveBlob(data, fileName);
+  });
   function startUpload(file: File) {
-    if (file.size > 500 * 1024 * 1024) { setStatus(`too large: ${file.name} (max 500 MB)`); return; }
-    const dest = join(path, file.name); const tid = rid();
-    ulPendingRef.current.set(dest, { file, id: tid });
-    setTransfers((p) => [...p, { id: tid, type: "upload", name: file.name, size: file.size, done: 0, state: "active" }]);
-    setShowTransfers(true);
-    send({ type: "upload_start", path: dest, fileSize: file.size });
+    if (file.size > 500 * 1024 * 1024) { setProblem(`${file.name} is too large (max 500 MB).`); return; }
+    const folder = path;
+    void transfer("upload", file.name, file.size, async (s, progress) => {
+      await s.upload(file, join(folder, file.name), progress);
+      if (pathRef.current === folder) void list(folder);
+    });
   }
-  function openItem(entry: Entry) { if (entry.isDirectory) list(entry.path); else download(entry); }
+  function openItem(entry: Entry) { if (entry.isDirectory) void list(entry.path); else void download(entry); }
   function submitModal() {
     if (!modal) return;
     const name = modal.value.trim();
-    if (modal.kind === "newfolder" && name && !name.includes("/")) send({ type: "mkdir", path: join(path, name) });
-    else if (modal.kind === "rename" && modal.entry && name && !name.includes("/")) send({ type: "rename", path: modal.entry.path, newPath: join(parentOf(modal.entry.path), name) });
-    else if (modal.kind === "delete" && modal.entry) send({ type: "delete", path: modal.entry.path });
+    if (modal.kind === "newfolder" && name && !name.includes("/")) void change({ type: "mkdir", path: join(path, name) });
+    else if (modal.kind === "rename" && modal.entry && name && !name.includes("/")) void change({ type: "rename", path: modal.entry.path, newPath: join(parentOf(modal.entry.path), name) });
+    else if (modal.kind === "delete" && modal.entry) void change({ type: "delete", path: modal.entry.path });
     setModal(null);
   }
 
@@ -187,13 +177,10 @@ export function FileBrowserPage() {
         <span style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)", fontFamily: "var(--font-mono)" }}>{status}</span>
       </div>
 
-      {phase === "form" ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)", maxWidth: 420 }}>
-          <p style={{ margin: 0, color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>Connect over SFTP (password auth). Reveal the VM password on the VM page if you need it.</p>
-          <label className="field"><span>Username</span><input value={username} onChange={(e) => setUsername(e.target.value)} /></label>
-          <label className="field"><span>Password</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && password) setPhase("live"); }} /></label>
-          <button className="btn-primary" disabled={!password} onClick={() => setPhase("live")} style={{ alignSelf: "start" }}>Connect</button>
-        </div>
+      {lost && <Disconnected reason={lost} onReconnect={live ? () => { setLost(null); setStatus(""); setLive(false); } : undefined} />}
+
+      {!live ? (
+        <ConnectForm via="SFTP" last={login} onConnect={(l) => { setLost(null); setProblem(null); setLogin(l); setLive(true); }} />
       ) : (
         <>
           {/* Toolbar */}
@@ -208,6 +195,8 @@ export function FileBrowserPage() {
               Transfers{transfers.some((t) => t.state === "active") ? ` (${transfers.filter((t) => t.state === "active").length})` : ""}
             </button>
           </div>
+
+          {problem && !lost && <div role="alert" style={{ color: "var(--danger)", fontSize: "var(--text-sm)" }}>{problem}</div>}
 
           {/* Breadcrumb */}
           <div style={{ display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap", fontFamily: "var(--font-mono)", fontSize: "var(--text-sm)" }}>
@@ -289,7 +278,7 @@ export function FileBrowserPage() {
                         <div style={{ height: 4, background: "var(--surface-2)", borderRadius: 2, overflow: "hidden" }}>
                           <div style={{ width: `${pct}%`, height: "100%", background: t.state === "error" ? "var(--danger)" : "var(--accent)" }} />
                         </div>
-                        <span style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>{t.state === "done" ? "Done" : t.state === "error" ? "Failed" : `${pct}%`}</span>
+                        <span style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>{t.state === "done" ? "Done" : t.state === "error" ? `Failed: ${t.error}` : `${pct}%`}</span>
                       </div>
                     );
                   })}
