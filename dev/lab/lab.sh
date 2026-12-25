@@ -240,6 +240,7 @@ manifest() { # manifest <vm id> <mongosh expression on m>
         "const m = db.blockstore_manifests.findOne({VmId: '$1'}); if (m) print($2)"
 }
 manifest_exists() { [ -n "$(manifest "$1" m.Version)" ]; }
+by_the_stores() { [ "$(manifest "$1" m.ConfirmedByStores)" = true ]; }
 confirmed_from() { local v; v="$(manifest "$1" m.ConfirmedVersion)"; [ "${v:-0}" -ge "$2" ]; }
 # Run a command as root inside a VM, through its guest agent, and print its output.
 in_vm() { # in_vm <node container> <vm id> <shell command>
@@ -457,6 +458,8 @@ cmd_up() {
     wait_for 1200 "the first version of the copy" manifest_exists "$vm"
     local version; version="$(( $(manifest "$vm" m.Version) + 2 ))"
     wait_for 3600 "a full copy of version $version or later" confirmed_from "$vm" "$version"
+    # Counted and signed by the block store on the VM's node, not by the orchestrator's own count.
+    wait_for 900 "that copy being confirmed by the node's own block store" by_the_stores "$vm"
 
     say "Check 9: node B is lost for good; the VM is rebuilt on another node"
     docker kill "$NODE_B" >/dev/null
