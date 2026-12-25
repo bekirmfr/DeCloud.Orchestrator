@@ -21,6 +21,20 @@ public static class SimNodes
     public static async Task FreezeAsync(string container, bool frozen) =>
         Assert.NotNull(await DockerAsync(frozen ? "pause" : "unpause", container));
 
+    private static readonly string Orchestrator =
+        Environment.GetEnvironmentVariable("DECLOUD_ORCHESTRATOR_CONTAINER") ?? "decloud-dev-orchestrator-1";
+
+    /// <summary>Stops the orchestrator, or starts it again. Its database keeps running.</summary>
+    public static async Task RunOrchestratorAsync(bool run) =>
+        Assert.NotNull(await DockerAsync(run ? "start" : "stop", Orchestrator));
+
+    /// <summary>The node makes a new version of the VM's disk copy, with other blocks than before.</summary>
+    public static async Task ChangeDiskAsync(string container, string vmId) =>
+        Assert.NotNull(await DockerAsync("exec", container, "sh", "-c", $"rm $(find / -xdev -path '*/{vmId}/lazysync.json')"));
+
+    /// <summary>What the node wrote to its log.</summary>
+    public static async Task<string> LogAsync(string container) => (await DockerAsync("logs", container))!;
+
     private static async Task<string?> DockerAsync(params string[] args)
     {
         var psi = new ProcessStartInfo("docker")

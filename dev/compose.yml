@@ -158,6 +158,9 @@ services:
       # (production defaults: every 5 min, first time after 2 min)
       Lazysync__AuditInterval: "00:00:10"
       Lazysync__StartupDelay: "00:00:05"
+      # The simulated nodes report their copies every few seconds
+      # (production: every 5 min, wait up to 12 min)
+      Lazysync__ReportPatience: "00:00:30"
       # No public ingress, no DNS
       CentralIngress__Enabled: "false"
       CentralIngress__AutoRegisterOnStart: "false"

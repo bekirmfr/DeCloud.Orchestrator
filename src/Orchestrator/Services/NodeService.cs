@@ -2143,6 +2143,7 @@ public class NodeService : INodeService
                         manifest.ConfirmedVersion = 0;
                         manifest.ConfirmedRootCid = null;
                         manifest.ConfirmedChunkMap = null;
+                        manifest.ConfirmedByStores = false; // the new host's store has yet to do it
                         await _dataStore.SaveManifestAsync(manifest);
                         _logger.LogInformation(
                             "VM {VmId}: manifest ConfirmedVersion reset to 0 — re-audit queued",

@@ -131,6 +131,7 @@ public sealed class BlockStoreShareTests
 
         var proof = Proof(germanStore.AuthToken, german);
         var list = await GuestListAsync(german, proof);
+        Assert.True(list.GetProperty("storesConfirm").GetBoolean());
         var stores = list.GetProperty("stores").EnumerateArray().ToDictionary(s => s.GetProperty("peerId").GetString()!);
         int Of(string peerId, string what) => stores[peerId].GetProperty(what).GetInt32();
         JsonElement? Vm(string id) => list.GetProperty("vms").EnumerateArray()
@@ -173,7 +174,7 @@ public sealed class BlockStoreShareTests
             await frenchApi.PostAsJsonAsync($"/api/nodes/{french}/deregister", new { reason = "scenario test" }), "deregister");
     }
 
-    private static async Task EvaluateAsync(HttpClient api) =>
+    internal static async Task EvaluateAsync(HttpClient api) =>
         (await api.PostAsJsonAsync("/api/nodes/me/evaluate", new HardwareInventory
         {
             Cpu = new CpuInfo { PhysicalCores = 4, LogicalCores = 8, BenchmarkScore = 2000 },
@@ -181,14 +182,14 @@ public sealed class BlockStoreShareTests
             Storage = [new StorageInfo { DevicePath = "/dev/sda", MountPoint = "/", TotalBytes = 1000 * Gb }],
         })).EnsureSuccessStatusCode();
 
-    private static string Proof(string secret, string nodeId) => Convert.ToBase64String(
+    internal static string Proof(string secret, string nodeId) => Convert.ToBase64String(
         HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes($"{nodeId}:vm-of-the-store")));
 
     /// <summary>Whom the store may connect to, or null if it was refused.</summary>
     private async Task<List<string>?> GuestsAsync(string nodeId, string? proof) =>
         Strings(await AskAsync(HttpMethod.Get, "guests", nodeId, proof), "peerIds");
 
-    private async Task<JsonElement> GuestListAsync(string nodeId, string proof) =>
+    internal async Task<JsonElement> GuestListAsync(string nodeId, string proof) =>
         (await AskAsync(HttpMethod.Get, "guests", nodeId, proof))!.Value;
 
     /// <summary>Those of the VMs that were deleted, or null if it was refused.</summary>
@@ -226,6 +227,6 @@ public sealed class BlockStoreShareTests
                 new { nodeId, metrics = new { timestamp = DateTime.UtcNow }, schedulingConfigVersion = 0 }),
             "heartbeat");
 
-    private static async Task<BlockStoreObligationState> StateAsync(HttpClient api) =>
+    internal static async Task<BlockStoreObligationState> StateAsync(HttpClient api) =>
         (await api.GetFromJsonAsync<BlockStoreObligationState>("/api/nodes/me/obligations/blockstore/state", Stack.Json))!;
 }

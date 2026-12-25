@@ -30,15 +30,18 @@ namespace Orchestrator.Controllers;
 public class BlockStoreController : ControllerBase
 {
     private readonly IBlockStoreService _blockStoreService;
+    private readonly CopyConfirmations _confirmations;
     private readonly DataStore _dataStore;
     private readonly ILogger<BlockStoreController> _logger;
 
     public BlockStoreController(
         IBlockStoreService blockStoreService,
+        CopyConfirmations confirmations,
         DataStore dataStore,
         ILogger<BlockStoreController> logger)
     {
         _blockStoreService = blockStoreService;
+        _confirmations = confirmations;
         _dataStore = dataStore;
         _logger = logger;
     }
@@ -460,6 +463,35 @@ public class BlockStoreController : ControllerBase
     }
 
     // ════════════════════════════════════════════════════════════════════════
+    // POST /api/blockstore/confirmations, POST /api/blockstore/lists
+    // ════════════════════════════════════════════════════════════════════════
+
+    /// <summary>
+    /// What the block store of a node knows about complete copies, passed on by the node every
+    /// few minutes. Any node may report about any VM: only what the VM's own block store signed
+    /// counts. The answer names the block lists that are needed to rebuild a VM and aren't here.
+    /// </summary>
+    [HttpPost("confirmations")]
+    [Authorize(Roles = "node")]
+    public async Task<IActionResult> TakeConfirmations([FromBody] CopyConfirmationsRequest request, CancellationToken ct)
+    {
+        if (User.FindFirst("node_id")?.Value is not { Length: > 0 } nodeId) return Forbid();
+        return Ok(new { missingLists = await _confirmations.TakeAsync(nodeId, request.Confirmations, ct) });
+    }
+
+    /// <summary>One of those lists, as raw bytes. Its name follows from its content.</summary>
+    [HttpPost("lists")]
+    [Authorize(Roles = "node")]
+    [RequestSizeLimit(BlockLists.MaxBytes)]
+    public async Task<IActionResult> TakeList(CancellationToken ct)
+    {
+        using var list = new MemoryStream();
+        await Request.Body.CopyToAsync(list, ct);
+        await _confirmations.TakeListAsync(list.ToArray(), ct);
+        return Ok(new { success = true });
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
     // GET /api/blockstore/audit/{vmId} (STUB — Phase D: DHT provider query)
     // ════════════════════════════════════════════════════════════════════════
 
@@ -508,6 +540,9 @@ public class BlockStoreJoinRequest
     public long CapacityBytes { get; set; }
     public long UsedBytes { get; set; }
 }
+
+/// <param name="Confirmations">VM → what its block store signed.</param>
+public record CopyConfirmationsRequest(Dictionary<string, SignedConfirmation> Confirmations);
 
 public class BlockStoreAnnounceRequest
 {
