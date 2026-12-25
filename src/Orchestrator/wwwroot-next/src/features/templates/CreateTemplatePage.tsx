@@ -62,6 +62,7 @@ const HELP = {
     recSpec: "The resources a deployment gets by default. Deployers can adjust down to the minimum below.",
     recImageId: "OS image the VM boots from. Leave OS-agnostic to use the platform default (ubuntu-22.04).",
     minSpec: "The lowest resources a deployer may pick — the template won't run reliably below this.",
+    recQualityTier: "The scheduling tier a deployment gets by default. It can't be worse than the minimum tier.",
     minQualityTier: "Worst scheduling tier a deploy may use (0=Guaranteed best … 3=Burstable cheapest). Higher tiers are always allowed.",
     requiresGpu: "Tick if the workload needs a GPU to run.",
     defaultGpuMode: "How the GPU is attached: None, dedicated Passthrough, or shared Proxied.",
@@ -230,11 +231,11 @@ export function CreateTemplatePage() {
             {/* Resources */}
             <div style={sectionStyle}>
                 <strong>Resources</strong>
-                {row(<>{selStr("OS image", "recImageId", IMAGE_OPTIONS, HELP.recImageId)}{sel("Min quality tier", "minQualityTier", QUALITY_TIERS, HELP.minQualityTier)}{sel("Bandwidth tier", "defaultBandwidthTier", BANDWIDTH_TIERS, HELP.defaultBandwidthTier)}</>)}
+                {row(<>{selStr("OS image", "recImageId", IMAGE_OPTIONS, HELP.recImageId)}{sel("Bandwidth tier", "defaultBandwidthTier", BANDWIDTH_TIERS, HELP.defaultBandwidthTier)}</>)}
                 {subLabel("Recommended spec (the default at deploy)", HELP.recSpec)}
-                {row(<>{num("CPU cores", "recCpu", 1)}{num("Memory (MB)", "recMemMb", 128)}{num("Disk (GB)", "recDiskGb", 1)}</>)}
+                {row(<>{num("CPU cores", "recCpu", 1)}{num("Memory (MB)", "recMemMb", 128)}{num("Disk (GB)", "recDiskGb", 1)}{sel("Quality tier", "recQualityTier", QUALITY_TIERS, HELP.recQualityTier)}</>)}
                 {subLabel("Minimum spec (the floor a deployer can't go below)", HELP.minSpec)}
-                {row(<>{num("CPU cores", "minCpu", 1)}{num("Memory (MB)", "minMemMb", 128)}{num("Disk (GB)", "minDiskGb", 1)}</>)}
+                {row(<>{num("CPU cores", "minCpu", 1)}{num("Memory (MB)", "minMemMb", 128)}{num("Disk (GB)", "minDiskGb", 1)}{sel("Quality tier", "minQualityTier", QUALITY_TIERS, HELP.minQualityTier)}</>)}
                 {chk("Requires GPU", "requiresGpu", HELP.requiresGpu)}
                 {form.requiresGpu && (
                     <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)", paddingLeft: 22 }}>

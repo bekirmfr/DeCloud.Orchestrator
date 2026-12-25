@@ -1,8 +1,12 @@
 import { useState, type CSSProperties } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
-import { useTemplate, useDeploy } from "./useDeploy";
+import {
+  useTemplate, useDeploy, useBalance, useDebounced, usePriceEstimate, runwayDays, fundGateBlocks,
+} from "./useDeploy";
 import { DeployTarget } from "./DeployTarget";
+import { BuyCreditsFirst, DeployCost } from "./DeployCost";
+import { DepositModal } from "../billing/DepositModal";
 import { PasswordReveal } from "./PasswordReveal";
 import { shouldRevealPassword, type TemplateSpec } from "./deploySubmit";
 import {
@@ -63,6 +67,26 @@ export function RepoDeployPage() {
   const [memMb, setMemMb] = useState(4096);
   const [diskGb, setDiskGb] = useState(25);
   const [revealed, setRevealed] = useState<{ vmId: string; password: string } | null>(null);
+  const [depositOpen, setDepositOpen] = useState(false);
+
+  const customSpec: TemplateSpec = {
+    virtualCpuCores: cpu || 2,
+    memoryBytes: (memMb || 4096) * 1024 ** 2,
+    diskBytes: (diskGb || 25) * 1024 ** 3,
+    imageId: "ubuntu-22.04",
+    gpuMode: 0,
+    requiresGpu: false,
+    qualityTier: 1,
+    bandwidthTier: 3,
+    replicationFactor: 0,
+  };
+
+  // Priced and checked against the balance like the template deploy page. The
+  // repository template is free, so there is no one-time fee.
+  const { data: balance } = useBalance(api);
+  const { data: price } = usePriceEstimate(api, useDebounced(JSON.stringify(customSpec)));
+  const days = runwayDays(balance?.balance, price?.hourlyTotal);
+  const blocked = fundGateBlocks(balance?.balance, price?.hourlyTotal);
 
   // ── validation (mirrors repo-deploy.js validateForm) ──────────────────────
   const url = sourceUrl.trim();
@@ -104,17 +128,6 @@ export function RepoDeployPage() {
       env,
       isPrivate ? deployKey.trim() : undefined,
     );
-    const customSpec: TemplateSpec = {
-      virtualCpuCores: cpu || 2,
-      memoryBytes: (memMb || 4096) * 1024 ** 2,
-      diskBytes: (diskGb || 25) * 1024 ** 3,
-      imageId: "ubuntu-22.04",
-      gpuMode: 0,
-      requiresGpu: false,
-      qualityTier: 1,
-      bandwidthTier: 3,
-      replicationFactor: 0,
-    };
     try {
       const result = await deploy.mutateAsync({
         templateId: template.data.id,
@@ -138,6 +151,13 @@ export function RepoDeployPage() {
       </p>
       {pinnedNodeId && <DeployTarget api={api} nodeId={pinnedNodeId} />}
 
+      {blocked ? (
+        <div className="card" style={{ padding: "var(--space-5)" }}>
+          <h2 style={{ fontSize: "var(--text-md)", margin: "0 0 var(--space-2)" }}>Buy credits to deploy</h2>
+          <BuyCreditsFirst balance={balance?.balance} costPerHour={price?.hourlyTotal} onBuy={() => setDepositOpen(true)} />
+        </div>
+      ) : (
+      <>
       <label className="field">
         <span>VM name</span>
         <input style={input} value={vmName} onChange={(e) => setVmName(e.target.value)} placeholder="my-app" />
@@ -235,9 +255,16 @@ export function RepoDeployPage() {
         <p style={errText}>{(deploy.error as Error)?.message || "Deployment failed."}</p>
       )}
 
+      <DeployCost price={price} days={days} />
+
       <button className="btn-primary" disabled={!canDeploy} onClick={onDeploy} style={{ alignSelf: "start" }}>
         {deploy.isPending ? "Deploying…" : "Deploy"}
       </button>
+      </>
+      )}
+
+      {/* Outside the gate, which goes away once the credits arrive. */}
+      {depositOpen && <DepositModal onClose={() => setDepositOpen(false)} />}
 
       {revealed && (
         <PasswordReveal

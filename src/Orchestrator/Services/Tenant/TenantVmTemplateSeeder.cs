@@ -1214,7 +1214,7 @@ final_message: |
         {
             Name = "Private Browser",
             Slug = "private-browser",
-            Version = "1.2.0",
+            Version = "1.2.1",
             Category = "privacy-security",
             Description = "Isolated browser streamed to your device via WebRTC. Browse privately from a remote VM — your real IP and device fingerprint stay hidden.",
             LongDescription = @"## Features
@@ -1259,7 +1259,8 @@ This template defaults to **Standard (50 Mbps)** bandwidth tier, which provides 
             {
                 VirtualCpuCores = 2,
                 MemoryBytes = 1024L * 1024 * 1024,
-                DiskBytes = 10L * 1024 * 1024 * 1024
+                DiskBytes = 10L * 1024 * 1024 * 1024,
+                QualityTier = QualityTier.Balanced
             },
 
             RecommendedSpec = new VmSpec

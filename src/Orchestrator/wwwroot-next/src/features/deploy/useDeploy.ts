@@ -11,6 +11,7 @@ import {
   type Constraint, type ConstraintVocabulary, type SchedulingPreview,
 } from "./deploySubmit";
 import { cores } from "../vms/VmSpec";
+import { enumNum } from "../templates/templateForm";
 
 export function useTemplate(api: Api, slugOrId: string) {
   return useQuery({
@@ -73,16 +74,29 @@ export function useDeploy(api: Api) {
 }
 
 /**
- * Does the user have enough to meaningfully run this template? The SERVER is the
- * authority (INSUFFICIENT_BALANCE for paid templates; billing pauses a VM that
- * runs dry). This is a UX pre-check: block the form when there's effectively no
- * runway. Free templates (cost 0/unknown) never gate here — the server handles
- * the paid-template fee separately.
+ * The template's one-time fee for this user, in credits. Same rule as the server
+ * (SettleTemplateFeeAsync): only "Per deploy" templates have one, and an author
+ * never pays for their own. A Free template can still carry an old price.
  */
-export function fundGateBlocks(balance: number | undefined, costPerHour: number | undefined): boolean {
+export function templateFee(
+  template: Pick<VmTemplate, "pricingModel" | "templatePrice" | "authorId">,
+  userId?: string,
+): number {
+  if (enumNum(template.pricingModel, 0) !== 1) return 0;
+  if (userId && template.authorId === userId) return 0;
+  return Math.max(0, template.templatePrice ?? 0);
+}
+
+/**
+ * Must the user buy credits before deploying this? The SERVER is the authority
+ * (INSUFFICIENT_BALANCE); this is a UX pre-check. It blocks when the balance
+ * doesn't cover the one-time fee, or leaves nothing to run the VM on.
+ */
+export function fundGateBlocks(balance: number | undefined, costPerHour: number | undefined, fee = 0): boolean {
   if (balance == null) return false;              // unknown balance → don't false-block
+  if (balance < fee) return true;
   if (!costPerHour || costPerHour <= 0) return false; // free/unknown → no gate
-  return balance <= 0;                            // has a cost but no funds → gate
+  return balance <= fee;                          // has a cost but nothing left for it → gate
 }
 
 /**

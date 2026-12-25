@@ -60,7 +60,7 @@ export interface TemplateForm {
   category: string; version: string; tags: string; iconUrl: string;
   authorName: string; authorRevenueWallet: string; license: string; sourceUrl: string;
   recCpu: number; recMemMb: number; recDiskGb: number; recImageId: string; recGpuVramGb: number;
-  minCpu: number; minMemMb: number; minDiskGb: number; minQualityTier: number;
+  minCpu: number; minMemMb: number; minDiskGb: number; minQualityTier: number; recQualityTier: number;
   requiresGpu: boolean; defaultGpuMode: number; gpuRequirement: string; defaultBandwidthTier: number;
   containerImage: string; cloudInitTemplate: string;
   defaultAccessUrl: string; defaultUsername: string; useGeneratedPassword: boolean;
@@ -77,7 +77,7 @@ export const emptyForm: TemplateForm = {
   category: "", version: "1.0.0", tags: "", iconUrl: "",
   authorName: "", authorRevenueWallet: "", license: "", sourceUrl: "",
   recCpu: 1, recMemMb: 1024, recDiskGb: 10, recImageId: "ubuntu-22.04", recGpuVramGb: 0,
-  minCpu: 1, minMemMb: 512, minDiskGb: 10, minQualityTier: 1,
+  minCpu: 1, minMemMb: 512, minDiskGb: 10, minQualityTier: 1, recQualityTier: 1,
   requiresGpu: false, defaultGpuMode: 0, gpuRequirement: "", defaultBandwidthTier: 3,
   containerImage: "", cloudInitTemplate: "",
   defaultAccessUrl: "", defaultUsername: "", useGeneratedPassword: true,
@@ -108,7 +108,7 @@ export function fromTemplate(t: VmTemplate): TemplateForm {
     category: t.category ?? "", version: t.version ?? "1.0.0", tags: (t.tags ?? []).join(", "), iconUrl: t.iconUrl ?? "",
     authorName: t.authorName ?? "", authorRevenueWallet: t.authorRevenueWallet ?? "", license: t.license ?? "", sourceUrl: t.sourceUrl ?? "",
     recCpu: rec?.virtualCpuCores ?? 1, recMemMb: mb(rec?.memoryBytes) || 1024, recDiskGb: gb(rec?.diskBytes) || 10, recImageId: rec?.imageId ?? "", recGpuVramGb: gb(rec?.gpuVramBytes),
-    minCpu: min?.virtualCpuCores ?? 1, minMemMb: mb(min?.memoryBytes) || 512, minDiskGb: gb(min?.diskBytes) || 10, minQualityTier: enumNum(min?.qualityTier, 1),
+    minCpu: min?.virtualCpuCores ?? 1, minMemMb: mb(min?.memoryBytes) || 512, minDiskGb: gb(min?.diskBytes) || 10, minQualityTier: enumNum(min?.qualityTier, 1), recQualityTier: enumNum(rec?.qualityTier, 1),
     requiresGpu: t.requiresGpu ?? false, defaultGpuMode: enumNum(t.defaultGpuMode, 0), gpuRequirement: t.gpuRequirement ?? "", defaultBandwidthTier: enumNum(t.defaultBandwidthTier, 3),
     containerImage: t.containerImage ?? "", cloudInitTemplate: t.roleCloudInit ?? t.cloudInitTemplate ?? "",
     defaultAccessUrl: t.defaultAccessUrl ?? "", defaultUsername: t.defaultUsername ?? "", useGeneratedPassword: t.useGeneratedPassword ?? true,
@@ -135,7 +135,7 @@ export function fromTemplate(t: VmTemplate): TemplateForm {
 }
 
 function recSpec(f: TemplateForm): TemplateSpec {
-  return { virtualCpuCores: f.recCpu, memoryBytes: f.recMemMb * 1024 ** 2, diskBytes: f.recDiskGb * 1024 ** 3, imageId: f.recImageId || undefined, gpuMode: f.requiresGpu ? f.defaultGpuMode : 0, requiresGpu: f.requiresGpu, gpuVramBytes: f.requiresGpu && f.recGpuVramGb > 0 ? f.recGpuVramGb * 1024 ** 3 : undefined, qualityTier: f.minQualityTier };
+  return { virtualCpuCores: f.recCpu, memoryBytes: f.recMemMb * 1024 ** 2, diskBytes: f.recDiskGb * 1024 ** 3, imageId: f.recImageId || undefined, gpuMode: f.requiresGpu ? f.defaultGpuMode : 0, requiresGpu: f.requiresGpu, gpuVramBytes: f.requiresGpu && f.recGpuVramGb > 0 ? f.recGpuVramGb * 1024 ** 3 : undefined, qualityTier: f.recQualityTier };
 }
 function minSpec(f: TemplateForm): TemplateSpec {
   return { virtualCpuCores: f.minCpu, memoryBytes: f.minMemMb * 1024 ** 2, diskBytes: f.minDiskGb * 1024 ** 3, qualityTier: f.minQualityTier };
@@ -226,5 +226,7 @@ export function specError(f: TemplateForm): string | null {
   if (f.recCpu < f.minCpu) return "Recommended CPU cores are below the minimum.";
   if (f.recMemMb < f.minMemMb) return "Recommended memory is below the minimum.";
   if (f.recDiskGb < f.minDiskGb) return "Recommended disk is below the minimum.";
+  // Inverted: a higher number is a worse tier.
+  if (f.recQualityTier > f.minQualityTier) return "The recommended quality tier is worse than the minimum.";
   return null;
 }

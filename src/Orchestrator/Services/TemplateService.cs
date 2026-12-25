@@ -852,6 +852,10 @@ public class TemplateService : ITemplateService
 
                 if (template.RecommendedSpec.DiskBytes < template.MinimumSpec.DiskBytes)
                     errors.Add("Recommended disk must be >= minimum");
+
+                // A deploy without a custom spec gets the recommended tier unchecked.
+                if (!QualityTierComparison.MeetsFloor(template.RecommendedSpec.QualityTier, template.MinimumSpec.QualityTier))
+                    errors.Add("Recommended quality tier must not be worse than the minimum");
             }
         }
 
