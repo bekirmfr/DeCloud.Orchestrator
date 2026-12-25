@@ -217,7 +217,7 @@ export function RepoDeployPage() {
       {showAdvanced && (
         <div style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap" }}>
           <label className="field" style={{ flex: "1 1 100px" }}>
-            <span>vCPU</span>
+            <span>CPU cores</span>
             <input style={input} type="number" min={1} value={cpu} onChange={(e) => setCpu(Number(e.target.value))} />
           </label>
           <label className="field" style={{ flex: "1 1 120px" }}>

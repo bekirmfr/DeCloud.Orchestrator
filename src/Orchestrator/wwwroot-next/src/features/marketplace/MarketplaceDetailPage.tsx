@@ -5,6 +5,7 @@ import { useTemplate } from "../deploy/useDeploy";
 import { useReviews, shortWallet, type MarketplaceReview } from "./useMarketplace";
 import { ReviewForm } from "./ReviewForm";
 import { Markdown } from "./Markdown";
+import { VmSpec } from "../vms/VmSpec";
 
 // Phase 5 · Marketplace template detail. Full template info, the SERVER's price
 // (estimatedCostPerHour — never a client table; that's what retires
@@ -99,7 +100,7 @@ export function MarketplaceDetailPage() {
         <strong>Recommended configuration</strong>
         {rec ? (
           <div style={{ color: "var(--text-secondary)", fontFamily: "var(--font-mono)", fontSize: "var(--text-sm)" }}>
-            {rec.virtualCpuCores} vCPU · {gib(rec.memoryBytes)} GB RAM · {gib(rec.diskBytes)} GB disk
+            <VmSpec cpu={rec.virtualCpuCores} memoryGb={gib(rec.memoryBytes)} diskGb={gib(rec.diskBytes)} />
           </div>
         ) : (
           <div style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>Configured at deploy time.</div>

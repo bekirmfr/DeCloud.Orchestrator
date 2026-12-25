@@ -216,9 +216,9 @@ export function CreateTemplatePage() {
                 <strong>Resources</strong>
                 {row(<>{selStr("OS image", "recImageId", IMAGE_OPTIONS, HELP.recImageId)}{sel("Min quality tier", "minQualityTier", QUALITY_TIERS, HELP.minQualityTier)}{sel("Bandwidth tier", "defaultBandwidthTier", BANDWIDTH_TIERS, HELP.defaultBandwidthTier)}</>)}
                 {subLabel("Recommended spec (the default at deploy)", HELP.recSpec)}
-                {row(<>{num("vCPU", "recCpu", 1)}{num("Memory (MB)", "recMemMb", 128)}{num("Disk (GB)", "recDiskGb", 1)}</>)}
+                {row(<>{num("CPU cores", "recCpu", 1)}{num("Memory (MB)", "recMemMb", 128)}{num("Disk (GB)", "recDiskGb", 1)}</>)}
                 {subLabel("Minimum spec (the floor a deployer can't go below)", HELP.minSpec)}
-                {row(<>{num("vCPU", "minCpu", 1)}{num("Memory (MB)", "minMemMb", 128)}{num("Disk (GB)", "minDiskGb", 1)}</>)}
+                {row(<>{num("CPU cores", "minCpu", 1)}{num("Memory (MB)", "minMemMb", 128)}{num("Disk (GB)", "minDiskGb", 1)}</>)}
                 {chk("Requires GPU", "requiresGpu", HELP.requiresGpu)}
                 {form.requiresGpu && (
                     <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)", paddingLeft: 22 }}>

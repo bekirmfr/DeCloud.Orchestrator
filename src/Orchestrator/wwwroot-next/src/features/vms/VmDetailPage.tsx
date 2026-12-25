@@ -238,7 +238,7 @@ export function VmDetailPage() {
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))", gap: "var(--space-4)" }}>
         <Card title="Resources">
-          <Row k="vCPU" v={vm.spec.virtualCpuCores} />
+          <Row k="CPU cores" v={vm.spec.virtualCpuCores} />
           <Row k="Memory" v={`${gib(vm.spec.memoryBytes)} GB`} />
           <Row k="Disk" v={`${gib(vm.spec.diskBytes)} GB`} />
         </Card>

@@ -155,7 +155,7 @@ describe("specFloorErrors — customise pre-check (server enforces floors too)",
   it("flags CPU below the floor", () => {
     const e = specFloorErrors({ virtualCpuCores: 1, memoryBytes: 4 * GB, diskBytes: 20 * GB }, min);
     expect(e).toHaveLength(1);
-    expect(e[0]).toContain("2 vCPU");
+    expect(e[0]).toContain("2 cores");
   });
   it("flags every violated floor at once", () => {
     expect(specFloorErrors({ virtualCpuCores: 1, memoryBytes: 1 * GB, diskBytes: 5 * GB }, min)).toHaveLength(3);
