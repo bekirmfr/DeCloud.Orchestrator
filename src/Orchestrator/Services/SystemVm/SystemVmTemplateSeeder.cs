@@ -44,31 +44,7 @@ public sealed partial class SystemVmTemplateSeeder
     /// Everything else — SHA256, size, URL — is resolved from the
     /// cosign-verified manifest at seed time.
     /// </summary>
-    private const string BinaryReleaseTag = "binaries/v1.3.0";
-
-    /// <summary>
-    /// Git ref (branch, tag, or commit SHA) used to fetch cloud-init YAML files
-    /// from DeCloud.Builds at seed time. Pin this to the same logical version as
-    /// BinaryBaseUrl. Update when the YAML changes and bump the affected
-    /// TemplateRevision constant.
-    /// </summary>
-    private const string CloudInitRef = "main";
-
-    private const string CloudInitRawBase = $"https://raw.githubusercontent.com/bekirmfr/DeCloud.Builds/{CloudInitRef}/system-vms";
-
-    /// <summary>
-    /// Repo root URL — used for base-template fetches. Distinct from
-    /// <see cref="CloudInitRawBase"/> which points at <c>system-vms/</c>.
-    /// </summary>
-    private const string CloudInitRepoBase =
-        $"https://raw.githubusercontent.com/bekirmfr/DeCloud.Builds/{CloudInitRef}";
-
-    /// <summary>
-    /// Base layer of the BlockStore, a mesh participant.
-    /// Includes wg-mesh-watchdog units and wg-quick@wg-mesh override.
-    /// </summary>
-    private const string BaseSystemMeshUrl =
-        $"{CloudInitRepoBase}/base-templates/base-system-mesh.yaml";
+    private const string BinaryReleaseTag = "binaries/v1.4.1";
 
     // ── Inline artifact constants (data: URIs) ───────────────────────────
     // Supplied by the partial class in Services/TemplateConstants/
@@ -83,18 +59,15 @@ public sealed partial class SystemVmTemplateSeeder
     // ── Infrastructure ───────────────────────────────────────────────────
 
     private readonly DataStore _dataStore;
-    private readonly HttpClient _httpClient;
     private readonly BinaryReleaseResolver _releaseResolver;
     private readonly ILogger<SystemVmTemplateSeeder> _logger;
 
     public SystemVmTemplateSeeder(
         DataStore dataStore,
-        HttpClient httpClient,
         BinaryReleaseResolver releaseResolver,
         ILogger<SystemVmTemplateSeeder> logger)
     {
         _dataStore = dataStore;
-        _httpClient = httpClient;
         _releaseResolver = releaseResolver;
         _logger = logger;
     }
@@ -113,7 +86,7 @@ public sealed partial class SystemVmTemplateSeeder
 
         await SeedTemplateAsync(BuildRelayTemplate(binaries), ct);
         await SeedTemplateAsync(BuildDhtTemplate(binaries), ct);
-        await SeedTemplateAsync(await BuildBlockstoreTemplateAsync(binaries, ct), ct);
+        await SeedTemplateAsync(BuildBlockstoreTemplate(binaries), ct);
     }
 
     // ── Template builders ─────────────────────────────────────────────────
@@ -199,7 +172,31 @@ public sealed partial class SystemVmTemplateSeeder
         };
         }
 
-    private async Task<VmTemplate> BuildBlockstoreTemplateAsync(BinaryManifest binaries, CancellationToken ct = default)
+    /// <summary>
+    /// Everything the BlockStore VM is told, in the same way as the DHT VM
+    /// (<see cref="DhtSettings"/>). BLOCKSTORE_DISK_DIR puts the blocks on the data
+    /// disk, which the node keeps when it replaces the VM. The identity, the token
+    /// and the storage share come from the node agent.
+    /// </summary>
+    private const string BlockStoreSettings = """
+        #cloud-config
+        decloud_env: |
+          PROGRAM_URL=${ARTIFACT_URL:blockstore-node}
+          PROGRAM_SHA256=${ARTIFACT_SHA256:blockstore-node}
+          DECLOUD_STANDALONE=1
+          DECLOUD_VM_NAME=__VM_NAME__
+          DECLOUD_REGION=__BLOCKSTORE_REGION__
+          BLOCKSTORE_NODE_ID=__NODE_ID__
+          BLOCKSTORE_VM_ID=__VM_ID__
+          ORCHESTRATOR_URL=__ORCHESTRATOR_URL__
+          BLOCKSTORE_LISTEN_PORT=5001
+          BLOCKSTORE_API_PORT=5090
+          BLOCKSTORE_DISK_DIR=/var/lib/decloud-blockstore
+          GOMEMLIMIT=96MiB
+
+        """;
+
+    private static VmTemplate BuildBlockstoreTemplate(BinaryManifest binaries)
     {
         var amd64 = binaries.GetArtifact("blockstore-node-amd64");
         var arm64 = binaries.GetArtifact("blockstore-node-arm64");
@@ -218,7 +215,7 @@ public sealed partial class SystemVmTemplateSeeder
             Status = TemplateStatus.Published,
             Visibility = TemplateVisibility.Public,
             PricingModel = TemplatePricingModel.Free,
-            CloudInitTemplate = await FetchCloudInitAsync("blockstore", ct),
+            CloudInitTemplate = BlockStoreSettings,
             Variables = BuildBlockStoreVariables(),
             Artifacts = new List<TemplateArtifact>
             {
@@ -232,56 +229,6 @@ public sealed partial class SystemVmTemplateSeeder
                     ArtifactType.Binary, arch: "arm64",
                     sha256: arm64.Sha256, sizeBytes: arm64.SizeBytes,
                     sourceUrl: arm64.Url),
-
-                // ── Shared scripts (data: URI inline) ────────────────────────
-                TemplateArtifact.Artifact("wg-mesh-enroll", "WireGuard mesh enrollment script",
-                    ArtifactType.Script,
-                    sha256: WgMeshEnrollSha256, sourceUrl: WgMeshEnrollDataUri),
-
-                TemplateArtifact.Artifact("wg-config-fetch", "WireGuard config fetch script",
-                    ArtifactType.Script,
-                    sha256: WgConfigFetchSha256, sourceUrl: WgConfigFetchDataUri),
-
-                // ── BlockStore-specific scripts (data: URI inline) ───────────────────
-                TemplateArtifact.Artifact("blockstore-health-check", "BlockStore health check script",
-                    ArtifactType.Script,
-                    sha256: BlockstoreHealthCheckSha256, sourceUrl: BlockstoreHealthCheckDataUri),
-
-                TemplateArtifact.Artifact("blockstore-notify-ready", "BlockStore ready callback script",
-                    ArtifactType.Script,
-                    sha256: BlockstoreNotifyReadySha256, sourceUrl: BlockstoreNotifyReadyDataUri),
-
-                TemplateArtifact.Artifact("blockstore-bootstrap-poll", "BlockStore bootstrap peer polling script",
-                    ArtifactType.Script,
-                    sha256: BlockstoreBootstrapPollSha256, sourceUrl: BlockstoreBootstrapPollDataUri),
-
-                // ── Dashboard (data: URI inline) ──────────────────────────────
-                TemplateArtifact.Artifact("blockstore-dashboard", "BlockStore dashboard server (Python)",
-                    ArtifactType.WebAsset,
-                    sha256: BlockstoreDashboardPySha256, sourceUrl: BlockstoreDashboardPyDataUri),
-
-                TemplateArtifact.Artifact("blockstore-dashboard-html", "BlockStore dashboard HTML",
-                    ArtifactType.WebAsset,
-                    sha256: BlockstoreDashboardHtmlSha256, sourceUrl: BlockstoreDashboardHtmlDataUri),
-
-                TemplateArtifact.Artifact("blockstore-dashboard-css", "BlockStore dashboard CSS",
-                    ArtifactType.WebAsset,
-                    sha256: BlockstoreDashboardCssSha256, sourceUrl: BlockstoreDashboardCssDataUri),
-
-                TemplateArtifact.Artifact("blockstore-dashboard-js", "BlockStore dashboard JS",
-                    ArtifactType.WebAsset,
-                    sha256: BlockstoreDashboardJsSha256, sourceUrl: BlockstoreDashboardJsDataUri),
-
-                // ── Shared watcher artifacts ─────────────────────────────────────
-                TemplateArtifact.Artifact("decloud-env-watcher", "In-VM environment watcher script",
-                    ArtifactType.Script,
-                    sha256: DecloudEnvWatcherSha256, sourceUrl: DecloudEnvWatcherDataUri),
-                TemplateArtifact.Artifact("decloud-env-watcher-service", "Environment watcher systemd service template",
-                    ArtifactType.Config,
-                    sha256: DecloudEnvWatcherServiceSha256, sourceUrl: DecloudEnvWatcherServiceDataUri),
-                TemplateArtifact.Artifact("decloud-env-watcher-timer", "Environment watcher systemd timer template",
-                    ArtifactType.Config,
-                    sha256: DecloudEnvWatcherTimerSha256, sourceUrl: DecloudEnvWatcherTimerDataUri),
             },
 
             ExposedPorts = new List<TemplatePort>
@@ -310,11 +257,11 @@ public sealed partial class SystemVmTemplateSeeder
             RecommendedSpec = new VmSpec
             {
                 VirtualCpuCores = 1,
-                MemoryBytes = 512L * 1024 * 1024,
-                DiskBytes = 10L * 1024 * 1024 * 1024,
+                MemoryBytes = BlockStoreVmSpec.Standard.MemoryBytes,
+                DiskBytes = 2L * 1024 * 1024 * 1024,
                 QualityTier = QualityTier.Burstable,
                 ComputePointCost = 1,
-                ImageId = BlockStoreVmSpec.Create(0).ImageId,
+                ImageId = BlockStoreVmSpec.Standard.ImageId,
             },
 
             CreatedAt = DateTime.UtcNow,
@@ -499,74 +446,6 @@ public sealed partial class SystemVmTemplateSeeder
     }
 
     /// <summary>
-    /// Fetch a URL as text, with debug logging. Mirrors TenantVmTemplateSeeder.FetchAsync.
-    /// </summary>
-    private async Task<string> FetchAsync(string url, CancellationToken ct)
-    {
-        _logger.LogDebug("Fetching {Url}", url);
-        return await _httpClient.GetStringAsync(url, ct);
-    }
-
-    /// <summary>
-    /// Fetch the role layer AND its base layer from DeCloud.Builds, then compose them
-    /// into a single cloud-init document via TemplateComposer.
-    ///
-    /// <para>
-    /// This is the system-VM equivalent of TenantVmTemplateSeeder.BuildGeneralTemplateAsync's
-    /// fetch+compose step. P0.3a–c stripped base content from the role YAMLs on the assumption
-    /// composition would happen at seed time; this method is what makes that assumption true.
-    /// </para>
-    /// </summary>
-    private async Task<string> FetchCloudInitAsync(string role, CancellationToken ct)
-    {
-        var roleUrl = $"{CloudInitRawBase}/{role}/cloud-init.yaml";
-
-        var baseLayer = await FetchAsync(BaseSystemMeshUrl, ct);
-        var roleLayer = await FetchAsync(roleUrl, ct);
-
-        return TemplateComposer.Compose(
-            baseLayer, roleLayer, "base-system-mesh.yaml", $"{role}/cloud-init.yaml");
-    }
-
-    /// <summary>
-    /// F4: declared statics for mesh-participant system VMs (DHT, BlockStore).
-    /// These are the placeholders in <c>base-system-mesh.yaml</c>'s
-    /// <c>/etc/decloud/wg-mesh.env</c> that <see cref="LibvirtVmManager"/>'s
-    /// per-VmType branches do NOT substitute on the node side. The renderer
-    /// fills them at orchestrator render time (<see cref="WgDescriptionResolver"/>,
-    /// <see cref="DeCloudRoleResolver"/>).
-    ///
-    /// <para>
-    /// Other placeholders in the composed template (<c>__VM_ID__</c>,
-    /// <c>__NODE_ID__</c>, <c>__WG_RELAY_*__</c>, etc.) remain undeclared
-    /// here — they're substituted by the legacy node-side path until full
-    /// Phase 3 cutover. The renderer is called with
-    /// <c>strictValidation: false</c> so the validator doesn't reject these
-    /// undeclared placeholders.
-    /// </para>
-    ///
-    /// <para>
-    /// Relay is not mesh-participant (composes against base-system.yaml, not
-    /// base-system-mesh.yaml) — does not use this list.
-    /// </para>
-    /// </summary>
-    private static List<TemplateVariable> BuildMeshSystemVmVariables() => new()
-    {
-        new TemplateVariable
-        {
-            Name = "WG_DESCRIPTION",
-            Kind = VariableKind.Static,
-            // ResolverKey omitted — defaults to Name, matching WgDescriptionResolver.ResolverKey
-        },
-        new TemplateVariable
-        {
-            Name = "DECLOUD_ROLE",
-            Kind = VariableKind.Static,
-            // ResolverKey omitted — defaults to Name, matching DeCloudRoleResolver.ResolverKey
-        },
-    };
-
-    /// <summary>
     /// The placeholders in <see cref="DhtSettings"/>.
     /// </summary>
     private static List<TemplateVariable> BuildDhtVariables() => new()
@@ -585,115 +464,21 @@ public sealed partial class SystemVmTemplateSeeder
     };
 
     /// <summary>
-    /// Variables for the BlockStore system VM template — mirror of
-    /// <see cref="BuildDhtVariables"/> with role-specific names substituted.
-    ///
-    /// <para>
-    /// Composition (24 entries):
-    /// </para>
-    /// <list type="bullet">
-    ///   <item><description>12 platform-common statics (VM identity, SSH/password machinery,
-    ///                       orchestrator URL, timestamp) — covered by P1.6 platform-common
-    ///                       resolvers.</description></item>
-    ///   <item><description>5 BlockStore-specific statics (mesh description, role label,
-    ///                       listen/API ports, variable-scopes block) — covered by
-    ///                       <c>WgDescriptionResolver</c>, <c>DeCloudRoleResolver</c>,
-    ///                       <c>DefaultValue</c> for ports, <c>VariableScopesBlockResolver</c>.
-    ///                       </description></item>
-    ///   <item><description>4 WG_* statics with <c>DefaultValue=""</c> — runtime-managed by
-    ///                       <c>wg-config-fetch.sh</c> at boot, not by the watcher pipeline.
-    ///                       See P3.2.4 decision for full rationale.</description></item>
-    ///   <item><description>1 region static (<c>BLOCKSTORE_REGION</c>) with
-    ///                       <c>DefaultValue="default"</c> — baked into
-    ///                       <c>blockstore-metadata.json</c> at deploy time.</description></item>
-    ///   <item><description>2 true dynamics (<c>BLOCKSTORE_ADVERTISE_IP</c> Restart,
-    ///                       <c>BLOCKSTORE_BOOTSTRAP_PEERS</c> Noop) — managed via the
-    ///                       env-watcher pipeline; node-side resolved by inline switch
-    ///                       in <c>ObligationEnvironmentController</c> (P3.3.3).</description></item>
-    /// </list>
+    /// The placeholders in <see cref="BlockStoreSettings"/>.
     /// </summary>
     private static List<TemplateVariable> BuildBlockStoreVariables() => new()
     {
-        // ── Platform-common statics (12) ─────────────────────────────────────
-        // Identity, SSH, password, orchestrator URL, timestamp.
-        // All covered by P1.6 platform-common resolvers.
-        new() { Name = "VM_ID",                      Kind = VariableKind.Static, Required = true,
-                Description = "Stable VM UUID assigned by the orchestrator at obligation creation." },
-        new() { Name = "VM_NAME",                    Kind = VariableKind.Static, Required = true,
-                Description = "Human-readable VM name (e.g. blockstore-3b983464)." },
-        new() { Name = "HOSTNAME",                   Kind = VariableKind.Static, Required = true,
-                Description = "Linux hostname (typically equal to VM_NAME)." },
-        new() { Name = "NODE_ID",                    Kind = VariableKind.Static, Required = true,
-                Description = "Stable node UUID hosting this VM." },
-        new() { Name = "ORCHESTRATOR_URL",           Kind = VariableKind.Static, Required = true,
-                Description = "Public orchestrator base URL (e.g. https://decloud.stackfi.tech)." },
-        new() { Name = "HOST_MACHINE_ID",            Kind = VariableKind.Static, Required = true,
-                Description = "Linux /etc/machine-id of the host node — used for attestation." },
-        new() { Name = "TIMESTAMP",                  Kind = VariableKind.Static,
-                Description = "Render timestamp (ISO-8601 UTC). Useful for cache-busting." },
-        new() { Name = "CA_PUBLIC_KEY",              Kind = VariableKind.Static, Required = true,
-                Description = "Platform SSH CA public key, written into sshd config." },
-        new() { Name = "SSH_AUTHORIZED_KEYS_BLOCK",  Kind = VariableKind.Static,
-                Description = "Optional users:authorized_keys YAML block (empty if not configured)." },
-        new() { Name = "PASSWORD_CONFIG_BLOCK",      Kind = VariableKind.Static,
-                Description = "Optional users:passwd YAML block (empty if password auth disabled)." },
-        new() { Name = "SSH_PASSWORD_AUTH",          Kind = VariableKind.Static, DefaultValue = "no",
-                Description = "sshd PasswordAuthentication directive value (yes/no)." },
-        new() { Name = "ADMIN_PASSWORD",             Kind = VariableKind.Static,
-                Description = "Optional admin password (empty when password auth disabled)." },
-
-        // ── BlockStore-specific statics (5) ──────────────────────────────────
-        new() { Name = "WG_DESCRIPTION",             Kind = VariableKind.Static,
-                Description = "WireGuard interface description for this VM (cosmetic — appears in wg-mesh.conf)." },
-        new() { Name = "DECLOUD_ROLE",               Kind = VariableKind.Static, DefaultValue = "blockstore",
-                Description = "Canonical role name. Used in log prefixes and labels." },
-        new() { Name = "BLOCKSTORE_LISTEN_PORT",     Kind = VariableKind.Static, DefaultValue = "5001",
-                Description = "libp2p listen port for BitSwap. Static — port change requires restart " +
-                              "but is a deploy-time decision, not a runtime concern." },
-        new() { Name = "BLOCKSTORE_API_PORT",        Kind = VariableKind.Static, DefaultValue = "5090",
-                Description = "BlockStore HTTP API port (consumed by nginx proxy and dashboard)." },
-        new() { Name = "VARIABLE_SCOPES_BLOCK",      Kind = VariableKind.Static,
-                Description = "Rendered scope policy lines for /etc/decloud-blockstore/variable-scopes.conf — " +
-                              "produced by VariableScopesBlockResolver iterating template.Variables for Dynamics." },
-
-        // ── Mesh statics (4 — filled at boot by wg-config-fetch.sh) ──────────
-        // Originally classified Dynamic in design §2.3 but the existing
-        // wg-mesh.env path (wg-config-fetch.sh polls /api/obligations/{role}/
-        // wg-config and overwrites the file at boot) supersedes any
-        // orchestrator-render value. Declared Static with empty default so the
-        // renderer substitutes placeholders cleanly; the running binary
-        // observes the real values via the post-render boot-time fill.
-        // Future P4 work may unify through the watcher; not a Phase 3 blocker.
-        // See P3.2.4 / DHT for full rationale (same conclusion applies here).
-        new() { Name = "WG_RELAY_ENDPOINT", Kind = VariableKind.Static, DefaultValue = "",
-                Description = "WireGuard relay UDP endpoint. Filled at boot by wg-config-fetch.sh." },
-        new() { Name = "WG_RELAY_PUBKEY",   Kind = VariableKind.Static, DefaultValue = "",
-                Description = "WireGuard relay public key. Filled at boot by wg-config-fetch.sh." },
-        new() { Name = "WG_RELAY_API",      Kind = VariableKind.Static, DefaultValue = "",
-                Description = "Relay HTTP API base URL. Filled at boot by wg-config-fetch.sh." },
-        new() { Name = "WG_TUNNEL_IP",      Kind = VariableKind.Static, DefaultValue = "",
-                Description = "WireGuard tunnel IP for this VM. Filled at boot by wg-config-fetch.sh." },
-
-        // ── BLOCKSTORE_REGION — Static per P3.2.6 scope audit logic ──────────
-        // Cosmetic; consumed only by blockstore-metadata.json written once at
-        // boot. No mechanism in the binary observes runtime changes. Resolver
-        // reads ctx.Node.Region.
+        new() { Name = "NODE_ID", Kind = VariableKind.Static, Required = true,
+                Description = "Node unique identifier." },
+        new() { Name = "VM_ID", Kind = VariableKind.Static, Required = true,
+                Description = "VM unique identifier. Filled in by the node, which creates it." },
+        new() { Name = "VM_NAME", Kind = VariableKind.Static, Required = true,
+                Description = "VM display name, shown on the dashboard." },
         new() { Name = "BLOCKSTORE_REGION", Kind = VariableKind.Static, Required = false,
                 DefaultValue = "default",
-                Description = "Node region label. Baked once into blockstore-metadata.json at deploy time. " +
-                              "Resolver: BlockStoreRegionResolver reads ctx.Node.Region." },
-
-        // ── True Dynamics (2) — managed via the new env-watcher pipeline ─────
-        new() { Name = "BLOCKSTORE_ADVERTISE_IP",
-                Kind = VariableKind.Dynamic, Scope = WatcherScope.Restart,
-                Description = "libp2p advertise IP (WireGuard tunnel IP bare address). " +
-                              "Restart: libp2p multiaddr is bound at startup; can't rebind without restart." },
-
-        new() { Name = "BLOCKSTORE_BOOTSTRAP_PEERS",
-                Kind = VariableKind.Dynamic, Scope = WatcherScope.Noop,
-                Description = "Comma-separated bootstrap peer multiaddrs. " +
-                              "Noop: BlockStore discovers peers via /api/blockstore/announce regardless of " +
-                              "env value; the env var is currently advisory." },
+                Description = "Node region label. Resolver: BlockStoreRegionResolver reads ctx.Node.Region." },
+        new() { Name = "ORCHESTRATOR_URL", Kind = VariableKind.Static, Required = true,
+                Description = "Where the program registers and asks for other stores." },
     };
 
     /// <summary>

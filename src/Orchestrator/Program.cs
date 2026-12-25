@@ -210,8 +210,6 @@ builder.Services.AddSingleton<INodeReputationService, NodeReputationService>();
 builder.Services.AddSingleton<ITemplateService, TemplateService>();
 builder.Services.AddSingleton<TemplateSeederService>();
 builder.Services.AddSingleton<SystemVmTemplateSeeder>();
-builder.Services.AddHttpClient<SystemVmTemplateSeeder>()
-    .ConfigureHttpClient(c => c.Timeout = TimeSpan.FromSeconds(30));
 builder.Services.AddSingleton<BinaryReleaseResolver>();
 // Seeds relay/dht/blockstore templates in the background, retrying until GitHub answers.
 builder.Services.AddHostedService<SystemVmTemplateSeedingService>();

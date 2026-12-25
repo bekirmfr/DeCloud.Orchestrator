@@ -36,6 +36,7 @@ NAT_CARRIER_IP=100.64.1.2
 NODE_A=decloud-lab-node-a
 NODE_B=decloud-lab-node-b
 ORCH=decloud-dev-orchestrator-1
+MONGO=decloud-dev-mongo-1
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf 'lab: %s\n' "$*" >&2; exit 1; }
@@ -226,6 +227,46 @@ from_internet() { docker exec "$NAT" timeout 8 bash -c "exec 3<>/dev/tcp/198.51.
 # The SSH server of the tenant VM greets on its custom port.
 custom_port_answers() { [ "$(from_internet "$1" 'head -c 4 <&3')" = SSH- ]; }
 
+# --- Check 8: what the orchestrator's database holds about a VM's copies.
+manifest() { # manifest <vm id> <mongosh expression on m>
+    docker exec "$MONGO" mongosh --quiet decloud_dev --eval \
+        "const m = db.blockstore_manifests.findOne({VmId: '$1'}); if (m) print($2)"
+}
+manifest_exists() { [ -n "$(manifest "$1" m.Version)" ]; }
+confirmed_from() { local v; v="$(manifest "$1" m.ConfirmedVersion)"; [ "${v:-0}" -ge "$2" ]; }
+# Run a command as root inside a VM, through its guest agent, and print its output.
+in_vm() { # in_vm <node container> <vm id> <shell command>
+    local pid out
+    pid="$(docker exec "$1" virsh qemu-agent-command "$2" "$(jq -cn --arg c "$3" \
+        '{execute:"guest-exec",arguments:{path:"/bin/sh",arg:["-c",$c],"capture-output":true}}')" 2>/dev/null \
+        | jq -er '.return.pid')" || return 1
+    for _ in $(seq 150); do
+        out="$(docker exec "$1" virsh qemu-agent-command "$2" \
+            "{\"execute\":\"guest-exec-status\",\"arguments\":{\"pid\":$pid}}" 2>/dev/null)" || return 1
+        if jq -e '.return.exited' <<<"$out" >/dev/null; then
+            jq -r '.return["out-data"] // ""' <<<"$out" | base64 -d
+            jq -e '.return.exitcode == 0' <<<"$out" >/dev/null
+            return
+        fi
+        sleep 2
+    done
+    return 1
+}
+vm_answers() { in_vm "$1" "$2" true; }
+vm_settled() { in_vm "$1" "$2" 'cloud-init status --wait >/dev/null; test -f /var/lib/cloud/instance/boot-finished'; }
+runs_on() { [ "$(vm_node "$1")" = "$2" ] && vm_is "$1" 3; }
+# The hashes of all program files and of a random file, kept in the VM itself.
+# Updates are turned off, so that nothing but the rebuild can change them.
+NOTE_FILES='systemctl mask --now unattended-upgrades apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1
+    head -c 100000000 /dev/urandom >/root/lab.bin
+    find /usr /boot /opt /root/lab.bin -xdev -type f -print0 | xargs -0 sha256sum >/root/lab.sums
+    sync; wc -l </root/lab.sums; sha256sum /root/lab.sums'
+SAME_FILES='sha256sum --check --quiet /root/lab.sums && wc -l </root/lab.sums && sha256sum /root/lab.sums'
+blockstore_vm() {
+    docker exec "$1" curl -fsS -m 5 http://127.0.0.1:5100/api/vms \
+        | jq -er '[.[] | select(.spec.role == "BlockStore") | .spec.ipAddress][0]'
+}
+
 cmd_logs() {
     for c in "$NODE_A" "$NODE_B"; do
         echo "=================== $c"
@@ -371,7 +412,39 @@ cmd_up() {
     wait_for 600 "tenant VM $vm to be deleted" vm_is "$vm" 9
     pushed_more_than "$before" || die "after the outage, node B got no command pushed through the tunnel"
 
-    say "GO: relay on node A; node B behind CGNAT reachable only through it (tunnel IP $tip); a tenant VM ran there; the tunnel and its custom port survived losing and replacing the relay"
+    # The purpose of the BlockStore: a node dies for good, and its VM comes back
+    # on another node from the blocks that node's store already holds.
+    say "Check 8: a VM on node B with one copy"
+    new_tenant # a fresh sign-in: the first one ends after an hour
+    vm="$(api POST /api/vms "$(jq -n --arg n "$b_id" '{name:"lab-copied-vm", nodeId:$n,
+        spec:{virtualCpuCores:1, memoryBytes:1073741824, diskBytes:10737418240, replicationFactor:1}}')" | jq -r .vmId)"
+    [ -n "$vm" ] && [ "$vm" != null ] || die "the VM with a copy was not created"
+    wait_for 1500 "VM $vm to run" vm_is "$vm" 3
+    wait_for 900 "VM $vm to finish its first boot" vm_settled "$NODE_B" "$vm"
+    local files; files="$(in_vm "$NODE_B" "$vm" "$NOTE_FILES")" || die "noting the files of VM $vm failed"
+    [ "$(head -n 1 <<<"$files")" -gt 1000 ] || die "too few files to compare in VM $vm: $files"
+
+    # A round under way may have read the disk before the file was written, so
+    # only the second new version surely holds it.
+    wait_for 1200 "the first version of the copy" manifest_exists "$vm"
+    local version; version="$(( $(manifest "$vm" m.Version) + 2 ))"
+    wait_for 3600 "a full copy of version $version or later on node A" confirmed_from "$vm" "$version"
+
+    say "Check 8: node B is lost for good; the VM is rebuilt on node A"
+    docker kill "$NODE_B" >/dev/null
+    wait_for 900 "the orchestrator to see node B offline" node_offline "$b_id"
+    local blocks; blocks="$(manifest "$vm" 'm.ConfirmedChunkMap.map(c => c[1]).join("\n")' | sort -u)"
+    wait_for 1800 "VM $vm to run on node A" runs_on "$vm" "$a_id"
+    wait_for 600 "the rebuilt VM to boot" vm_answers "$NODE_A" "$vm"
+
+    say "Check 8: every block and every file is the same"
+    docker exec -i "$NODE_A" python3 -c "$(cat "$HERE/check-blocks.py")" "$(blockstore_vm "$NODE_A")" <<<"$blocks" \
+        || die "blocks of VM $vm are missing or different"
+    local after; after="$(in_vm "$NODE_A" "$vm" "$SAME_FILES")" || true
+    [ "$after" = "$files" ] || die "files of VM $vm changed in the rebuild: $after"
+    say "$(head -n 1 <<<"$files") files are the same"
+
+    say "GO: relay on node A; node B behind CGNAT reachable only through it (tunnel IP $tip); a tenant VM ran there; the tunnel and its custom port survived losing and replacing the relay; a VM of a lost node was rebuilt from its copy, unchanged"
 }
 
 case "${1:-up}" in

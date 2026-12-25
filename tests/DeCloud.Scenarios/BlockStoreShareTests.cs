@@ -119,7 +119,7 @@ public sealed class BlockStoreShareTests
         var germanStore = await StateAsync(germanApi);
         var frenchStore = await StateAsync(frenchApi);
 
-        var tenant = await Tenant.ReadyWithDepositAsync(_stack, 25m);
+        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
         var anywhere = await tenant.CreateVmAsync(cpuCores: 1, memoryGb: 1, replicationFactor: 1);
         var restricted = await tenant.CreateVmAsync(1, 1, 3,
             new { target = "node.country", @operator = "not_in", value = new[] { "DE" } },
