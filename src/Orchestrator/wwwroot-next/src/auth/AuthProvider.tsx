@@ -1,10 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { AppKitNetwork } from "@reown/appkit/networks";
 import type { AuthUser, DerivedStatus, SessionState, WalletState } from "./types";
 import { deriveStatus } from "./deriveStatus";
 import { sessionReducer, performRefresh } from "./sessionMachine";
 import { tokenStore } from "./tokenStore";
 import { refreshOnce } from "./refreshOnce";
+import { forgetAccountData } from "./forgetAccountData";
 import { createApi, type Api } from "../api/client";
 import { createWalletAdapter, type WalletAdapter } from "./walletState";
 import { createDecloudSiweConfig } from "./siwe";
@@ -77,6 +79,9 @@ const callRefresh = refreshOnce(async (): Promise<{ token: string; user: AuthUse
 export function AuthProvider({ network, children }: { network: AppKitNetwork; children: ReactNode }) {
     const expectedChainId = Number(network.id);
     const [session, dispatch] = useReducer(sessionReducer, { kind: "anonymous" } as SessionState);
+    const queryClient = useQueryClient();
+    // Whose data the query cache holds. Outlives an expired session: the next sign-in may be another wallet.
+    const cachedForRef = useRef<string | null>(null);
     const [wallet, setWallet] = useState<WalletState>({ kind: "disconnected" });
     const adapterRef = useRef<WalletAdapter | null>(null);
     // Resolves WITH the restored address, not just void: dispatch schedules a
@@ -129,6 +134,8 @@ export function AuthProvider({ network, children }: { network: AppKitNetwork; ch
                 // Fresh sign-in completion (AppKit SIWE verifyMessage → here).
                 onAuthenticated: (accessToken: string, user: any) => {
                     const u = mapUser(user);
+                    if (cachedForRef.current !== u.walletAddress) forgetAccountData(queryClient);
+                    cachedForRef.current = u.walletAddress;
                     tokenStore.set(accessToken);
                     dispatch({ type: "AUTH_SUCCESS", token: accessToken, address: u.walletAddress, user: u });
                 },
@@ -153,6 +160,7 @@ export function AuthProvider({ network, children }: { network: AppKitNetwork; ch
                 onSignOut: () => {
                     tokenStore.clear();
                     dispatch({ type: "SIGN_OUT" });
+                    forgetAccountData(queryClient);
                 },
             });
 
@@ -166,6 +174,7 @@ export function AuthProvider({ network, children }: { network: AppKitNetwork; ch
                         tokenStore.clear(); // stale hint; stay anonymous
                         return null;
                     }
+                    cachedForRef.current = r.user.walletAddress;
                     tokenStore.set(r.token);
                     dispatch({ type: "AUTH_SUCCESS", token: r.token, address: r.user.walletAddress, user: r.user });
                     // Resolve WITH the address. dispatch only SCHEDULES a render, so
@@ -203,6 +212,7 @@ export function AuthProvider({ network, children }: { network: AppKitNetwork; ch
             await adapterRef.current!.disconnect();
             tokenStore.clear();
             dispatch({ type: "SIGN_OUT" });
+            forgetAccountData(queryClient);
         },
         switchToExpectedChain: () => adapterRef.current!.switchChain(expectedChainId),
         signMessage: (message: string) => adapterRef.current!.signMessage(message),
