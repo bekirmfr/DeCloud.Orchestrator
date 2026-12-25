@@ -8,6 +8,7 @@
 #   NAT box       198.51.100.30 / 100.64.1.2  masquerades the carrier network
 #                 and drops new inbound connections, like a carrier's CGNAT
 #   node B        100.64.1.21  behind the NAT box: real NodeAgent, libvirt, KVM
+#   node C        198.51.100.22  public, from check 8 on: a second relay
 #
 #   dev/decloud-dev up        first, the usual stack
 #   dev/lab/lab.sh            then this; needs /dev/kvm and WireGuard in the kernel
@@ -35,6 +36,7 @@ NAT_PUBLIC_IP=198.51.100.30
 NAT_CARRIER_IP=100.64.1.2
 NODE_A=decloud-lab-node-a
 NODE_B=decloud-lab-node-b
+NODE_C=decloud-lab-node-c
 ORCH=decloud-dev-orchestrator-1
 MONGO=decloud-dev-mongo-1
 
@@ -227,7 +229,12 @@ from_internet() { docker exec "$NAT" timeout 8 bash -c "exec 3<>/dev/tcp/198.51.
 # The SSH server of the tenant VM greets on its custom port.
 custom_port_answers() { [ "$(from_internet "$1" 'head -c 4 <&3')" = SSH- ]; }
 
-# --- Check 8: what the orchestrator's database holds about a VM's copies.
+# The public address of the relay that node B's tunnel goes to.
+relay_of_b() { docker exec "$NODE_B" wg show wg-relay endpoints 2>/dev/null | awk '{print $2}' | cut -d: -f1; }
+b_uses() { [ "$(relay_of_b)" = "$1" ] && handshake "$NODE_B" wg-relay; }
+orchestrator_reaches_b() { local ip; ip="$(tunnel_ip_b)"; [ -n "$ip" ] && agent_answers "$ip"; }
+
+# --- Check 9: what the orchestrator's database holds about a VM's copies.
 manifest() { # manifest <vm id> <mongosh expression on m>
     docker exec "$MONGO" mongosh --quiet decloud_dev --eval \
         "const m = db.blockstore_manifests.findOne({VmId: '$1'}); if (m) print($2)"
@@ -254,7 +261,7 @@ in_vm() { # in_vm <node container> <vm id> <shell command>
 }
 vm_answers() { in_vm "$1" "$2" true; }
 vm_settled() { in_vm "$1" "$2" 'cloud-init status --wait >/dev/null; test -f /var/lib/cloud/instance/boot-finished'; }
-runs_on() { [ "$(vm_node "$1")" = "$2" ] && vm_is "$1" 3; }
+moved_from() { [ "$(vm_node "$1")" != "$2" ] && vm_is "$1" 3; }
 # The hashes of all program files and of a random file, kept in the VM itself.
 # Updates are turned off, so that nothing but the rebuild can change them.
 NOTE_FILES='systemctl mask --now unattended-upgrades apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1
@@ -268,7 +275,7 @@ blockstore_vm() {
 }
 
 cmd_logs() {
-    for c in "$NODE_A" "$NODE_B"; do
+    for c in "$NODE_A" "$NODE_B" "$NODE_C"; do
         echo "=================== $c"
         docker exec "$c" tail -n 300 /var/log/decloud/agent.log || true
         docker exec "$c" virsh list --all || true
@@ -285,7 +292,7 @@ cmd_logs() {
 }
 
 cmd_down() {
-    docker rm -f "$NODE_A" "$NODE_B" "$NAT" >/dev/null 2>&1 || true
+    docker rm -f "$NODE_A" "$NODE_B" "$NODE_C" "$NAT" >/dev/null 2>&1 || true
     if [ -f "$RUN_DIR/stack.env" ]; then
         # The lab orchestrator holds the lab network; dev/decloud-dev up makes a plain one again.
         lab_compose rm -sf orchestrator >/dev/null 2>&1 || true
@@ -412,9 +419,30 @@ cmd_up() {
     wait_for 600 "tenant VM $vm to be deleted" vm_is "$vm" 9
     pushed_more_than "$before" || die "after the outage, node B got no command pushed through the tunnel"
 
+    # Node A freezes as a whole: nothing answers any more and nothing refuses a
+    # connection either, as when a server loses its power.
+    say "Check 8: node C at 198.51.100.22 (public), a second relay"
+    start_node "$NODE_C" lab-node-c "$NET_INTERNET" 198.51.100.22 198.51.100.22
+    start_agent "$NODE_C" lab-node-c
+    wait_for 3000 "lab-node-c to become ready" ready lab-node-c
+    b_uses 198.51.100.21 || die "node B is not on node A's relay"
+
+    say "Check 8: node A's relay goes silent; node B moves to node C's"
+    docker pause "$NODE_A" >/dev/null
+    wait_for 900 "node B's tunnel to go to node C" b_uses 198.51.100.22
+    wait_for 300 "the orchestrator to reach node B through node C" orchestrator_reaches_b
+    wait_for 900 "lab-node-b to be ready again" ready lab-node-b
+
+    say "Check 8: node A comes back; node B stays where it is"
+    docker unpause "$NODE_A" >/dev/null
+    wait_for 900 "lab-node-a to be ready again" ready lab-node-a
+    sleep 120 # eight heartbeats of node B: time enough to move it back by mistake
+    b_uses 198.51.100.22 || die "node B left node C's relay when node A came back"
+    orchestrator_reaches_b || die "the orchestrator lost node B when node A came back"
+
     # The purpose of the BlockStore: a node dies for good, and its VM comes back
     # on another node from the blocks that node's store already holds.
-    say "Check 8: a VM on node B with one copy"
+    say "Check 9: a VM on node B with one copy"
     new_tenant # a fresh sign-in: the first one ends after an hour
     vm="$(api POST /api/vms "$(jq -n --arg n "$b_id" '{name:"lab-copied-vm", nodeId:$n,
         spec:{virtualCpuCores:1, memoryBytes:1073741824, diskBytes:10737418240, replicationFactor:1}}')" | jq -r .vmId)"
@@ -428,23 +456,25 @@ cmd_up() {
     # only the second new version surely holds it.
     wait_for 1200 "the first version of the copy" manifest_exists "$vm"
     local version; version="$(( $(manifest "$vm" m.Version) + 2 ))"
-    wait_for 3600 "a full copy of version $version or later on node A" confirmed_from "$vm" "$version"
+    wait_for 3600 "a full copy of version $version or later" confirmed_from "$vm" "$version"
 
-    say "Check 8: node B is lost for good; the VM is rebuilt on node A"
+    say "Check 9: node B is lost for good; the VM is rebuilt on another node"
     docker kill "$NODE_B" >/dev/null
     wait_for 900 "the orchestrator to see node B offline" node_offline "$b_id"
     local blocks; blocks="$(manifest "$vm" 'm.ConfirmedChunkMap.map(c => c[1]).join("\n")' | sort -u)"
-    wait_for 1800 "VM $vm to run on node A" runs_on "$vm" "$a_id"
-    wait_for 600 "the rebuilt VM to boot" vm_answers "$NODE_A" "$vm"
+    wait_for 1800 "VM $vm to run on another node" moved_from "$vm" "$b_id"
+    local new="$NODE_A"
+    [ "$(vm_node "$vm")" = "$a_id" ] || new="$NODE_C"
+    wait_for 600 "the rebuilt VM to boot" vm_answers "$new" "$vm"
 
-    say "Check 8: every block and every file is the same"
-    docker exec -i "$NODE_A" python3 -c "$(cat "$HERE/check-blocks.py")" "$(blockstore_vm "$NODE_A")" <<<"$blocks" \
+    say "Check 9: every block and every file is the same"
+    docker exec -i "$new" python3 -c "$(cat "$HERE/check-blocks.py")" "$(blockstore_vm "$new")" <<<"$blocks" \
         || die "blocks of VM $vm are missing or different"
-    local after; after="$(in_vm "$NODE_A" "$vm" "$SAME_FILES")" || true
+    local after; after="$(in_vm "$new" "$vm" "$SAME_FILES")" || true
     [ "$after" = "$files" ] || die "files of VM $vm changed in the rebuild: $after"
     say "$(head -n 1 <<<"$files") files are the same"
 
-    say "GO: relay on node A; node B behind CGNAT reachable only through it (tunnel IP $tip); a tenant VM ran there; the tunnel and its custom port survived losing and replacing the relay; a VM of a lost node was rebuilt from its copy, unchanged"
+    say "GO: relay on node A; node B behind CGNAT reachable only through it (tunnel IP $tip); a tenant VM ran there; the tunnel and its custom port survived losing and replacing the relay; when the relay went silent, node B moved to another; a VM of a lost node was rebuilt from its copy, unchanged"
 }
 
 case "${1:-up}" in

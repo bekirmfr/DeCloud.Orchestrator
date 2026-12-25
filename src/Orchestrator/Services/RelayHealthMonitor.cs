@@ -4,12 +4,13 @@ using Orchestrator.Persistence;
 namespace Orchestrator.Services;
 
 /// <summary>
-/// Background service that monitors relay node health and performs failover
+/// Checks every relay each minute. A relay that has not answered for
+/// <see cref="SilenceLimit"/> is marked Offline; each node behind it then moves to
+/// another relay at its next heartbeat (NodeService.SyncCgnatStateFromHeartbeatAsync).
 /// </summary>
 public class RelayHealthMonitor : BackgroundService
 {
     private readonly DataStore _dataStore;
-    private readonly IRelayNodeService _relayNodeService;
     private readonly IWireGuardManager _wireGuardManager;
     private readonly HttpClient _httpClient;
     private readonly ILogger<RelayHealthMonitor> _logger;
@@ -29,15 +30,21 @@ public class RelayHealthMonitor : BackgroundService
     // Timeout for individual health checks
     private static readonly TimeSpan HealthCheckTimeout = TimeSpan.FromSeconds(10);
 
+    // Replacing a relay VM takes a bit over 2 minutes; its nodes should wait for that
+    // rather than move.
+    private static readonly TimeSpan SilenceLimit = TimeSpan.FromMinutes(5);
+
+    // Since when each relay has not answered. Kept only in memory: after a restart of
+    // the orchestrator the count starts again, so a restart cannot move nodes.
+    private readonly Dictionary<string, DateTime> _silentSince = new();
+
     public RelayHealthMonitor(
         DataStore dataStore,
-        IRelayNodeService relayNodeService,
         IWireGuardManager wireGuardManager,
         HttpClient httpClient,
         ILogger<RelayHealthMonitor> logger)
     {
         _dataStore = dataStore;
-        _relayNodeService = relayNodeService;
         _wireGuardManager = wireGuardManager;
         _httpClient = httpClient;
         _logger = logger;
@@ -67,7 +74,13 @@ public class RelayHealthMonitor : BackgroundService
 
     private async Task CheckAllRelaysAsync(CancellationToken ct)
     {
-        var relayNodes = _dataStore.GetActiveNodes()
+        // The nodes in memory are only those that send heartbeats. A dead server's relay is
+        // in the database, and it is the one to notice; once it is Offline there is no
+        // more to learn until its node is back.
+        var active = _dataStore.GetActiveNodes().ToDictionary(n => n.Id);
+        var silentNodes = (await _dataStore.GetAllNodesAsync())
+            .Where(n => !active.ContainsKey(n.Id) && n.RelayInfo?.Status != RelayStatus.Offline);
+        var relayNodes = active.Values.Concat(silentNodes)
             .Where(n => n.RelayInfo != null &&
                         n.RelayInfo.Status != RelayStatus.Initializing)
             .ToList();
@@ -127,7 +140,8 @@ public class RelayHealthMonitor : BackgroundService
             // ========================================================
             if (response.IsSuccessStatusCode)
             {
-                bool wasRecovering = relay.RelayInfo.Status == RelayStatus.Degraded;
+                bool wasRecovering = relay.RelayInfo.Status != RelayStatus.Active;
+                _silentSince.Remove(relay.Id);
 
                 relay.RelayInfo.Status = RelayStatus.Active;
                 relay.RelayInfo.LastHealthCheck = DateTime.UtcNow;
@@ -138,7 +152,7 @@ public class RelayHealthMonitor : BackgroundService
                 if (wasRecovering)
                 {
                     _logger.LogInformation(
-                        "✓ Relay {RelayId} recovered from Degraded → Active - reconciliation complete",
+                        "✓ Relay {RelayId} recovered → Active - reconciliation complete",
                         relay.Id);
 
                     // Trigger re-registration for all connected nodes
@@ -159,77 +173,43 @@ public class RelayHealthMonitor : BackgroundService
             // ========================================================
             else
             {
-                _logger.LogWarning(
-                    "Relay {RelayId} health check failed with status {StatusCode}",
-                    relay.Id, response.StatusCode);
-
-                // ====================================================
-                // SELF-HEALING: Check if orchestrator has this relay as WireGuard peer
-                // MUST happen BEFORE setting status to Degraded
-                // ====================================================
-                var hasPeer = await _wireGuardManager.HasRelayPeerAsync(relay, ct);
-
-                if (!hasPeer)
-                {
-                    _logger.LogWarning(
-                        "Relay {RelayId} not configured as WireGuard peer - attempting to add",
-                        relay.Id);
-
-                    var added = await _wireGuardManager.AddRelayPeerAsync(relay, ct);
-
-                    if (added)
-                    {
-                        _logger.LogInformation("✓ Added relay {RelayId} as WireGuard peer (self-healing)", relay.Id);
-                    }
-                }
-
-                relay.RelayInfo.Status = RelayStatus.Degraded;
-                relay.RelayInfo.LastHealthCheck = DateTime.UtcNow;
-                await _dataStore.SaveNodeAsync(relay);
+                await NoAnswerAsync(relay, $"status {(int)response.StatusCode}", ct);
             }
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            _logger.LogWarning(
-                "Relay {RelayId} health check timed out after {Timeout}s (age: {Age:mm\\:ss})",
-                relay.Id, HealthCheckTimeout.TotalSeconds, relayAge);
-
-            // ====================================================
-            // SELF-HEALING: Check if orchestrator has this relay as WireGuard peer
-            // ====================================================
-            var hasPeer = await _wireGuardManager.HasRelayPeerAsync(relay, ct);
-
-            if (!hasPeer)
-            {
-                _logger.LogWarning(
-                    "Relay {RelayId} health check timed out and not configured as WireGuard peer - attempting to add",
-                    relay.Id);
-
-                var added = await _wireGuardManager.AddRelayPeerAsync(relay, ct);
-
-                if (added)
-                {
-                    _logger.LogInformation("✓ Added relay {RelayId} as WireGuard peer (self-healing after timeout)", relay.Id);
-                }
-            }
-
-            relay.RelayInfo.Status = RelayStatus.Degraded;
-            relay.RelayInfo.LastHealthCheck = DateTime.UtcNow;
-            await _dataStore.SaveNodeAsync(relay);
+            await NoAnswerAsync(relay, ex is OperationCanceledException
+                ? $"no answer within {HealthCheckTimeout.TotalSeconds:F0} s" : ex.Message, ct);
         }
-        catch (Exception ex)
+    }
+
+    /// <summary>
+    /// The relay did not answer, for whatever reason: a timeout says as much as a refused
+    /// connection. Repairs our own side of the tunnel, and marks the relay Offline once
+    /// it has been silent for <see cref="SilenceLimit"/>.
+    /// </summary>
+    private async Task NoAnswerAsync(Node relay, string reason, CancellationToken ct)
+    {
+        if (!_silentSince.TryGetValue(relay.Id, out var since))
+            _silentSince[relay.Id] = since = DateTime.UtcNow;
+        var silence = DateTime.UtcNow - since;
+
+        _logger.LogWarning(
+            "Relay {RelayId} did not answer ({Reason}), silent for {Silence:hh\\:mm\\:ss}",
+            relay.Id, reason, silence);
+
+        if (!await _wireGuardManager.HasRelayPeerAsync(relay, ct) &&
+            await _wireGuardManager.AddRelayPeerAsync(relay, ct))
         {
-            _logger.LogError(ex,
-                "Relay {RelayId} health check failed - marking offline (age: {Age:mm\\:ss})",
-                relay.Id, relayAge);
-
-            relay.RelayInfo.Status = RelayStatus.Offline;
-            relay.RelayInfo.LastHealthCheck = DateTime.UtcNow;
-            await _dataStore.SaveNodeAsync(relay);
-
-            // Trigger failover for affected CGNAT nodes
-            await FailoverRelayAsync(relay, ct);
+            _logger.LogInformation("✓ Added relay {RelayId} as WireGuard peer (self-healing)", relay.Id);
         }
+
+        // Its node may have come back during the check: don't save over what it reported.
+        relay = await _dataStore.GetNodeAsync(relay.Id) ?? relay;
+        if (relay.RelayInfo == null) return;
+        relay.RelayInfo.Status = silence >= SilenceLimit ? RelayStatus.Offline : RelayStatus.Degraded;
+        relay.RelayInfo.LastHealthCheck = DateTime.UtcNow;
+        await _dataStore.SaveNodeAsync(relay);
     }
 
     /// <summary>
@@ -523,60 +503,6 @@ public class RelayHealthMonitor : BackgroundService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to reconcile relay {RelayId} state", relay.Id);
-        }
-    }
-
-    private async Task FailoverRelayAsync(Node failedRelay, CancellationToken ct)
-    {
-        if (failedRelay.RelayInfo == null)
-        {
-            return;
-        }
-
-        var affectedNodes = (await _dataStore.GetAllNodesAsync())
-            .Where(n => n.CgnatInfo?.AssignedRelayNodeId == failedRelay.Id)
-            .ToList();
-
-        if (!affectedNodes.Any())
-        {
-            _logger.LogInformation(
-                "Relay {RelayId} has no connected CGNAT nodes - no failover needed",
-                failedRelay.Id);
-            return;
-        }
-
-        _logger.LogWarning(
-            "Relay {RelayId} failed with {Count} connected CGNAT nodes - initiating failover",
-            failedRelay.Id, affectedNodes.Count);
-
-        foreach (var node in affectedNodes)
-        {
-            try
-            {
-                // Find alternative relay
-                var newRelay = await _relayNodeService.FindBestRelayForCgnatNodeAsync(node, ct);
-
-                if (newRelay != null)
-                {
-                    _logger.LogInformation(
-                        "Failing over CGNAT node {NodeId} from relay {OldRelay} to {NewRelay}",
-                        node.Id, failedRelay.Id, newRelay.Id);
-
-                    await _relayNodeService.AssignCgnatNodeToRelayAsync(node, newRelay, ct);
-                }
-                else
-                {
-                    _logger.LogWarning(
-                        "No alternative relay available for CGNAT node {NodeId}",
-                        node.Id);
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex,
-                    "Failed to failover CGNAT node {NodeId} from relay {RelayId}",
-                    node.Id, failedRelay.Id);
-            }
         }
     }
 }
