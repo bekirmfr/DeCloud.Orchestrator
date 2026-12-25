@@ -873,25 +873,6 @@ public class VmService : IVmService
 
     // CompleteVmDeletionAsync moved to VmLifecycleManager.OnVmDeletedAsync
 
-    public async Task<bool> UpdateVmStatusAsync(string vmId, VmStatus status, string? message = null)
-    {
-        // Delegate to centralized lifecycle manager for consistent side effects
-        var lifecycleManager = _serviceProvider.GetRequiredService<IVmLifecycleManager>();
-        return await lifecycleManager.TransitionAsync(vmId, status, TransitionContext.Manual(message));
-    }
-
-    public async Task<bool> UpdateVmMetricsAsync(string vmId, VmMetrics metrics)
-    {
-        var vm = await _dataStore.GetVmAsync(vmId);
-        if (vm == null)
-            return false;
-
-        vm.LatestMetrics = metrics;
-        await _dataStore.SaveVmAsync(vm);
-
-        return true;
-    }
-
     // Scheduling pending vms requires access to plain text passwords, which is a security risk.
 
     /* 

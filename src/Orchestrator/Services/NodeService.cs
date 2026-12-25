@@ -2781,12 +2781,8 @@ public class NodeService : INodeService
                     {
                         await _dataStore.SaveVmAsync(vm);
 
-                        // Push to any cockpit watching this VM. Nothing ever emitted
-                        // VmAccessInfoUpdated before: the hub declares it and the
-                        // client has always handled it, but its only sender was
-                        // OrchestratorHub.ReportVmAccessInfo, which no node calls.
-                        // The Access card therefore showed whatever was true at page
-                        // load and never moved — SSH details appeared only on reload.
+                        // Push to any cockpit watching this VM, so its Access card
+                        // shows the SSH details without a reload.
                         await _notifications.BroadcastAccessInfoAsync(vm.Id, vm.AccessInfo!);
                     }
 

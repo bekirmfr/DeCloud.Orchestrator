@@ -2,7 +2,6 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { useQueryClient } from "@tanstack/react-query";
 import { HubConnectionBuilder, HubConnectionState, LogLevel, type HubConnection } from "@microsoft/signalr";
 import { useAuth } from "../auth/AuthProvider";
-import { tokenStore } from "../auth/tokenStore";
 
 // ONE hub connection for the whole app (DESIGN §6.9). Owned here, started when the
 // session is authenticated, torn down on sign-out. Components don't build their own
@@ -30,7 +29,7 @@ export function useHub(): HubContextValue {
 }
 
 export function HubProvider({ children }: { children: ReactNode }) {
-    const { session } = useAuth();
+    const { session, getFreshToken } = useAuth();
     const authed = session.kind === "authenticated" || session.kind === "uncertain";
     const connRef = useRef<HubConnection | null>(null);
     const [ready, setReady] = useState(false);
@@ -41,8 +40,9 @@ export function HubProvider({ children }: { children: ReactNode }) {
 
         const connection = new HubConnectionBuilder()
             .withUrl("/hub/orchestrator", {
-                // Pulls the current access token each (re)connect — survives refresh.
-                accessTokenFactory: () => tokenStore.get() ?? "",
+                // Asked at each (re)connect. The hub refuses a token that has run out, and
+                // it often has by then: a laptop that slept reconnects before any request.
+                accessTokenFactory: async () => (await getFreshToken()) ?? "",
             })
             .withAutomaticReconnect()
             .configureLogging(LogLevel.Warning)
@@ -78,7 +78,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
                 connection.stop().catch(() => { /* already tearing down */ });
             }
         };
-    }, [authed, qc]);
+    }, [authed, qc, getFreshToken]);
 
     return (
         <HubContext.Provider value={{ connection: connRef.current, ready }}>

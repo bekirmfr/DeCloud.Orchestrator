@@ -24,6 +24,8 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
     <!-- Same Nethereum version as the Orchestrator. -->
     <PackageReference Include="Nethereum.Web3" Version="5.0.0" />
+    <!-- The .NET build of the live-update client that the web app uses. -->
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="8.0.7" />
   </ItemGroup>
 
   <ItemGroup>
