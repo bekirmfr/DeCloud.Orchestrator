@@ -11,9 +11,12 @@ namespace Orchestrator.Services;
 /// <summary>
 /// Background service that checks which VM disks have full copies on other nodes.
 ///
-/// Every cycle, for each replicated VM: ask the block stores of all other nodes which of
-/// its blocks they hold (POST /blocks/has). Only a store knows what it holds: the DHT
-/// keeps naming a store for hours after its data is gone.
+/// The block stores count the copies by themselves, and the nodes report the result
+/// (<see cref="CopyConfirmations"/>). Every cycle, for each replicated VM, the stores named in
+/// it are asked for a few blocks picked at random (POST /blocks/has). A store that lost or
+/// deleted blocks can't know which ones it will be asked for. If all have them, the copies are
+/// billed. If anything is missing, or the stores have not confirmed the VM lately, all blocks
+/// are checked at all other nodes:
 ///
 ///   Every block of the current version on at least ReplicationFactor nodes
 ///      -> that version is confirmed: a lost VM can be rebuilt from it, and its copies are billed.
@@ -28,7 +31,12 @@ namespace Orchestrator.Services;
 /// </summary>
 public class LazysyncManager : BackgroundService
 {
+    // A store that lacks 5% of the blocks passes with a chance of 1 in 13, one that lacks 10%
+    // with 1 in 194. It is asked again every cycle.
+    private const int SampleSize = 50;
+
     private readonly IServiceProvider _serviceProvider;
+    private readonly CopyConfirmations _confirmations;
     private readonly ILogger<LazysyncManager> _logger;
     private readonly HttpClient _httpClient;
     private readonly LazysyncOptions _options;
@@ -37,9 +45,11 @@ public class LazysyncManager : BackgroundService
         IServiceProvider serviceProvider,
         ILogger<LazysyncManager> logger,
         IHttpClientFactory httpClientFactory,
+        CopyConfirmations confirmations,
         IOptions<LazysyncOptions> options)
     {
         _options = options.Value;
+        _confirmations = confirmations;
         _serviceProvider = serviceProvider;
         _logger = logger;
         _httpClient = httpClientFactory.CreateClient("lazysync-audit");
@@ -73,7 +83,7 @@ public class LazysyncManager : BackgroundService
     }
 
     /// <summary>The block store of a node. Url is null when it can't be asked now.</summary>
-    private sealed record BlockStore(string NodeId, string? Url);
+    private sealed record BlockStore(string NodeId, string? PeerId, string? Url);
 
     private async Task RunAuditCycleAsync(CancellationToken ct)
     {
@@ -115,14 +125,14 @@ public class LazysyncManager : BackgroundService
             var info = node.BlockStoreInfo;
             var peerId = BlockStoreService.IssuedPeerId(node, SystemVmRole.BlockStore) ?? info?.PeerId;
             if (string.IsNullOrEmpty(info?.ListenAddress) || string.IsNullOrEmpty(peerId))
-                return new BlockStore(node.Id, null);
+                return new BlockStore(node.Id, peerId, null);
 
             var url = $"http://{info.ListenAddress.Split(':')[0]}:{(info.ApiPort > 0 ? info.ApiPort : 5090)}";
             try
             {
                 var health = await _httpClient.GetFromJsonAsync<JsonElement>($"{url}/health", ct);
                 if (health.GetProperty("peerId").GetString() == peerId)
-                    return new BlockStore(node.Id, url);
+                    return new BlockStore(node.Id, peerId, url);
 
                 _logger.LogWarning("Block store at {Url} is not the one of node {NodeId} — ignoring it", url, node.Id);
             }
@@ -130,7 +140,7 @@ public class LazysyncManager : BackgroundService
             {
                 _logger.LogWarning("Block store of node {NodeId} at {Url} did not answer: {Error}", node.Id, url, ex.Message);
             }
-            return new BlockStore(node.Id, null);
+            return new BlockStore(node.Id, peerId, null);
         }))).ToList();
     }
 
@@ -141,7 +151,11 @@ public class LazysyncManager : BackgroundService
         // Version 0: the node was asked to send all blocks again and has not reported yet.
         if (manifest is not { Version: > 0 } || string.IsNullOrEmpty(vm?.NodeId)) return;
 
-        // A VM is rebuilt from ALL blocks of a version, so all of them are checked, each time.
+        // After a start, the nodes first have to say again what their stores confirmed.
+        if (manifest.ConfirmedByStores && _confirmations.Newest(vmId) == null && !_confirmations.NodesHadTimeToReport()) return;
+        if (await CheckSampleAsync(manifest, vm, stores, dataStore, ct)) return;
+
+        // A VM is rebuilt from ALL blocks of a version, so all of them are checked.
         var current = Blocks(manifest.CurrentChunkMap);
         if (current.Count == 0) return;
         var confirmed = manifest.ConfirmedVersion > 0 ? Blocks(manifest.ConfirmedChunkMap) : [];
@@ -177,6 +191,12 @@ public class LazysyncManager : BackgroundService
             "VM {VmId} v{Version}: {Covered}/{Total} blocks ≥{N}x remote, {Silent} block store(s) silent — not yet migration-ready",
             vmId, manifest.Version, covered, current.Count, manifest.ReplicationFactor, silent.Count);
 
+        // Who had the confirmed version, as found here or, before that, as the VM's store counted. Null: not known.
+        var keepers = vm.ReplicaShares?.Keys.ToHashSet() ??
+            (_confirmations.Newest(vmId)?.Confirmation is { } c && c.Version == manifest.ConfirmedVersion
+                ? stores.Where(s => s.PeerId != null && c.Holders.ContainsKey(s.PeerId)).Select(s => s.NodeId).ToHashSet()
+                : null);
+
         // Only while the VM exists: one that waits to be rebuilt would be given up for good.
         if (vm.Status is not (VmStatus.Running or VmStatus.Stopped)) return;
 
@@ -184,7 +204,7 @@ public class LazysyncManager : BackgroundService
         {
             // Without a count yet, the confirmed version tells which blocks have copies, and where.
             var previous = latest.CopyProgress;
-            var silentHolders = silent.Intersect(previous?.Holders ?? latest.ReplicaShares?.Keys.ToList() ?? []).ToList();
+            var silentHolders = silent.Intersect(previous?.Holders ?? keepers?.ToList() ?? []).ToList();
             latest.CopyProgress = CopyProgress.Measure(
                 previous, covered, previous?.Copied ?? current.Count(confirmed.Contains), current.Count,
                 [.. answers.Where(a => a.Held?.Overlaps(current) == true).Select(a => a.NodeId), .. silentHolders],
@@ -203,10 +223,42 @@ public class LazysyncManager : BackgroundService
 
         // Is the version confirmed earlier still there? A silent store that held a part of it may
         // still do so; one that never did tells nothing, and must not hold up the answer.
-        if (silent.Any(id => vm.ReplicaShares?.ContainsKey(id) != false)) return;
+        if (silent.Any(id => keepers?.Contains(id) != false)) return;
         var lost = confirmed.Count(cid => HoldersOf(cid).Count == 0);
         if (lost > 0)
             await WithdrawConfirmationAsync(manifest, lost, confirmed.Count, dataStore, ct);
+        else if (vm.ReplicaShares != null && confirmed.Any(cid => HoldersOf(cid).Count < manifest.ReplicationFactor))
+            await MarkUnprotectedAsync(vmId, dataStore); // still there, but not as often as the customer pays for
+    }
+
+    /// <summary>
+    /// Asks the stores that keep a VM, as its own store counted them, for some of its blocks.
+    /// False if that doesn't prove that there are as many copies as the customer asked for.
+    /// </summary>
+    private async Task<bool> CheckSampleAsync(
+        ManifestRecord manifest, VirtualMachine vm, List<BlockStore> stores, DataStore dataStore, CancellationToken ct)
+    {
+        if (_confirmations.Newest(vm.Id) is not var (c, takenAt) || c.Version != manifest.ConfirmedVersion ||
+            c.Host != stores.FirstOrDefault(s => s.NodeId == vm.NodeId)?.PeerId)
+            return false;
+
+        // The newest version is usually still being copied. Only if that takes long is it
+        // worth counting how far it is.
+        if (c.Version < manifest.Version && DateTime.UtcNow - takenAt > _options.ReportPatience) return false;
+
+        var holders = stores.Where(s => s.PeerId != null && s.NodeId != vm.NodeId &&
+            c.Holders.GetValueOrDefault(s.PeerId) >= c.Blocks + c.Lists.Count).ToList();
+        if (holders.Count < manifest.ReplicationFactor) return false;
+
+        var sample = Blocks(manifest.ConfirmedChunkMap).ToArray();
+        Random.Shared.Shuffle(sample);
+        sample = sample[..Math.Min(SampleSize, sample.Length)];
+        var answers = await Task.WhenAll(holders.Select(s => AskForBlocksAsync(s, [.. sample], vm.Id, ct)));
+        if (sample.Length == 0 || answers.Any(held => held == null || !held.IsSupersetOf(sample))) return false;
+
+        await MarkProtectedAsync(manifest, c.Blocks,
+            holders.ToDictionary(s => s.NodeId, _ => Math.Round(1m / holders.Count, 6)), dataStore);
+        return true;
     }
 
     private static HashSet<string> Blocks(Dictionary<long, string>? chunkMap) =>
@@ -247,18 +299,29 @@ public class LazysyncManager : BackgroundService
             manifest.ConfirmedVersion = checkedManifest.Version;
             manifest.ConfirmedRootCid = checkedManifest.RootCid;
             manifest.ConfirmedChunkMap = checkedManifest.CurrentChunkMap;
-            await dataStore.SaveManifestAsync(manifest);
+            await dataStore.SaveManifestConfirmationAsync(manifest);
             _logger.LogInformation(
                 "VM {VmId} ConfirmedVersion → {Version} ({Blocks} × {BlockSizeKb} KB, replication={Factor}x confirmed)",
                 manifest.VmId, manifest.ConfirmedVersion, blockCount, manifest.BlockSizeKb, manifest.ReplicationFactor);
         }
 
+        var vm = await MarkProtectedAsync(manifest, blockCount, shares, dataStore);
+
+        // Fire-and-forget: tell the hosting node's block store which blocks are safe elsewhere,
+        // so it evicts those first when it runs out of space. Without it, it evicts the oldest.
+        if (isNew && await dataStore.GetNodeAsync(vm?.NodeId ?? "") is { } hostNode)
+            _ = PushConfirmedBlocksAsync(hostNode, manifest.VmId, manifest.ConfirmedChunkMap.Values.ToList(), ct);
+    }
+
+    /// <summary>All copies of the confirmed version were found, so they are billed.</summary>
+    private static async Task<VirtualMachine?> MarkProtectedAsync(
+        ManifestRecord manifest, int blockCount, Dictionary<string, decimal> shares, DataStore dataStore)
+    {
         var vm = await dataStore.GetVmAsync(manifest.VmId);
-        if (vm == null) return;
 
         // Replication is billed on what was just found, not on what the node reported.
         // A VM that is being rebuilt keeps its status: the scheduler goes by it.
-        if (vm.Status is VmStatus.Running or VmStatus.Stopped)
+        if (vm?.Status is VmStatus.Running or VmStatus.Stopped)
         {
             vm.CurrentManifestBlockCount = blockCount;
             vm.ReplicaShares = shares;
@@ -268,11 +331,7 @@ public class LazysyncManager : BackgroundService
             vm.CopyProgress = null;
             await dataStore.SaveVmAsync(vm);
         }
-
-        // Fire-and-forget: tell the hosting node's block store which blocks are safe elsewhere,
-        // so it evicts those first when it runs out of space. Without it, it evicts the oldest.
-        if (isNew && await dataStore.GetNodeAsync(vm.NodeId ?? "") is { } hostNode)
-            _ = PushConfirmedBlocksAsync(hostNode, manifest.VmId, manifest.ConfirmedChunkMap.Values.ToList(), ct);
+        return vm;
     }
 
     /// <summary>Blocks of the confirmed version are on no other node any more: no rebuild from it is possible.</summary>
@@ -294,7 +353,7 @@ public class LazysyncManager : BackgroundService
         manifest.ConfirmedVersion = 0;
         manifest.ConfirmedRootCid = null;
         manifest.ConfirmedChunkMap = [];
-        await dataStore.SaveManifestAsync(manifest);
+        await dataStore.SaveManifestConfirmationAsync(manifest);
         await MarkUnprotectedAsync(manifest.VmId, dataStore);
     }
 

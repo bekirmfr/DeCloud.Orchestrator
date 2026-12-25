@@ -721,6 +721,51 @@ public class DataStore
     }
 
     /// <summary>
+    /// Save only what belongs to the current version of a manifest. The confirmed version is
+    /// written by others at the same time (<see cref="SaveManifestConfirmationAsync"/>), and
+    /// neither may undo what the other wrote.
+    /// </summary>
+    public Task SaveManifestVersionAsync(ManifestRecord m) => UpdateManifestAsync(m, Builders<ManifestRecord>.Update
+        .Set(x => x.RootCid, m.RootCid)
+        .Set(x => x.Version, m.Version)
+        .Set(x => x.ChangedBlockCids, m.ChangedBlockCids)
+        .Set(x => x.CumulativeBlockCids, m.CumulativeBlockCids)
+        .Set(x => x.CurrentChunkMap, m.CurrentChunkMap)
+        .Set(x => x.BlockCount, m.BlockCount)
+        .Set(x => x.TotalBytes, m.TotalBytes)
+        .Set(x => x.RegisteredAt, m.RegisteredAt));
+
+    /// <summary>Save only which version of a manifest is confirmed.</summary>
+    public Task SaveManifestConfirmationAsync(ManifestRecord m) => UpdateManifestAsync(m, Builders<ManifestRecord>.Update
+        .Set(x => x.ConfirmedVersion, m.ConfirmedVersion)
+        .Set(x => x.ConfirmedRootCid, m.ConfirmedRootCid)
+        .Set(x => x.ConfirmedChunkMap, m.ConfirmedChunkMap)
+        .Set(x => x.ConfirmedByStores, m.ConfirmedByStores));
+
+    private async Task UpdateManifestAsync(ManifestRecord manifest, UpdateDefinition<ManifestRecord> update)
+    {
+        if (!_useMongoDB) return;
+
+        try
+        {
+            await RetryMongoOperationAsync(async () =>
+            {
+                await ManifestsCollection!.UpdateOneAsync(
+                    m => m.VmId == manifest.VmId,
+                    update
+                        .SetOnInsert(m => m.BlockSizeKb, manifest.BlockSizeKb)
+                        .SetOnInsert(m => m.ManifestType, manifest.ManifestType)
+                        .SetOnInsert(m => m.ReplicationFactor, manifest.ReplicationFactor),
+                    new UpdateOptions { IsUpsert = true });
+            }, $"UpdateManifest:{manifest.VmId}");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to update manifest for VM {VmId}", manifest.VmId);
+        }
+    }
+
+    /// <summary>
     /// Delete a manifest record by VM ID (called when VM is deleted).
     /// </summary>
     public async Task DeleteManifestAsync(string vmId)

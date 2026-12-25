@@ -229,11 +229,29 @@ public class ObligationStateGenerator
         return Base58BtcEncode(multihash);
     }
 
+    /// <summary>The Ed25519 public key inside a PeerId, or null if it has none.</summary>
+    public static byte[]? PublicKeyOf(string peerId)
+    {
+        if (peerId.Length > 60) return null; // no Ed25519 one is longer
+        var value = BigInteger.Zero;
+        foreach (var c in peerId)
+        {
+            var digit = Base58Alphabet.IndexOf(c);
+            if (digit < 0) return null;
+            value = value * 58 + digit;
+        }
+        // The first byte of the multihash is 0x00, which a number doesn't show.
+        var bytes = value.ToByteArray(isUnsigned: true, isBigEndian: true);
+        if (bytes.Length != 37 || !bytes.AsSpan(0, 5).SequenceEqual((ReadOnlySpan<byte>)[0x24, 0x08, 0x01, 0x12, 0x20])) return null;
+        var key = bytes[5..];
+        return DerivePeerId(key) == peerId ? key : null;
+    }
+
+    private const string Base58Alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
     /// <summary>Minimal base58btc encoder (Bitcoin alphabet, big-endian).</summary>
     private static string Base58BtcEncode(ReadOnlySpan<byte> data)
     {
-        const string Alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-
         int leadingZeros = 0;
         foreach (var b in data)
         {
@@ -254,7 +272,7 @@ public class ObligationStateGenerator
             digits.Add(0);
 
         digits.Reverse();
-        return new string(digits.Select(d => Alphabet[d]).ToArray());
+        return new string(digits.Select(d => Base58Alphabet[d]).ToArray());
     }
 
     /// <summary>

@@ -141,6 +141,7 @@ public class VmSchedulerService : BackgroundService
         var schedulingService = services.GetRequiredService<IVmSchedulingService>();
         var commandService = services.GetRequiredService<INodeCommandService>();
         var notifications = services.GetRequiredService<IVmNotificationService>();
+        var confirmations = services.GetRequiredService<CopyConfirmations>();
 
         // Query MongoDB directly — the in-memory ActiveVMs dict may not reflect
         // LazysyncStatus updates written by MarkNodeVmsAsErrorAsync, which fetches
@@ -211,6 +212,25 @@ public class VmSchedulerService : BackgroundService
 
             try
             {
+                // Never from an older copy than the nodes have. A suspended node still
+                // reports, so for its VMs any report since the start will do.
+                var host = allNodesForScan.FirstOrDefault(n => n.Id == vm.NodeId);
+                var lastHeard = vm.NodeReportedMissingAt ?? (host?.Status == NodeStatus.Offline ? host.LastSeenAt : null);
+                if (!await confirmations.KnowsNewestAsync(vm, lastHeard))
+                {
+                    _logger.LogInformation(
+                        "VM {VmId}: waiting for a node with a copy to say which version is the newest", vm.Id);
+                    const string waiting =
+                        "No node with a copy of this VM is reachable. It will be rebuilt as soon as one is.";
+                    if (confirmations.NodesHadTimeToReport(lastHeard) &&
+                        await dataStore.GetVmAsync(vm.Id) is { } lost && lost.StatusMessage != waiting)
+                    {
+                        lost.PushMessage(waiting, VmMessageLevel.Warning, "scheduler");
+                        lost.UpdatedAt = DateTime.UtcNow;
+                        await dataStore.SaveVmAsync(lost);
+                    }
+                    continue;
+                }
                 await MigrateVmAsync(vm, dataStore, blockStoreService, schedulingService, commandService, notifications, ct);
             }
             catch (Exception ex)

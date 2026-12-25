@@ -12,4 +12,10 @@ public sealed class LazysyncOptions
 
     /// <summary>Wait after startup before the first check.</summary>
     public TimeSpan StartupDelay { get; set; } = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// How long to wait for what the nodes report about their copies. They do it about every
+    /// five minutes, so this leaves time for two reports.
+    /// </summary>
+    public TimeSpan ReportPatience { get; set; } = TimeSpan.FromMinutes(12);
 }

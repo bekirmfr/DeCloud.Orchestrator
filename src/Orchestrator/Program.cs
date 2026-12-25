@@ -180,6 +180,7 @@ builder.Services.AddHttpClient("RelayApi");
 builder.Services.AddSingleton<IRelayNodeService, RelayNodeService>();
 builder.Services.AddSingleton<IDhtNodeService, DhtNodeService>();
 builder.Services.AddSingleton<IBlockStoreService, BlockStoreService>();
+builder.Services.AddSingleton<CopyConfirmations>();
 builder.Services.AddSingleton<IWireGuardManager, WireGuardManager>();
 builder.Services.AddSingleton<HttpClient>();
 builder.Services.AddSingleton<INodeService, NodeService>();

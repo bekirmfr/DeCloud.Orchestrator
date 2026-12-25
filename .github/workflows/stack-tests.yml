@@ -32,7 +32,7 @@ permissions:
 jobs:
   scenarios:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       # The project files expect the three repositories side by side, with
       # Shared in a folder named Decloud.Shared (lowercase c).

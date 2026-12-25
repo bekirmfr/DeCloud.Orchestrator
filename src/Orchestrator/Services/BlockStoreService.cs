@@ -97,10 +97,18 @@ public class ManifestRecord
     public DateTime RegisteredAt { get; set; } = DateTime.UtcNow;
 
     /// <summary>
-    /// Latest version of which every block was found on at least ReplicationFactor other
-    /// nodes (LazysyncManager). 0 when there is none, or when its copies were lost.
+    /// Latest version of which every block is on other nodes: on as many as the customer asked
+    /// for, or on all that may hold copies if there are fewer. Counted by the block stores
+    /// (CopyConfirmations), or by LazysyncManager. 0 when there is none, or when its copies
+    /// were lost.
     /// </summary>
     public int ConfirmedVersion { get; set; }
+
+    /// <summary>
+    /// The VM's block store confirms versions by itself. Then the stores may know of a newer
+    /// one than ConfirmedVersion, and have deleted that one.
+    /// </summary>
+    public bool ConfirmedByStores { get; set; }
 
     /// <summary>Root CID of the confirmed version (used for migration/recovery).</summary>
     public string? ConfirmedRootCid { get; set; }
@@ -194,7 +202,11 @@ public class BlockStoreStats
 /// The VMs that have copies. One that is missing here is not necessarily deleted: see
 /// <see cref="IBlockStoreService.GetDeletedVmsAsync"/>.
 /// </param>
-public record BlockStoreGuests(List<string> PeerIds, List<GuestStore> Stores, List<GuestVm> Vms);
+/// <param name="StoresConfirm">
+/// The orchestrator rebuilds a VM from the newest version that the stores confirmed. So they
+/// may delete older ones without asking it.
+/// </param>
+public record BlockStoreGuests(List<string> PeerIds, List<GuestStore> Stores, List<GuestVm> Vms, bool StoresConfirm = true);
 
 /// <param name="Owner">Stores with the same number belong to the same wallet.</param>
 /// <param name="Place">Stores with the same number are in the same place, see <see cref="GuestVm.Places"/>.</param>
@@ -499,7 +511,8 @@ public class BlockStoreService : IBlockStoreService
         }
 
         // Persist to MongoDB
-        await _dataStore.SaveManifestAsync(record);
+        if (existing == null) await _dataStore.SaveManifestAsync(record);
+        else await _dataStore.SaveManifestVersionAsync(record);
 
         // Update in-memory cache for fast lookups
         _manifestCache[vmId] = record;

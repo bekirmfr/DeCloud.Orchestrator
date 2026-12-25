@@ -1,6 +1,9 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using DeCloud.Shared.Enums;
+using Org.BouncyCastle.Crypto.Parameters;
+using Org.BouncyCastle.Crypto.Signers;
 using Xunit;
 
 namespace DeCloud.Scenarios;
@@ -102,6 +105,124 @@ public sealed class ReplicationTests
 
         await tenant.DeleteVmAsync(vmId);
     }
+
+    /// <summary>
+    /// The nodes copy and count by themselves while the orchestrator is away. If the VM's own
+    /// node is lost in that time too, the orchestrator must learn of the newest copy from the
+    /// node that has it, and not rebuild the VM from the older one that it knows itself.
+    /// </summary>
+    [Fact]
+    public async Task A_lost_vm_is_rebuilt_from_a_copy_that_was_completed_while_the_orchestrator_was_away()
+    {
+        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
+        var vmId = await tenant.CreateVmAsync(cpuCores: 1, memoryGb: 1, replicationFactor: 1);
+        await tenant.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.FromMinutes(3));
+        await Stack.Eventually("the copy to be confirmed", TimeSpan.FromMinutes(3), () => IsConfirmedAsync(vmId));
+        var known = await VersionAsync(vmId);
+
+        var host = await HostOfAsync(vmId);
+        var lostNode = await NodeIdAsync(tenant, vmId);
+        await SimNodes.RunOrchestratorAsync(false);
+        try
+        {
+            await SimNodes.ChangeDiskAsync(host, vmId);
+            await Stack.Eventually("the stores to confirm the new version", TimeSpan.FromMinutes(2), async () =>
+                (await SimNodes.LogAsync(host)).Contains($"v{known + 1} of VM {vmId} confirmed", StringComparison.Ordinal));
+            await SimNodes.FreezeAsync(host, true);
+        }
+        finally
+        {
+            await SimNodes.RunOrchestratorAsync(true);
+        }
+
+        try
+        {
+            using var http = _stack.NewClient();
+            await Stack.Eventually("the orchestrator to be back", TimeSpan.FromMinutes(1), async () =>
+            {
+                try { return (await http.GetAsync("/health")).IsSuccessStatusCode; }
+                catch (HttpRequestException) { return false; }
+            });
+            await Stack.Eventually("the other node to report the new version", TimeSpan.FromMinutes(1),
+                async () => await VersionAsync(vmId) == known + 1 && await IsConfirmedAsync(vmId));
+
+            // A lost node gets five minutes to come back.
+            await Stack.Eventually("the VM to run on the other node", TimeSpan.FromMinutes(8), async () =>
+                await NodeIdAsync(tenant, vmId) != lostNode &&
+                (await tenant.GetVmAsync(vmId)).GetProperty("vm").GetProperty("status").GetInt32() == (int)VmStatus.Running);
+            var messages = (await tenant.GetVmAsync(vmId)).GetProperty("vm").GetProperty("messages").EnumerateArray()
+                .Select(m => m.GetProperty("text").GetString()!).ToList();
+            Assert.Contains(messages, m => m.Contains($"confirmedV={known + 1},", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await SimNodes.FreezeAsync(host, false);
+        }
+
+        // Back in use for the other tests, and with it a second place for the copy.
+        await Stack.Eventually("the copy to be confirmed again", TimeSpan.FromMinutes(4), () => IsConfirmedAsync(vmId));
+        await tenant.DeleteVmAsync(vmId);
+    }
+
+    /// <summary>
+    /// Every node may report about every VM, so what it reports must be signed by the store on
+    /// the VM's own node.
+    /// </summary>
+    [Fact]
+    public async Task Only_the_vms_own_block_store_can_confirm_its_copies()
+    {
+        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
+        var vmId = await tenant.CreateVmAsync(cpuCores: 1, memoryGb: 1, replicationFactor: 1);
+        await tenant.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.FromMinutes(3));
+        await Stack.Eventually("the copy to be confirmed", TimeSpan.FromMinutes(3), () => IsConfirmedAsync(vmId));
+        var known = await VersionAsync(vmId);
+
+        // A registered node with a store of its own, which knows all that a store is told.
+        var (nodeId, token) = await new Operator(_stack).RegisterAsync();
+        using var api = _stack.NewClient(token);
+        await BlockStoreShareTests.EvaluateAsync(api);
+        var store = await BlockStoreShareTests.StateAsync(api);
+        var guests = await new BlockStoreShareTests(_stack).GuestListAsync(nodeId, BlockStoreShareTests.Proof(store.AuthToken, nodeId));
+        var vmHost = guests.GetProperty("vms").EnumerateArray()
+            .Single(v => v.GetProperty("vmId").GetString() == vmId).GetProperty("host").GetString()!;
+        Assert.NotEqual(store.PeerId, vmHost);
+
+        foreach (var host in new[] { store.PeerId, vmHost })
+        {
+            var statement = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                vmId, version = known + 10, copies = 1, blocks = 1, lists = new[] { "bafkreia" }, blockSizeKb = 1024,
+                totalBytes = 1048576, holders = new Dictionary<string, int> { [store.PeerId] = 2 }, host, countedAt = DateTime.UtcNow,
+            });
+            byte[] message = [.. "decloud: copies confirmed\n"u8, .. statement];
+            var signer = new Ed25519Signer();
+            signer.Init(true, new Ed25519PrivateKeyParameters(Convert.FromBase64String(store.Ed25519PrivateKeyBase64)));
+            signer.BlockUpdate(message, 0, message.Length);
+            using var response = await api.PostAsJsonAsync("/api/blockstore/confirmations", new
+            {
+                confirmations = new Dictionary<string, object> { [vmId] = new { statement, signature = signer.GenerateSignature() } },
+            });
+            var answer = await response.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(0, answer.GetProperty("missingLists").GetArrayLength()); // an accepted one would need its list
+        }
+        Assert.Equal(known, await VersionAsync(vmId));
+
+        using var tenantApi = tenant.Api();
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await tenantApi.PostAsJsonAsync("/api/blockstore/confirmations", new { confirmations = new { } })).StatusCode);
+
+        await Tenant.ReadAsync(await api.PostAsJsonAsync($"/api/nodes/{nodeId}/deregister", new { reason = "scenario test" }), "deregister");
+        await tenant.DeleteVmAsync(vmId);
+    }
+
+    private async Task<int> VersionAsync(string vmId)
+    {
+        using var http = _stack.NewClient();
+        return (await http.GetFromJsonAsync<JsonElement>($"/api/blockstore/audit/{vmId}")).GetProperty("version").GetInt32();
+    }
+
+    private static async Task<string?> NodeIdAsync(Tenant tenant, string vmId) =>
+        (await tenant.GetVmAsync(vmId)).GetProperty("vm").GetProperty("nodeId").GetString();
 
     private static async Task<JsonElement?> CopyProgressAsync(Tenant tenant, string vmId) =>
         (await tenant.GetVmAsync(vmId)).GetProperty("vm").TryGetProperty("copyProgress", out var found) ? found : null;
