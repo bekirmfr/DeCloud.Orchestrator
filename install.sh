@@ -536,7 +536,7 @@ check_blockchain_config() {
         fi
         log_success "Company wallet address validated"
     else
-        log_warn "No company wallet address (COMPANY_WALLET_ADDRESS): credits cannot be bought and nobody is paid out"
+        log_warn "No company wallet address (COMPANY_WALLET_ADDRESS): credits cannot be bought, VMs cannot be created or billed, and nobody is paid out"
     fi
     
     if [ -n "$USDC_TOKEN_ADDRESS" ]; then

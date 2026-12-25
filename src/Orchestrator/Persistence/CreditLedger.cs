@@ -18,6 +18,7 @@ public sealed class CreditLedger
     private readonly IMongoCollection<CreditEntry>? _entries;
     private readonly IMongoCollection<UsageRecord>? _charges;
     private readonly IMongoCollection<CreditState>? _state;
+    private volatile bool _open;
 
     public CreditLedger(IMongoDatabase? database)
     {
@@ -50,10 +51,31 @@ public sealed class CreditLedger
         }
     }
 
-    /// <summary>What the user can still spend: credits added minus everything charged. Negative when overdrawn.</summary>
-    public async Task<decimal> GetCreditAsync(string userId) =>
-        await SumAsync(Entries.Aggregate().Match(e => e.UserId == userId), nameof(CreditEntry.Amount))
-        - await GetChargedAsync(userId);
+    /// <summary>
+    /// What the user can still spend: credits added minus everything charged. Negative when overdrawn.
+    /// Throws until the books are open: "we don't know" must not be read as "no credit".
+    /// </summary>
+    public async Task<decimal> GetCreditAsync(string userId)
+    {
+        await RequireOpenAsync();
+        return await SumAsync(Entries.Aggregate().Match(e => e.UserId == userId), nameof(CreditEntry.Amount))
+            - await GetChargedAsync(userId);
+    }
+
+    /// <summary>
+    /// The books are open once the balances of the old escrow contract are carried over, which
+    /// is when the first scanned block is recorded. Before that every user would seem to have
+    /// no credit, and their VMs would be stopped.
+    /// </summary>
+    private async Task RequireOpenAsync()
+    {
+        if (_open) return;
+        if (await GetScannedBlockAsync() == null)
+            throw new InvalidOperationException(
+                "Credits are not known yet: the balances of the escrow contract have not been carried over. " +
+                "This needs Payment:CompanyWalletAddress and a chain that can be read.");
+        _open = true;
+    }
 
     /// <summary>Everything ever charged to the user.</summary>
     public Task<decimal> GetChargedAsync(string userId) =>
@@ -79,6 +101,7 @@ public sealed class CreditLedger
 
     public async Task<BooksCheck> CheckAsync()
     {
+        await RequireOpenAsync();
         var added = await SumsByAsync(Entries.Aggregate(),
             nameof(CreditEntry.UserId), nameof(CreditEntry.Amount));
         var charged = await SumsByAsync(Charges.Aggregate(),
