@@ -7,14 +7,16 @@ using System.Numerics;
 namespace Orchestrator.Models.Payment
 {
     /// <summary>
-    /// Everything one user owes one payee for one VM: one line of a settlement
-    /// transaction. (User, payee, VM) is unique within a transaction, which is
-    /// how the contract's payment events are matched back to charges.
+    /// Everything one payee earned from one user's VM: one line of a settlement
+    /// transaction. The company wallet pays every line, so (payee, VM) is unique
+    /// within a transaction, which is how the contract's payment events are
+    /// matched back to charges.
     /// </summary>
     [BsonIgnoreExtraElements]
     public class SettlementBatch
     {
         public string UserId { get; set; } = string.Empty;
+        /// <summary>The wallet the line is paid from: the company's. (Before credits: the user's.)</summary>
         public string UserWallet { get; set; } = string.Empty;
         public string PayeeWallet { get; set; } = string.Empty;
         public string VmId { get; set; } = string.Empty;

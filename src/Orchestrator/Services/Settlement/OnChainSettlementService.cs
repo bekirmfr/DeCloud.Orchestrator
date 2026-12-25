@@ -31,6 +31,7 @@ public class OnChainSettlementService : BackgroundService
     private readonly IBlockchainService _blockchain;
     private readonly UsageLedger _ledger;
     private readonly LedgerCheckService _ledgerCheck;
+    private readonly BooksCheckService _booksCheck;
     private readonly PaymentConfig _config;
     private readonly ILogger<OnChainSettlementService> _logger;
 
@@ -39,6 +40,7 @@ public class OnChainSettlementService : BackgroundService
         IBlockchainService blockchain,
         UsageLedger ledger,
         LedgerCheckService ledgerCheck,
+        BooksCheckService booksCheck,
         PaymentConfig config,
         ILogger<OnChainSettlementService> logger)
     {
@@ -46,6 +48,7 @@ public class OnChainSettlementService : BackgroundService
         _blockchain = blockchain;
         _ledger = ledger;
         _ledgerCheck = ledgerCheck;
+        _booksCheck = booksCheck;
         _config = config;
         _logger = logger;
     }
@@ -89,6 +92,7 @@ public class OnChainSettlementService : BackgroundService
         }
 
         await _ledgerCheck.RunAsync();
+        await _booksCheck.RunAsync();
 
         var batches = await _settlementService.GetPendingSettlementsAsync();
         var total = batches.Sum(b => b.Amount);

@@ -1,127 +1,117 @@
-﻿// src/Orchestrator/Services/Balance/BalanceService.cs
-// Balance calculation implementation - completely stateless
-
+﻿using Nethereum.Util;
 using Orchestrator.Interfaces;
 using Orchestrator.Interfaces.Blockchain;
 using Orchestrator.Models;
-using Orchestrator.Services.Settlement;
+using Orchestrator.Persistence;
 
 namespace Orchestrator.Services.Balance;
 
 /// <summary>
-/// Balance calculation service (stateless)
-/// Orchestrates data from multiple sources:
-/// - BlockchainService: on-chain balances and deposits
-/// - SettlementService: unpaid usage
-/// - UserService: wallet address lookup
-/// 
-/// NO state storage - all calculations done on-demand
+/// A user's credit: what they bought minus what they were charged. Nothing is
+/// stored here; both sides are read from the ledgers each time.
+///
+/// The credit itself needs only the database. The chain is asked just for
+/// purchases that are not final yet, which are shown but cannot be spent.
 /// </summary>
 public class BalanceService : IBalanceService
 {
     private readonly ILogger<BalanceService> _logger;
-    private readonly IBlockchainService _blockchainService;
-    private readonly ISettlementService _settlementService;
+    private readonly IBlockchainService _blockchain;
+    private readonly CreditLedger _credits;
     private readonly IUserService _userService;
+    private readonly PaymentConfig _config;
 
     public BalanceService(
         ILogger<BalanceService> logger,
-        IBlockchainService blockchainService,
-        ISettlementService settlementService,
-        IUserService userService)
+        IBlockchainService blockchain,
+        CreditLedger credits,
+        IUserService userService,
+        PaymentConfig config)
     {
         _logger = logger;
-        _blockchainService = blockchainService;
-        _settlementService = settlementService;
+        _blockchain = blockchain;
+        _credits = credits;
         _userService = userService;
+        _config = config;
     }
 
-    /// <summary>
-    /// Get complete balance information (stateless calculation)
-    /// </summary>
+    /// <inheritdoc />
     public async Task<BalanceInfo> GetBalanceInfoAsync(string userId)
     {
-        _logger.LogDebug("Calculating balance for user {UserId}", userId);
+        var user = await _userService.GetUserByIdAsync(userId)
+            ?? throw new Exception($"User {userId} not found");
 
-        // 1. Get user wallet address
-        var user = await _userService.GetUserByIdAsync(userId);
-        if (user == null)
-        {
-            throw new Exception($"User {userId} not found");
-        }
-
-        // 2. Get the on-chain escrow balance. NOTE: escrow.userBalances already
-        // reflects a deposit the moment its tx is MINED (1 conf) — it is NOT gated
-        // on requiredConfirmations.
-        var onChainBalance = await _blockchainService.GetEscrowBalanceAsync(user.WalletAddress);
-
-        // 3. Get pending deposits (mined but < requiredConfirmations).
-        var pendingDeposits = await _blockchainService.GetPendingDepositsAsync(user.WalletAddress);
-        var pendingAmount = pendingDeposits.Sum(d => d.Amount);
-
-        // Those pending deposits are ALREADY inside onChainBalance, so the truly
-        // confirmed portion is the on-chain balance minus what is still pending.
-        // Without this, the same deposit is counted in BOTH confirmed and pending,
-        // and Total = confirmed + pending double-counts it until the deposit passes
-        // requiredConfirmations and leaves the pending set.
-        var confirmedBalance = Math.Max(0m, onChainBalance - pendingAmount);
-
-        // 4. Get unpaid usage from settlement service
-        var unpaidUsage = await _settlementService.GetUnpaidUsageAsync(userId);
-
-        // 5. Calculate balances
-        var availableBalance = confirmedBalance - unpaidUsage;
-        var totalBalance = confirmedBalance + pendingAmount - unpaidUsage;
-
-        _logger.LogDebug(
-            "Balance calculated for {UserId}: Confirmed={Confirmed}, Pending={Pending}, Unpaid={Unpaid}, Available={Available}",
-            userId, confirmedBalance, pendingAmount, unpaidUsage, availableBalance);
+        var credit = await _credits.GetCreditAsync(userId);
+        var pending = await GetPendingPurchasesAsync(user.WalletAddress);
+        var pendingAmount = pending.Sum(p => p.Amount);
 
         return new BalanceInfo
         {
-            ConfirmedBalance = confirmedBalance,
+            ConfirmedBalance = credit,
             PendingDeposits = pendingAmount,
-            UnpaidUsage = unpaidUsage,
-            AvailableBalance = Math.Max(0, availableBalance), // Can't be negative
-            TotalBalance = totalBalance,
+            // Charges come straight out of the credit: nothing is owed afterwards.
+            UnpaidUsage = 0m,
+            AvailableBalance = Math.Max(0m, credit),
+            TotalBalance = credit + pendingAmount,
             TokenSymbol = "USDC",
-            PendingDepositsList = pendingDeposits
+            PendingDepositsList = pending
         };
     }
 
-    /// <summary>
-    /// Check if user has sufficient available balance
-    /// Used by BillingService before recording usage
-    /// </summary>
+    /// <inheritdoc />
     public async Task<bool> HasSufficientBalanceAsync(string userId, decimal requiredAmount)
     {
         try
         {
-            var balanceInfo = await GetBalanceInfoAsync(userId);
-            var hasSufficient = balanceInfo.AvailableBalance >= requiredAmount;
+            var available = await GetAvailableBalanceAsync(userId);
+            if (available >= requiredAmount) return true;
 
-            if (!hasSufficient)
-            {
-                _logger.LogWarning(
-                    "Insufficient balance for user {UserId}: available={Available}, required={Required}",
-                    userId, balanceInfo.AvailableBalance, requiredAmount);
-            }
-
-            return hasSufficient;
+            _logger.LogWarning(
+                "Insufficient credit for user {UserId}: available={Available}, required={Required}",
+                userId, available, requiredAmount);
+            return false;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to check balance for user {UserId}", userId);
+            _logger.LogError(ex, "Failed to check the credit of user {UserId}", userId);
             return false;
         }
     }
 
+    /// <inheritdoc />
+    public async Task<decimal> GetAvailableBalanceAsync(string userId) =>
+        Math.Max(0m, await _credits.GetCreditAsync(userId));
+
     /// <summary>
-    /// Get available balance only (shortcut)
+    /// Purchases of this wallet in blocks that are not final yet. Only for
+    /// display, so a chain that cannot be read shows none instead of failing.
     /// </summary>
-    public async Task<decimal> GetAvailableBalanceAsync(string userId)
+    private async Task<List<PendingDepositInfo>> GetPendingPurchasesAsync(string wallet)
     {
-        var balanceInfo = await GetBalanceInfoAsync(userId);
-        return balanceInfo.AvailableBalance;
+        if (!_config.CompanyWalletAddress.IsValidEthereumAddressHexFormat()) return [];
+
+        try
+        {
+            var current = await _blockchain.GetCurrentBlockAsync();
+            var final = Math.Max(0, current - _config.RequiredConfirmations);
+            if (final >= current) return [];
+
+            return (await _blockchain.GetCreditPurchasesAsync(final + 1, current))
+                .Where(t => t.From.Equals(wallet, StringComparison.OrdinalIgnoreCase))
+                .Select(t => new PendingDepositInfo
+                {
+                    TxHash = t.TxHash,
+                    Amount = t.Amount,
+                    Confirmations = (int)(current - t.BlockNumber),
+                    RequiredConfirmations = _config.RequiredConfirmations,
+                    CreatedAt = DateTime.UtcNow // a Transfer record carries no time
+                })
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not read purchases that are not final yet for {Wallet}", wallet);
+            return [];
+        }
     }
 }

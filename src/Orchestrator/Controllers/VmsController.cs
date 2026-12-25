@@ -188,7 +188,7 @@ public class VmsController : ControllerBase
         {
             return BadRequest(ApiResponse<bool>.Fail(
                 "INSUFFICIENT_BALANCE",
-                $"Your balance must cover at least one hour of this VM ({vm.BillingInfo.HourlyRateCrypto:0.####} USDC). Deposit funds to start it."));
+                $"Your credit must cover at least one hour of this VM ({vm.BillingInfo.HourlyRateCrypto:0.####} USDC). Buy credits to start it."));
         }
 
         var success = await _vmService.PerformVmActionAsync(vmId, request.Action, userId);

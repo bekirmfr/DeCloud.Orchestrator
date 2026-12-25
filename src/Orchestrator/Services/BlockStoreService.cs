@@ -1,3 +1,4 @@
+using Orchestrator.Interfaces.VmScheduling;
 using Orchestrator.Models;
 using Orchestrator.Persistence;
 using Orchestrator.Services;
@@ -5,6 +6,7 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using DeCloud.Shared.Json;
 using DeCloud.Shared.Models;
 
@@ -180,15 +182,40 @@ public class BlockStoreStats
 // Interface
 // ════════════════════════════════════════════════════════════════════════════
 
+/// <summary>
+/// What every block store needs to decide by itself which copies it keeps.
+/// </summary>
+/// <param name="PeerIds">
+/// The libp2p identities issued to the BlockStore and DHT VMs of all registered nodes, also
+/// of those that are offline now. Block stores connect to nobody else.
+/// </param>
+/// <param name="Stores">The block stores among them.</param>
+/// <param name="Vms">
+/// The VMs that have copies. One that is missing here is not necessarily deleted: see
+/// <see cref="IBlockStoreService.GetDeletedVmsAsync"/>.
+/// </param>
+public record BlockStoreGuests(List<string> PeerIds, List<GuestStore> Stores, List<GuestVm> Vms);
+
+/// <param name="Owner">Stores with the same number belong to the same wallet.</param>
+/// <param name="Place">Stores with the same number are in the same place, see <see cref="GuestVm.Places"/>.</param>
+public record GuestStore(string PeerId, int Owner, int Place);
+
+/// <param name="Host">The block store on the node that the VM was given to. No other one speaks for it.</param>
+/// <param name="Places">
+/// Where the customer's location rules allow copies; null without such rules. Empty: nowhere.
+/// </param>
+public record GuestVm(
+    string VmId, string Host, int Copies,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<int>? Places);
+
 public interface IBlockStoreService
 {
     Task<List<string>> GetBootstrapPeersAsync(string? excludeNodeId = null);
 
-    /// <summary>
-    /// The libp2p identities issued to the BlockStore and DHT VMs of all registered nodes,
-    /// also of those that are offline now. Block stores connect to nobody else.
-    /// </summary>
-    Task<List<string>> GetGuestListAsync();
+    Task<BlockStoreGuests> GetGuestsAsync();
+
+    /// <summary>Those of the given VMs that were deleted. An unknown VM is not among them.</summary>
+    Task<List<string>> GetDeletedVmsAsync(IEnumerable<string> vmIds);
 
     // CID index (secondary index — DHT is primary source of truth)
     void IndexCids(string nodeId, IEnumerable<string> cids);
@@ -226,6 +253,7 @@ public interface IBlockStoreService
 public class BlockStoreService : IBlockStoreService
 {
     private readonly DataStore _dataStore;
+    private readonly IConstraintEvaluator _constraintEvaluator;
     private readonly ILogger<BlockStoreService> _logger;
 
     // Secondary CID index: CID → set of nodeIds claiming to have it.
@@ -239,9 +267,11 @@ public class BlockStoreService : IBlockStoreService
     // LazysyncManager reads from the DataStore directly.
     private readonly ConcurrentDictionary<string, ManifestRecord> _manifestCache = new();
 
-    public BlockStoreService(DataStore dataStore, ILogger<BlockStoreService> logger)
+    public BlockStoreService(
+        DataStore dataStore, IConstraintEvaluator constraintEvaluator, ILogger<BlockStoreService> logger)
     {
         _dataStore = dataStore;
+        _constraintEvaluator = constraintEvaluator;
         _logger = logger;
     }
 
@@ -255,11 +285,49 @@ public class BlockStoreService : IBlockStoreService
         return CollectBootstrapPeers(nodes, excludeNodeId);
     }
 
-    public async Task<List<string>> GetGuestListAsync() =>
-        (await _dataStore.GetAllNodesAsync())
-            .SelectMany(n => new[] { IssuedPeerId(n, SystemVmRole.BlockStore), IssuedPeerId(n, SystemVmRole.Dht) })
-            .OfType<string>()
-            .ToList();
+    public async Task<BlockStoreGuests> GetGuestsAsync()
+    {
+        var nodes = await _dataStore.GetAllNodesAsync();
+        var stores = new List<GuestStore>();
+        var peerIds = new List<string>();
+        var storeOf = new Dictionary<string, string>(); // node → its block store
+        var owners = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var places = new Dictionary<string, (int Number, Node Example)>();
+
+        foreach (var node in nodes)
+        {
+            if (IssuedPeerId(node, SystemVmRole.Dht) is { } dht) peerIds.Add(dht);
+            if (IssuedPeerId(node, SystemVmRole.BlockStore) is not { } store) continue;
+            peerIds.Add(store);
+            storeOf[node.Id] = store;
+
+            // Without a wallet nobody can say who else has the same owner.
+            var wallet = string.IsNullOrEmpty(node.WalletAddress) ? node.Id : node.WalletAddress;
+            owners.TryAdd(wallet, owners.Count);
+            // Everything a location rule can ask for.
+            var place = JsonSerializer.Serialize(node.Locality);
+            places.TryAdd(place, (places.Count, node));
+            stores.Add(new GuestStore(store, owners[wallet], places[place].Number));
+        }
+
+        var vms = new List<GuestVm>();
+        foreach (var vm in await _dataStore.GetVmsWithCopiesAsync())
+        {
+            if (vm.NodeId == null || !storeOf.TryGetValue(vm.NodeId, out var host)) continue;
+            var rules = (vm.Spec.Constraints ?? [])
+                .Where(c => ConstraintTargets.Node.IsLocation(c.Target))
+                .ToList();
+            vms.Add(new GuestVm(vm.Id, host, vm.Spec.ReplicationFactor, rules.Count == 0
+                ? null
+                : places.Values
+                    .Where(p => rules.All(r => _constraintEvaluator.Evaluate(r, p.Example).Passed))
+                    .Select(p => p.Number)
+                    .ToList()));
+        }
+        return new BlockStoreGuests(peerIds, stores, vms);
+    }
+
+    public Task<List<string>> GetDeletedVmsAsync(IEnumerable<string> vmIds) => _dataStore.GetDeletedVmsAsync(vmIds);
 
     /// <summary>The libp2p identity issued to a node's BlockStore or DHT VM, null if none is.</summary>
     public static string? IssuedPeerId(Node node, SystemVmRole role)

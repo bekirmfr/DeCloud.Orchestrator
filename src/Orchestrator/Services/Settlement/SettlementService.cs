@@ -15,7 +15,7 @@ public class SettlementService : ISettlementService
 {
     private readonly ILogger<SettlementService> _logger;
     private readonly DataStore _dataStore;
-    private readonly IUserService _userService;
+    private readonly PaymentConfig _config;
     private readonly IWalletBlocklistService _blocklist;
     private readonly IBlockchainService _blockchain;
     private readonly UsageLedger _ledger;
@@ -23,14 +23,14 @@ public class SettlementService : ISettlementService
     public SettlementService(
         ILogger<SettlementService> logger,
         DataStore dataStore,
-        IUserService userService,
+        PaymentConfig config,
         IWalletBlocklistService blocklist,
         IBlockchainService blockchain,
         UsageLedger ledger)
     {
         _logger = logger;
         _dataStore = dataStore;
-        _userService = userService;
+        _config = config;
         _blocklist = blocklist;
         _blockchain = blockchain;
         _ledger = ledger;
@@ -172,40 +172,36 @@ public class SettlementService : ISettlementService
         foreach (var wallet in owed.Where(c => !IsOwedToNode(c)).Select(c => c.PayeeWallet ?? "").Distinct())
             authorWallets[wallet] = await PayableWalletAsync(wallet, "template author");
 
-        var batches = new List<SettlementBatch>();
+        // The company pays: users paid for their credits before, and payees are
+        // paid from the company's own balance in the contract. A line the balance
+        // does not cover would be skipped by the contract, so ask only for what
+        // is there, oldest first; the rest stays owed.
+        if (!_config.CompanyWalletAddress.IsValidEthereumAddressHexFormat())
+        {
+            _logger.LogError("Payment:CompanyWalletAddress is not set: nobody can be paid out");
+            return [];
+        }
+        var payer = _config.CompanyWalletAddress.ConvertToEthereumChecksumAddress();
+        var available = await _blockchain.GetEscrowBalanceAsync(payer);
 
+        var batches = new List<SettlementBatch>();
         foreach (var ofUser in owed.GroupBy(c => c.UserId))
         {
-            var payable = ofUser
-                .Select(c => (Charge: c, Payee: IsOwedToNode(c) ? nodeWallets[c.NodeId] : authorWallets[c.PayeeWallet ?? ""]))
-                .Where(x => x.Payee != null)
-                .ToList();
-            if (payable.Count == 0) continue;
-
-            var user = await _userService.GetUserByIdAsync(ofUser.Key);
-            if (user == null)
+            var covered = new List<(UsageRecord Charge, string Payee)>();
+            foreach (var charge in ofUser)
             {
-                _logger.LogWarning("Not settling the charges of user {UserId}: not found", ofUser.Key);
-                continue;
-            }
-
-            // The contract skips a line the balance does not cover. Ask only for
-            // what is there, oldest first; the rest stays owed.
-            var available = await _blockchain.GetEscrowBalanceAsync(user.WalletAddress);
-            var covered = new List<(UsageRecord Charge, string? Payee)>();
-            foreach (var item in payable)
-            {
-                if (item.Charge.TotalCost > available) continue;
-                available -= item.Charge.TotalCost;
-                covered.Add(item);
+                var payee = IsOwedToNode(charge) ? nodeWallets[charge.NodeId] : authorWallets[charge.PayeeWallet ?? ""];
+                if (payee == null || charge.TotalCost > available) continue;
+                available -= charge.TotalCost;
+                covered.Add((charge, payee));
             }
 
             batches.AddRange(covered
-                .GroupBy(x => (Payee: x.Payee!, x.Charge.VmId))
+                .GroupBy(x => (x.Payee, x.Charge.VmId))
                 .Select(g => new SettlementBatch
                 {
-                    UserId = user.Id,
-                    UserWallet = user.WalletAddress,
+                    UserId = ofUser.Key,
+                    UserWallet = payer,
                     PayeeWallet = g.Key.Payee,
                     VmId = g.Key.VmId,
                     UsageRecordIds = g.Select(x => x.Charge.Id).ToList(),

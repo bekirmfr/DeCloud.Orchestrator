@@ -58,78 +58,6 @@ public class BlockchainService : IBlockchainService
     }
 
     /// <summary>
-    /// Get pending deposits from blockchain events
-    /// Queries Deposited events from recent blocks and filters by confirmations
-    /// </summary>
-    public async Task<List<PendingDepositInfo>> GetPendingDepositsAsync(
-        string walletAddress,
-        int lookbackBlocks = 100)
-    {
-        int requiredConfirmations = _config.RequiredConfirmations;
-        try
-        {
-            var currentBlock = await GetCurrentBlockAsync();
-            var fromBlock = Math.Max(0, currentBlock - lookbackBlocks);
-
-            _logger.LogDebug(
-                "Querying pending deposits for {Wallet} from block {From} to {To}",
-                walletAddress[..10] + "...", fromBlock, currentBlock);
-
-            // Get Deposited events from escrow contract
-            var depositEvent = _web3.Eth.GetEvent<DepositedEventDTO>(_config.EscrowContractAddress);
-            var filter = depositEvent.CreateFilterInput(
-                new BlockParameter((ulong)fromBlock),
-                new BlockParameter((ulong)currentBlock));
-
-            var events = await depositEvent.GetAllChangesAsync(filter);
-
-            // Filter for this wallet and unconfirmed deposits
-            var pendingDeposits = new List<PendingDepositInfo>();
-
-            foreach (var evt in events)
-            {
-                // Skip if not for this wallet
-                if (!evt.Event.User.Equals(walletAddress, StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                var blockNumber = (long)evt.Log.BlockNumber.Value;
-                var confirmations = (int)(currentBlock - blockNumber);
-
-                // Only include if still pending (< required confirmations)
-                if (confirmations < requiredConfirmations)
-                {
-                    var amount = Web3.Convert.FromWei(evt.Event.Amount, 6);
-
-                    pendingDeposits.Add(new PendingDepositInfo
-                    {
-                        TxHash = evt.Log.TransactionHash,
-                        Amount = amount,
-                        Confirmations = confirmations,
-                        RequiredConfirmations = requiredConfirmations,
-                        CreatedAt = DateTime.UtcNow // v3 Deposited event has no timestamp field
-                    });
-
-                    _logger.LogDebug(
-                        "Pending deposit: {Amount} USDC, {Confirmations}/{Required} confirmations",
-                        amount, confirmations, requiredConfirmations);
-                }
-            }
-
-            _logger.LogInformation(
-                "Found {Count} pending deposits for {Wallet}",
-                pendingDeposits.Count, walletAddress[..10] + "...");
-
-            return pendingDeposits;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to query pending deposits for {Wallet}", walletAddress);
-            // Return empty list rather than throwing - pending deposits are non-critical
-            return new List<PendingDepositInfo>();
-        }
-    }
-
-    /// <summary>
     /// Get current block number
     /// </summary>
     public async Task<long> GetCurrentBlockAsync()
@@ -144,6 +72,23 @@ public class BlockchainService : IBlockchainService
             _logger.LogError(ex, "Failed to get current block number");
             throw new Exception($"Failed to get current block: {ex.Message}", ex);
         }
+    }
+
+    /// <inheritdoc />
+    public async Task<List<UsdcTransfer>> GetCreditPurchasesAsync(long fromBlock, long toBlock)
+    {
+        var transfers = _web3.Eth.GetEvent<UsdcTransferEventDTO>(_config.UsdcTokenAddress);
+        var filter = transfers.CreateFilterInput<string?, string>(
+            null, _config.CompanyWalletAddress,
+            new BlockParameter((ulong)fromBlock), new BlockParameter((ulong)toBlock));
+
+        return (await transfers.GetAllChangesAsync(filter))
+            .Where(t => !t.Log.Removed)
+            .OrderBy(t => (long)t.Log.BlockNumber.Value).ThenBy(t => (long)t.Log.LogIndex.Value)
+            .Select(t => new UsdcTransfer(
+                t.Log.TransactionHash, (long)t.Log.LogIndex.Value, (long)t.Log.BlockNumber.Value,
+                t.Event.From, Web3.Convert.FromWei(t.Event.Value, 6)))
+            .ToList();
     }
 
     // Last fee read from the contract. It changes only when the owner changes it,
@@ -286,18 +231,16 @@ public class BlockchainService : IBlockchainService
     }
 }
 
-/// <summary>
-/// Event DTO for Deposited event from smart contract
-/// </summary>
-[Event("Deposited")]
-public class DepositedEventDTO : IEventDTO
+/// <summary>The token's own record of a transfer.</summary>
+[Event("Transfer")]
+public class UsdcTransferEventDTO : IEventDTO
 {
-    [Parameter("address", "user", 1, true)]
-    public string User { get; set; } = string.Empty;
+    [Parameter("address", "from", 1, true)]
+    public string From { get; set; } = string.Empty;
 
-    [Parameter("uint256", "amount", 2, false)]
-    public BigInteger Amount { get; set; }
+    [Parameter("address", "to", 2, true)]
+    public string To { get; set; } = string.Empty;
 
-    [Parameter("uint256", "newBalance", 3, false)]
-    public BigInteger NewBalance { get; set; }
+    [Parameter("uint256", "value", 3, false)]
+    public BigInteger Value { get; set; }
 }

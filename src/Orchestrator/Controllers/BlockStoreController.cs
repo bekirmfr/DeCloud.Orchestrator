@@ -17,7 +17,8 @@ namespace Orchestrator.Controllers;
 ///
 /// Endpoints:
 ///   POST /api/blockstore/join      — register peer ID, get bootstrap peers (REAL)
-///   GET  /api/blockstore/guests  — whom block stores may connect to
+///   GET  /api/blockstore/guests  — whom block stores may connect to, and what they keep
+///   POST /api/blockstore/deleted-vms — which of these VMs were deleted
 ///   POST /api/blockstore/announce  — batch announce/withdraw CIDs (REAL)
 ///   GET  /api/blockstore/locate/{cid}  — find nodes with a block (STUB — Phase D: DHT query)
 ///   POST /api/blockstore/manifest      — register VM manifest from lazysync (STUB — Phase D)
@@ -212,26 +213,46 @@ public class BlockStoreController : ControllerBase
     // ════════════════════════════════════════════════════════════════════════
 
     /// <summary>
-    /// Tells a block store whom it may connect to: the identities issued to all BlockStore
-    /// and DHT VMs. Same proof as for joining.
+    /// Tells a block store whom it may connect to, which VMs have copies, on which node each
+    /// of them runs and where its copies may be. Same proof as for joining.
     /// </summary>
     [HttpGet("guests")]
     public async Task<IActionResult> Guests(
         [FromQuery] string? nodeId,
         [FromQuery] string? vmId,
-        [FromHeader(Name = "X-BlockStore-Token")] string? token)
+        [FromHeader(Name = "X-BlockStore-Token")] string? token) =>
+        await IsBlockStoreAsync(nodeId, vmId, token)
+            ? Ok(await _blockStoreService.GetGuestsAsync())
+            : Unauthorized();
+
+    // ════════════════════════════════════════════════════════════════════════
+    // POST /api/blockstore/deleted-vms
+    // ════════════════════════════════════════════════════════════════════════
+
+    /// <summary>
+    /// A block store holds blocks of VMs that are missing from the guest list, and asks which
+    /// of them were deleted. It must not delete copies only because a VM is not listed.
+    /// </summary>
+    [HttpPost("deleted-vms")]
+    public async Task<IActionResult> DeletedVms(
+        [FromQuery] string? nodeId,
+        [FromQuery] string? vmId,
+        [FromBody] List<string> vmIds,
+        [FromHeader(Name = "X-BlockStore-Token")] string? token) =>
+        await IsBlockStoreAsync(nodeId, vmId, token)
+            ? Ok(new { vmIds = await _blockStoreService.GetDeletedVmsAsync(vmIds) })
+            : Unauthorized();
+
+    /// <summary>One answer for every reason, so nobody learns which nodes exist.</summary>
+    private async Task<bool> IsBlockStoreAsync(string? nodeId, string? vmId, string? token)
     {
         var secret = string.IsNullOrEmpty(nodeId)
             ? null
             : (await _dataStore.GetNodeAsync(nodeId))?.SystemVmObligations
                 .FirstOrDefault(o => o.Role == SystemVmRole.BlockStore)?.AuthToken;
 
-        // One answer for every reason, so nobody learns which nodes exist.
-        if (string.IsNullOrEmpty(token) || string.IsNullOrEmpty(secret) ||
-            !BlockStoreService.VerifyJoinToken(token, secret, nodeId!, vmId ?? string.Empty))
-            return Unauthorized();
-
-        return Ok(new { peerIds = await _blockStoreService.GetGuestListAsync() });
+        return !string.IsNullOrEmpty(token) && !string.IsNullOrEmpty(secret) &&
+            BlockStoreService.VerifyJoinToken(token, secret, nodeId!, vmId ?? string.Empty);
     }
 
     // ════════════════════════════════════════════════════════════════════════

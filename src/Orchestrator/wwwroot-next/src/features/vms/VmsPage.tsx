@@ -51,7 +51,7 @@ function VmName({ vm }: { vm: VmSummary }) {
       )}
       {stops && (
         <span style={{ marginLeft: 8, fontSize: "var(--text-xs)", color: "var(--warning)" }}>
-          balance ran out, stops {stops}
+          credit ran out, stopping since {stops}
         </span>
       )}
     </>

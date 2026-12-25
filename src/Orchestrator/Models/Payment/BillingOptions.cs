@@ -20,6 +20,12 @@ public sealed class BillingOptions
     /// </summary>
     public TimeSpan MinimumPeriod { get; set; } = TimeSpan.FromMinutes(1);
 
-    /// <summary>How long a VM keeps running, unpaid, after its owner's balance ran out.</summary>
-    public TimeSpan UnpaidGracePeriod { get; set; } = TimeSpan.FromHours(24);
+    /// <summary>
+    /// The owner of a running VM is warned once when their credit lasts less
+    /// than this at the current usage. At zero the VM is stopped; its disk stays.
+    /// </summary>
+    public TimeSpan LowCreditWarning { get; set; } = TimeSpan.FromHours(24);
+
+    /// <summary>How often the chain is read for new credit purchases.</summary>
+    public TimeSpan PurchaseScanInterval { get; set; } = TimeSpan.FromSeconds(30);
 }
