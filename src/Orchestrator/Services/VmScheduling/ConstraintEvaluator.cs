@@ -595,6 +595,9 @@ public class ConstraintEvaluator : IConstraintEvaluator
             return value;
         if (value is IEnumerable<string>)
             return value;
+        // What Constraint.NormalizeValue makes of a JSON array, and what MongoDB reads back.
+        if (value is IEnumerable<object?> list && list.All(x => x is string))
+            return list.Cast<string>().ToList();
 
         // System.Text.Json
         if (value is JsonElement je)

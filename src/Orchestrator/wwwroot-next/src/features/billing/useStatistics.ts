@@ -122,7 +122,7 @@ export function formatUsdc(n: number): string {
   return Math.abs(n) >= 0.01 ? n.toFixed(2) : String(Number(n.toFixed(6)));
 }
 
-/** One on-chain transaction: what it took from the deposit, or paid out after the platform fee. */
+/** One on-chain payout transaction: the charges it covered, or what it paid out after the platform fee. */
 export interface TransactionRow {
   txHash: string; sentAt?: string | null; lastChargeAt: string;
   total: number; platformFee: number; resources: CostSplit; templateFees: number; unspecified: number;

@@ -14,7 +14,11 @@
 #   ORCHESTRATOR_ADDRESS  address authorized to settle on the escrow (required)
 #   OUT_FILE              where to write the result (default ./deployed.env)
 #
-# Output: OUT_FILE with ESCROW_ADDRESS, USDC_ADDRESS, CHAIN_ID, in KEY=value form.
+# The deployer also plays the company wallet: customers buy credits by sending
+# USDC to it, and it keeps a float in the escrow that payouts are taken from.
+#
+# Output: OUT_FILE with ESCROW_ADDRESS, USDC_ADDRESS, COMPANY_WALLET_ADDRESS,
+#         CHAIN_ID, in KEY=value form.
 # Needs: forge, cast (Foundry), git.
 # =============================================================================
 set -euo pipefail
@@ -65,9 +69,19 @@ USDC_ADDRESS="$(deploy src/MockUSDC.sol:MockUSDC)"
 ESCROW_ADDRESS="$(deploy ../../contracts/DeCloudEscrow.sol:DeCloudEscrow "$USDC_ADDRESS" "$ORCHESTRATOR_ADDRESS")"
 [ -n "$ESCROW_ADDRESS" ] || { echo "deploy.sh: DeCloudEscrow deployment failed" >&2; exit 1; }
 
+# ── 4. The company wallet's float: 1,000,000 test USDC in the escrow ─────────
+FLOAT=1000000000000
+send() {  # <contract> <signature> [args...]
+    cast send "$@" --rpc-url "$RPC_URL" --private-key "$DEPLOYER_PRIVATE_KEY" >/dev/null
+}
+send "$USDC_ADDRESS" "faucet(address,uint256)" "$DEPLOYER_ADDRESS" "$FLOAT"
+send "$USDC_ADDRESS" "approve(address,uint256)" "$ESCROW_ADDRESS" "$FLOAT"
+send "$ESCROW_ADDRESS" "deposit(uint256)" "$FLOAT"
+
 cat > "$OUT_FILE" <<EOF
 CHAIN_ID=$CHAIN_ID
 USDC_ADDRESS=$USDC_ADDRESS
 ESCROW_ADDRESS=$ESCROW_ADDRESS
+COMPANY_WALLET_ADDRESS=$DEPLOYER_ADDRESS
 EOF
 echo "deploy.sh: MockUSDC=$USDC_ADDRESS DeCloudEscrow=$ESCROW_ADDRESS (chain $CHAIN_ID) -> $OUT_FILE"

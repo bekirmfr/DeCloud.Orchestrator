@@ -21,7 +21,7 @@ export interface UsageSummary {
 }
 
 export interface BalanceResponse {
-  /** Available = confirmed − unpaid. What can actually be spent now. */
+  /** Credits that can be spent now: bought minus used. */
   balance: number;
   confirmedBalance: number;
   pendingDeposits: number;
@@ -77,6 +77,8 @@ export const LOW_RUNWAY_DAYS = 3;
 // (Slice 2) will use the addresses to build the ethers txs.
 export interface DepositInfoResponse {
   escrowContractAddress: string;
+  /** Where USDC is sent to buy credits. Empty when credits cannot be bought. */
+  companyWalletAddress: string;
   usdcTokenAddress: string;
   chainId: string;
   chainName: string;

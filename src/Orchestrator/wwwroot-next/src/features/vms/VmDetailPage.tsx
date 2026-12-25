@@ -213,12 +213,12 @@ export function VmDetailPage() {
 
       {stopTime && (
         <p role="alert" style={{ color: "var(--warning)", fontSize: "var(--text-sm)" }}>
-          Your balance has run out. This VM will be stopped on {stopTime} unless you <Link to="/wallet">deposit funds</Link>.
+          Your credit has run out. This VM is being stopped (since {stopTime}). <Link to="/wallet">Buy credits</Link> to start it again.
         </p>
       )}
       {wasStoppedUnpaid(vm.status, vm.stoppedAt, vm.billingInfo?.unpaidStopAt) && (
         <p style={{ color: "var(--warning)", fontSize: "var(--text-sm)" }}>
-          Stopped because your balance ran out. The disk is kept: <Link to="/wallet">deposit funds</Link>, then start it again.
+          Stopped because your credit ran out. The disk is kept: <Link to="/wallet">buy credits</Link>, then start it again.
         </p>
       )}
       {vm.statusMessage && !stopTime && (

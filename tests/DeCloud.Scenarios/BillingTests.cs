@@ -18,7 +18,7 @@ public sealed class BillingTests
     [Fact]
     public async Task A_running_vm_is_billed_for_all_of_its_time()
     {
-        var tenant = await Tenant.ReadyWithDepositAsync(_stack, 25m);
+        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
         var vmId = await tenant.CreateSmallVmAsync();
         await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
         var runningSeen = DateTime.UtcNow;
@@ -43,8 +43,10 @@ public sealed class BillingTests
         Assert.True(billed >= elapsed - TimeSpan.FromSeconds(20),
             $"billed {billed.TotalSeconds:0}s of about {elapsed.TotalSeconds:0}s running: time was dropped");
 
-        // The charge comes off the tenant's balance.
-        Assert.True(await tenant.GetBalanceAsync() < 25m, "balance did not go down");
+        // The charge comes off the tenant's credit.
+        Assert.True(await tenant.GetBalanceAsync() < 25m, "credit did not go down");
+        // 25 USDC lasts this VM for weeks: no warning.
+        Assert.Null(BillingTime((await tenant.GetVmAsync(vmId)).GetProperty("vm"), "lowCreditWarnedAt"));
 
         await tenant.DeleteVmAsync(vmId);
     }
@@ -59,7 +61,7 @@ public sealed class BillingTests
         // 1 MB each, at Pricing:DefaultReplicationPerMbPerHour in appsettings.json.
         const decimal perHour = 2000 * copies * 0.000001m;
 
-        var tenant = await Tenant.ReadyWithDepositAsync(_stack, 25m);
+        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
         // Big enough that a charge is made on every billing cycle.
         var vmId = await tenant.CreateVmAsync(cpuCores: 4, memoryGb: 4, replicationFactor: copies);
         var vm = await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
@@ -95,7 +97,7 @@ public sealed class BillingTests
 
         // On the chain: the host was paid for running the VM, the other node for the copies.
         var hostWallet = await tenant.GetNodeWalletAsync(vm.GetProperty("nodeId").GetString()!);
-        var paid = await _stack.GetPaymentsAsync(tenant.Address);
+        var paid = await _stack.GetPaymentsAsync(vmId);
         Assert.Equal(2, paid.Count);
         var holder = paid.Keys.Single(w => !w.Equals(hostWallet, StringComparison.OrdinalIgnoreCase));
         Assert.Equal(CutPerSettlement(compute), paid[paid.Keys.Single(w => w != holder)]);
@@ -108,43 +110,57 @@ public sealed class BillingTests
     }
 
     [Fact]
-    public async Task A_vm_nobody_pays_for_is_stopped_after_a_warning_and_starts_again_after_a_deposit()
+    public async Task A_vm_is_warned_about_when_credit_gets_low_stopped_at_zero_and_starts_again_after_buying_credits()
     {
-        var tenant = await Tenant.ReadyWithDepositAsync(_stack, 25m);
+        // Credit for about a minute of this VM. The stack warns when less than an hour
+        // is left (Billing__LowCreditWarning in dev/compose.yml), so at the first charge.
+        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 0.0005m);
         var vmId = await tenant.CreateVmAsync(cpuCores: 4, memoryGb: 4);
         await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
-        await tenant.SendWithdrawAllAsync();
 
-        // The warning: the VM still runs, and says until when.
-        DateTime? stopAt = null;
-        await Stack.Eventually("the unpaid warning", TimeSpan.FromMinutes(1), async () =>
-            (stopAt = UnpaidStopAt((await tenant.GetVmAsync(vmId)).GetProperty("vm"))) != null);
+        // The warning: the VM still runs.
+        DateTime? warnedAt = null;
+        await Stack.Eventually("the low credit warning", TimeSpan.FromMinutes(1), async () =>
+        {
+            var vm = (await tenant.GetVmAsync(vmId)).GetProperty("vm");
+            warnedAt = BillingTime(vm, "lowCreditWarnedAt");
+            Assert.Null(BillingTime(vm, "unpaidStopAt"));
+            return warnedAt != null;
+        });
         await tenant.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.Zero);
 
-        // Stopped, but not before the time that was promised. After it, the node picks up
-        // the stop with one heartbeat (every 20 s) and reports the VM shut off with a later one.
-        var stopped = await tenant.WaitForVmAsync(
-            vmId, VmStatus.Stopped, stopAt!.Value - DateTime.UtcNow + TimeSpan.FromMinutes(1));
-        Assert.True(stopped.GetProperty("stoppedAt").GetDateTime() >= stopAt, "stopped before the deadline");
+        // Stopped once the credit is used up, and not before. The node picks up the stop
+        // with one heartbeat (every 20 s) and reports the VM shut off with a later one.
+        var stopped = await tenant.WaitForVmAsync(vmId, VmStatus.Stopped, TimeSpan.FromMinutes(5));
+        var stopAt = BillingTime(stopped, "unpaidStopAt");
+        Assert.NotNull(stopAt);
+        Assert.True(stopAt > warnedAt, "stopped without a warning first");
+        var left = await tenant.GetBalanceAsync();
+        Assert.InRange(left, 0m, 0.0002m); // less than one more charge
+        Assert.Equal(0.0005m - left, (await tenant.GetUsageAsync(vmId)).Sum(u => u.GetProperty("cost").GetDecimal()));
 
         // Auto-resume looks every 30 s for VMs that should be running: not this one.
         await Task.Delay(TimeSpan.FromSeconds(45));
         await tenant.WaitForVmAsync(vmId, VmStatus.Stopped, TimeSpan.Zero);
 
-        // No start without money.
+        // No start without credit.
         var refused = await tenant.TryStartVmAsync(vmId);
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, refused.StatusCode);
         Assert.Contains("INSUFFICIENT_BALANCE", await refused.Content.ReadAsStringAsync());
 
-        // After a deposit it starts, stays, and is paid for again; the unpaid time is not billed.
-        await tenant.DepositAsync(5m);
-        await Stack.Eventually("the deposit", TimeSpan.FromSeconds(30), async () => await tenant.GetBalanceAsync() > 4m);
+        // With new credits it starts, stays, and is paid for again; the stopped time is not billed.
+        await tenant.BuyCreditsAsync(5m);
+        await Stack.Eventually("the credits", TimeSpan.FromSeconds(30), async () => await tenant.GetBalanceAsync() > 4m);
         var restartedAt = DateTime.UtcNow;
         await Tenant.ReadAsync(await tenant.TryStartVmAsync(vmId), "start VM");
         await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
         await Stack.Eventually("a charge after the restart", TimeSpan.FromMinutes(1), async () =>
             (await tenant.GetUsageAsync(vmId)).Any(u => u.GetProperty("createdAt").GetDateTime() > restartedAt));
-        Assert.Null(UnpaidStopAt((await tenant.GetVmAsync(vmId)).GetProperty("vm")));
+        await Stack.Eventually("both notices to be gone", TimeSpan.FromSeconds(30), async () =>
+        {
+            var vm = (await tenant.GetVmAsync(vmId)).GetProperty("vm");
+            return BillingTime(vm, "unpaidStopAt") == null && BillingTime(vm, "lowCreditWarnedAt") == null;
+        });
 
         var billed = (await tenant.GetUsageAsync(vmId))
             .Where(u => u.GetProperty("createdAt").GetDateTime() > stopAt)
@@ -152,12 +168,12 @@ public sealed class BillingTests
         Assert.True(billed <= DateTime.UtcNow - restartedAt, $"billed {billed} for time nobody should pay for");
 
         await tenant.DeleteVmAsync(vmId);
-
-        static DateTime? UnpaidStopAt(JsonElement vm) =>
-            vm.GetProperty("billingInfo").TryGetProperty("unpaidStopAt", out var at) && at.ValueKind == JsonValueKind.String
-                ? at.GetDateTime()
-                : null;
     }
+
+    private static DateTime? BillingTime(JsonElement vm, string name) =>
+        vm.GetProperty("billingInfo").TryGetProperty(name, out var at) && at.ValueKind == JsonValueKind.String
+            ? at.GetDateTime()
+            : null;
 
     private static decimal Replication(JsonElement charge) =>
         charge.GetProperty("split").GetProperty("replication").GetDecimal();

@@ -592,6 +592,34 @@ public class DataStore
     }
 
     /// <summary>
+    /// The VMs that have copies on other nodes, stopped ones included: those are not kept in memory.
+    /// </summary>
+    public async Task<List<VirtualMachine>> GetVmsWithCopiesAsync()
+    {
+        if (!_useMongoDB)
+            return ActiveVMs.Values
+                .Where(vm => vm.Spec.ReplicationFactor > 0 && vm.Status != VmStatus.Deleted)
+                .ToList();
+
+        return await VmsCollection!
+            .Find(vm => vm.Spec.ReplicationFactor > 0 && vm.Status != VmStatus.Deleted)
+            .ToListAsync();
+    }
+
+    /// <summary>Those of the given VMs that were deleted. An unknown VM is not among them.</summary>
+    public async Task<List<string>> GetDeletedVmsAsync(IEnumerable<string> vmIds)
+    {
+        var ids = vmIds.Distinct().ToList();
+        if (!_useMongoDB)
+            return ids.Where(id => ActiveVMs.TryGetValue(id, out var vm) && vm.Status == VmStatus.Deleted).ToList();
+
+        return await VmsCollection!
+            .Find(vm => ids.Contains(vm.Id) && vm.Status == VmStatus.Deleted)
+            .Project(vm => vm.Id)
+            .ToListAsync();
+    }
+
+    /// <summary>
     /// Get all active VMs - returns in-memory collection (fast)
     /// </summary>
     public IEnumerable<VirtualMachine> GetActiveVMs()

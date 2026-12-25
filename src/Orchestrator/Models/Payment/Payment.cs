@@ -107,6 +107,13 @@ public class PaymentConfig
     public string RpcUrl { get; set; } = "https://rpc-amoy.polygon.technology";
     public string EscrowContractAddress { get; set; } = string.Empty;
     public string UsdcTokenAddress { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The company's own wallet. Users buy credits by sending USDC to it, and it
+    /// is the payer of every settlement. The orchestrator needs only the address:
+    /// the key stays with the people who run the company.
+    /// </summary>
+    public string CompanyWalletAddress { get; set; } = string.Empty;
     
     // Orchestrator wallet (for signing settlement txs)
     public string OrchestratorWalletAddress { get; set; } = string.Empty;
@@ -114,6 +121,9 @@ public class PaymentConfig
     
     // Confirmation requirements
     public int RequiredConfirmations { get; set; } = 12;
+
+    /// <summary>Most blocks read for credit purchases in one request. Public RPC servers limit this.</summary>
+    public int PurchaseScanBlocks { get; set; } = 2000;
     
     // Settlement
     public decimal MinSettlementAmount { get; set; } = 10.0m; // Min for a whole settlement run, not per VM
@@ -165,39 +175,22 @@ public class ExtendedBillingInfo
             : 100m;
 }
 
-/// <summary>
-/// Complete balance information for a user
-/// </summary>
+/// <summary>A user's credit.</summary>
 public class BalanceInfo
 {
-    /// <summary>
-    /// Confirmed balance from blockchain (≥20 confirmations)
-    /// Source of truth: escrow.userBalances(wallet)
-    /// </summary>
+    /// <summary>Credits added minus everything charged. Negative when overdrawn.</summary>
     public decimal ConfirmedBalance { get; set; }
 
-    /// <summary>
-    /// Deposits awaiting confirmation (< 20 blocks)
-    /// Temporary state, will be deleted once confirmed
-    /// </summary>
+    /// <summary>Purchases seen on the chain that are not final yet. They cannot be spent.</summary>
     public decimal PendingDeposits { get; set; }
 
-    /// <summary>
-    /// Usage charges not yet settled on-chain
-    /// These will be deducted from balance when settled
-    /// </summary>
+    /// <summary>Always 0: a charge is taken out of the credit at once. Kept for the clients that read it.</summary>
     public decimal UnpaidUsage { get; set; }
 
-    /// <summary>
-    /// Available balance for VM usage (confirmed - unpaid)
-    /// This is what user can actually spend right now
-    /// </summary>
+    /// <summary>What the user can spend now: the credit, never below zero.</summary>
     public decimal AvailableBalance { get; set; }
 
-    /// <summary>
-    /// Total balance including pending deposits
-    /// = Confirmed + Pending - Unpaid
-    /// </summary>
+    /// <summary>The credit plus purchases that are not final yet.</summary>
     public decimal TotalBalance { get; set; }
 
     /// <summary>

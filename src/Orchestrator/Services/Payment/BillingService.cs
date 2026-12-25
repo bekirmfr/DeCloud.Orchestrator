@@ -272,10 +272,10 @@ public class BillingService : BackgroundService
 
         if (vm.BillingInfo.IsPaused)
         {
-            // Check the balance itself instead of waiting for an event: deposits
+            // Check the credit itself instead of waiting for an event: purchases
             // confirm on-chain, on their own time. A few leftover cents don't count
-            // as "back", or they would restart the grace period over and over. If the
-            // balance cannot be read this throws and nothing changes: "we don't know"
+            // as "back", or the VM would be started only to be stopped again. If the
+            // credit cannot be read this throws and nothing changes: "we don't know"
             // must not stop a VM.
             var shouldResume =
                 vm.BillingInfo.PauseReason != PauseReasonInsufficientBalance || // stale heartbeat: it returned
@@ -293,7 +293,7 @@ public class BillingService : BackgroundService
                 if (vm.BillingInfo.UnpaidStopAt != null)
                 {
                     vm.BillingInfo.UnpaidStopAt = null;
-                    vm.PushMessage("Your balance is back. This VM will not be stopped.", VmMessageLevel.Info, "billing");
+                    vm.PushMessage("Your credit is back. This VM is paid for again.", VmMessageLevel.Info, "billing");
                 }
                 await _dataStore.SaveVmAsync(vm);
                 _logger.LogInformation(
@@ -305,7 +305,7 @@ public class BillingService : BackgroundService
             {
                 // Unpaid time is never billed, not even when the VM stops.
                 if (evt.Trigger != BillingTrigger.VmStop)
-                    await EnforceUnpaidDeadlineAsync(vm);
+                    await StopUnpaidAsync(vm);
                 return;
             }
         }
@@ -408,7 +408,7 @@ public class BillingService : BackgroundService
 
             await _dataStore.SaveVmAsync(vm);
             if (evt.Trigger != BillingTrigger.VmStop)
-                await EnforceUnpaidDeadlineAsync(vm);
+                await StopUnpaidAsync(vm);
             return;
         }
 
@@ -456,6 +456,9 @@ public class BillingService : BackgroundService
             return;
         }
 
+        if (evt.Trigger != BillingTrigger.VmStop)
+            await WarnIfCreditIsLowAsync(vm, balance - cost);
+
         _logger.LogInformation(
             "✓ Billed VM {VmId}: {Cost:F4} USDC for {Duration}, trigger={Trigger}, " +
             "lifetime_runtime={LifetimeRuntime:F2}min, total_billed={TotalBilled:F4} USDC",
@@ -468,33 +471,62 @@ public class BillingService : BackgroundService
     }
 
     /// <summary>
-    /// A running VM nobody pays for: warn its owner once, saying when it will be stopped,
-    /// and stop it when that time has come. Its disk stays, and the owner can start it
-    /// again after a deposit.
+    /// A running VM whose owner has no credit left: stop it. Its disk stays, and
+    /// the owner can start it again after buying credits. The owner was warned
+    /// earlier, when the credit got low (<see cref="WarnIfCreditIsLowAsync"/>).
     /// </summary>
-    private async Task EnforceUnpaidDeadlineAsync(VirtualMachine vm)
+    private async Task StopUnpaidAsync(VirtualMachine vm)
     {
-        if (vm.BillingInfo.UnpaidStopAt is not { } stopAt)
+        if (vm.BillingInfo.UnpaidStopAt == null)
         {
-            stopAt = DateTime.UtcNow + _options.UnpaidGracePeriod;
-            var warning = $"Your balance has run out. This VM will be stopped at {stopAt:yyyy-MM-dd HH:mm} UTC " +
-                          "unless you deposit funds.";
-            vm.BillingInfo.UnpaidStopAt = stopAt;
-            vm.PushMessage(warning, VmMessageLevel.Warning, "billing");
+            const string notice = "Stopped because your credit ran out. The disk is kept: buy credits to start it again.";
+            vm.BillingInfo.UnpaidStopAt = DateTime.UtcNow;
+            vm.PushMessage(notice, VmMessageLevel.Warning, "billing");
             await _dataStore.SaveVmAsync(vm);
-            await _notifications.BroadcastStatusAsync(vm.Id, vm.OwnerId, vm.Status, warning);
-            return;
+            await _notifications.BroadcastStatusAsync(vm.Id, vm.OwnerId, vm.Status, notice);
         }
-
-        if (DateTime.UtcNow < stopAt) return;
 
         // Ask the guest to shut down first. If it is still Stopping a billing cycle
         // later, it ignored that: cut the power.
         var action = vm.Status == VmStatus.Stopping ? VmAction.ForceStop : VmAction.Stop;
-        _logger.LogWarning("VM {VmId}: unpaid past {StopAt:u}: {Action}", vm.Id, stopAt, action);
-        vm.PushMessage("Stopped because your balance ran out. The disk is kept: deposit funds to start it again.",
-            VmMessageLevel.Warning, "billing");
+        _logger.LogWarning("VM {VmId}: owner {OwnerId} has no credit left: {Action}", vm.Id, vm.OwnerId, action);
         await _vmService.PerformVmActionAsync(vm.Id, action);
+    }
+
+    /// <summary>
+    /// Tell the owner once when the credit left after this charge lasts less than
+    /// <see cref="BillingOptions.LowCreditWarning"/> at what their VMs cost now.
+    /// </summary>
+    private async Task WarnIfCreditIsLowAsync(VirtualMachine vm, decimal creditLeft)
+    {
+        // What the owner's VMs cost per hour: only those really being charged.
+        var perHour = (await _dataStore.GetVmsByUserAsync(vm.OwnerId!))
+            .Where(v => v.Status == VmStatus.Running && v.BillingInfo?.IsPaused != true)
+            .Sum(v => v.BillingInfo?.HourlyRateCrypto ?? 0m);
+        if (perHour <= 0m) return;
+
+        var lasts = TimeSpan.FromHours((double)Math.Min(creditLeft / perHour, 100_000m));
+        if (lasts >= _options.LowCreditWarning)
+        {
+            if (vm.BillingInfo.LowCreditWarnedAt == null) return;
+            vm.BillingInfo.LowCreditWarnedAt = null;
+            await _dataStore.SaveVmAsync(vm);
+            return;
+        }
+
+        if (vm.BillingInfo.LowCreditWarnedAt != null) return;
+
+        var warning = $"Your credit lasts about {Describe(lasts)} at the current usage. " +
+                      "This VM is stopped when it reaches zero. Buy credits to keep it running.";
+        vm.BillingInfo.LowCreditWarnedAt = DateTime.UtcNow;
+        vm.PushMessage(warning, VmMessageLevel.Warning, "billing");
+        await _dataStore.SaveVmAsync(vm);
+        await _notifications.BroadcastStatusAsync(vm.Id, vm.OwnerId, vm.Status, warning);
+
+        static string Describe(TimeSpan time) =>
+            time.TotalHours >= 2 ? $"{Math.Floor(time.TotalHours)} hours"
+            : time.TotalMinutes >= 2 ? $"{Math.Floor(time.TotalMinutes)} minutes"
+            : "a minute";
     }
 
     /// <summary>The nodes to pay for this VM's copies: online, and not the host itself (it may have become one by migration).</summary>

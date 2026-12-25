@@ -74,6 +74,13 @@ public static class ConstraintTargets
         /// </summary>
         public const string Country = "node.country";
 
+        /// <summary>
+        /// Whether a target is about where the node is. Such a rule binds a VM's copies too,
+        /// not only the VM.
+        /// </summary>
+        public static bool IsLocation(string target) =>
+            target == Country || target.StartsWith("node.locality.", StringComparison.Ordinal);
+
         // ── CPU ───────────────────────────────────────────────────────────
 
         public static class Cpu

@@ -47,10 +47,17 @@ public class VmBillingInfo
     public string? PauseReason { get; set; }
 
     /// <summary>
-    /// When the VM will be stopped because its owner's balance ran out: the deadline
-    /// the owner was warned about. Null while the VM is paid for.
+    /// When the VM was told to stop because its owner's credit ran out. Null
+    /// while the VM is paid for.
     /// </summary>
     public DateTime? UnpaidStopAt { get; set; }
+
+    /// <summary>
+    /// When the owner was warned that their credit is running low. Null while
+    /// it lasts longer than <see cref="BillingOptions.LowCreditWarning"/>, so
+    /// the warning is given once each time it gets low.
+    /// </summary>
+    public DateTime? LowCreditWarnedAt { get; set; }
 
     // =====================================================
     // PROPERTIES FOR ATTESTATION TRACKING
