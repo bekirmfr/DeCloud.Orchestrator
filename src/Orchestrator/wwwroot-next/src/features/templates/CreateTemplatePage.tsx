@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode, type CSSProperties, type SyntheticEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
+import type { AppError } from "../../api/errors";
 import { useTemplate } from "../deploy/useDeploy";
 import { useCreateTemplate, useUpdateTemplate } from "./useTemplates";
 import {
@@ -153,7 +154,7 @@ export function CreateTemplatePage() {
     async function save() {
         if (specError(form)) return;
         try {
-            const result = isEdit && existing.data
+            const result = existing.data
                 ? await update.mutateAsync({ loaded: existing.data, form })
                 : await create.mutateAsync(form);
             if (result.warnings?.length) setWarnings(result.warnings);
@@ -188,11 +189,26 @@ export function CreateTemplatePage() {
     // Patch one row in a list field (ports/variables/artifacts) immutably.
     function updRow<T>(list: T[], i: number, patch: Partial<T>): T[] { return list.map((r, j) => (j === i ? { ...r, ...patch } : r)); }
 
+    // No form until the template is here: an empty one would be saved as a new template.
+    if (isEdit && !existing.data) {
+        return (
+            <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-3)", maxWidth: 760, alignItems: "start" }}>
+                <Link to="/my-templates" className="nav-link">← My Templates</Link>
+                <h1 style={{ margin: 0 }}>Edit template</h1>
+                {existing.isFetching
+                    ? <p role="status" style={{ color: "var(--text-secondary)" }}>Loading…</p>
+                    : <>
+                        <p role="alert" style={{ color: "var(--danger)" }}>{(existing.error as AppError | null)?.message ?? "Couldn't load this template."}</p>
+                        <button className="btn-ghost" onClick={() => void existing.refetch()}>Try again</button>
+                    </>}
+            </div>
+        );
+    }
+
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-3)", maxWidth: 760 }}>
             <Link to="/my-templates" className="nav-link" style={{ alignSelf: "start" }}>← My Templates</Link>
             <h1 style={{ margin: 0 }}>{isEdit ? "Edit template" : "New template"}</h1>
-            {isEdit && existing.isLoading && <p style={{ color: "var(--text-secondary)" }}>Loading…</p>}
 
             {/* Basics */}
             <div style={sectionStyle}>
