@@ -1,4 +1,5 @@
 ﻿using System.Net.WebSockets;
+using System.Security.Claims;
 using Orchestrator.Persistence;
 using Orchestrator.Models;
 using DeCloud.Shared.Enums;
@@ -77,9 +78,12 @@ public class WebSocketProxyMiddleware
             return;
         }
 
-        // Look up VM to get node info
+        // Look up VM to get node info. Only its owner or an admin may connect; one answer for
+        // "does not exist" and "not yours", so ids can't be probed.
+        var userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
         var vm = await dataStore.GetVmAsync(vmId);
-        if (vm == null)
+        if (vm == null || string.IsNullOrEmpty(userId) ||
+            (vm.OwnerId != userId && !context.User.IsInRole("Admin")))
         {
             context.Response.StatusCode = 404;
             await context.Response.WriteAsync("VM not found");
@@ -139,17 +143,16 @@ public class WebSocketProxyMiddleware
                 nodeEndpoint, vmId, node.Id, nodeHost);
         }
 
-        // Build upstream WebSocket URL (strip 'token' param to avoid leaking JWT to node agent)
-        var queryParams = context.Request.Query
-            .Where(q => q.Key != "token")
-            .ToDictionary(q => q.Key, q => q.Value.ToString());
-
-        if (!queryParams.ContainsKey("ip"))
-        {
-            queryParams["ip"] = vmIp;
-        }
-
-        var queryString = string.Join("&", queryParams.Select(kv => $"{kv.Key}={Uri.EscapeDataString(kv.Value)}"));
+        // Build upstream WebSocket URL. The JWT must not reach the node agent. The target is
+        // always this VM's own SSH: an address from the caller would let them aim the node at
+        // any machine it can reach. The node ignores case in names, so this must too, and
+        // names are escaped so that one can't smuggle in a second parameter.
+        string[] notForwarded = ["token", "ip", "port"];
+        var queryString = string.Join("&", context.Request.Query
+            .Where(q => !notForwarded.Contains(q.Key, StringComparer.OrdinalIgnoreCase))
+            .Select(q => $"{Uri.EscapeDataString(q.Key)}={Uri.EscapeDataString(q.Value.ToString())}")
+            .Append($"ip={Uri.EscapeDataString(vmIp)}")
+            .Append("port=22"));
         var upstreamUrl = $"{Orchestrator.Services.NodeAgentTls.BaseUrl(node, nodeHost, nodePort, webSocket: true)}/api/vms/{vmId}/{nodeEndpoint}?{queryString}";
 
         _logger.LogInformation(

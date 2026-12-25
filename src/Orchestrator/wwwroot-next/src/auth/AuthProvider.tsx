@@ -4,6 +4,7 @@ import type { AuthUser, DerivedStatus, SessionState, WalletState } from "./types
 import { deriveStatus } from "./deriveStatus";
 import { sessionReducer, performRefresh } from "./sessionMachine";
 import { tokenStore } from "./tokenStore";
+import { refreshOnce } from "./refreshOnce";
 import { createApi, type Api } from "../api/client";
 import { createWalletAdapter, type WalletAdapter } from "./walletState";
 import { createDecloudSiweConfig } from "./siwe";
@@ -16,6 +17,8 @@ export interface AuthContextValue {
     session: SessionState;
     status: DerivedStatus;
     api: Api;
+    /** The access token, renewed first if it has run out. For connections that `api` can't make. */
+    getFreshToken(): Promise<string | null>;
     connect(): Promise<void>;
     disconnect(): Promise<void>;
     signIn(): Promise<void>;
@@ -48,6 +51,28 @@ function mapUser(raw: any): AuthUser {
     };
 }
 
+// Hits the refresh endpoint (httpOnly `dc_rt` cookie rides via credentials).
+// Returns full session material on success (restore needs the user), false when
+// definitively expired (401), null when unverifiable (transport/5xx).
+// One for the whole page: restore, api and hub must share it (see refreshOnce).
+const callRefresh = refreshOnce(async (): Promise<{ token: string; user: AuthUser } | false | null> => {
+    try {
+        const res = await fetch(`${ORCHESTRATOR_URL}/api/auth/refresh`, {
+            method: "POST",
+            credentials: "include",
+        });
+        if (res.status === 401) return false; // definitively expired
+        if (!res.ok) return null; // transient → uncertain
+        const body = await res.json();
+        const token = body?.data?.accessToken;
+        const user = body?.data?.user;
+        if (!token || !user) return null;
+        return { token, user: mapUser(user) };
+    } catch {
+        return null; // transport failure → uncertain, never "expired"
+    }
+});
+
 /** `network` is the one the server runs on (NetworkGate). It is fixed for the life of the page. */
 export function AuthProvider({ network, children }: { network: AppKitNetwork; children: ReactNode }) {
     const expectedChainId = Number(network.id);
@@ -63,29 +88,6 @@ export function AuthProvider({ network, children }: { network: AppKitNetwork; ch
     const sessionRef = useRef<SessionState>(session);
     sessionRef.current = session;
 
-    // Hits the refresh endpoint (httpOnly `dc_rt` cookie rides via credentials).
-    // Returns full session material on success (restore needs the user), false when
-    // definitively expired (401), null when unverifiable (transport/5xx).
-    // CONFIRM endpoint path + response shape against AuthController (assumed
-    // POST /api/auth/refresh → SessionResponse { accessToken, expiresAt, user }).
-    const callRefresh = useCallback(async (): Promise<{ token: string; user: AuthUser } | false | null> => {
-        try {
-            const res = await fetch(`${ORCHESTRATOR_URL}/api/auth/refresh`, {
-                method: "POST",
-                credentials: "include",
-            });
-            if (res.status === 401) return false; // definitively expired
-            if (!res.ok) return null; // transient → uncertain
-            const body = await res.json();
-            const token = body?.data?.accessToken;
-            const user = body?.data?.user;
-            if (!token || !user) return null;
-            return { token, user: mapUser(user) };
-        } catch {
-            return null; // transport failure → uncertain, never "expired"
-        }
-    }, []);
-
     // performRefresh (api 401 path) only needs the token to re-arm; adapt the shape.
     const refreshDeps = useMemo(
         () => ({
@@ -94,24 +96,31 @@ export function AuthProvider({ network, children }: { network: AppKitNetwork; ch
                 return r ? { token: r.token } : r; // {token} | false | null
             },
         }),
-        [callRefresh]
+        []
     );
 
-    // The single API boundary every feature uses. On 401 it runs the tri-state
-    // refresh, which dispatches REFRESH_OK/EXPIRED/UNVERIFIABLE and updates the store.
+    // Tri-state refresh: dispatches REFRESH_OK/EXPIRED/UNVERIFIABLE and updates the store.
+    const refresh = useCallback(() => performRefresh(refreshDeps, dispatch, tokenStore.set), [refreshDeps]);
+
+    // The single API boundary every feature uses. On 401 it refreshes and retries once.
     const api = useMemo(
         () =>
             createApi({
                 getToken: () => tokenStore.get(),
-                refresh: () => performRefresh(refreshDeps, dispatch, tokenStore.set),
+                refresh,
             }),
-        [refreshDeps]
+        [refresh]
     );
+
+    const getFreshToken = useCallback(async () => {
+        if (tokenStore.isExpired()) await refresh();
+        return tokenStore.get();
+    }, [refresh]);
 
     // Create the AppKit adapter ONCE (createAppKit is a singleton), but (re)subscribe
     // on EVERY effect run so React StrictMode's mount→unmount→remount re-establishes
-    // the wallet subscription instead of tearing it down for good. `dispatch` and
-    // `callRefresh` are stable, so building the config once is safe.
+    // the wallet subscription instead of tearing it down for good. `dispatch` is
+    // stable, so building the config once is safe.
     useEffect(() => {
         if (!adapterRef.current) {
             const siweConfig = createDecloudSiweConfig({
@@ -183,6 +192,7 @@ export function AuthProvider({ network, children }: { network: AppKitNetwork; ch
         session,
         status,
         api,
+        getFreshToken,
         connect: () => adapterRef.current!.connect(),
         disconnect: () => adapterRef.current!.disconnect(),
         // Opening the AppKit modal drives the SIWE flow (connect → sign → onAuthenticated).

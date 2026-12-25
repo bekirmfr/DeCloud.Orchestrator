@@ -70,7 +70,7 @@ public class TransitionContext
     public static TransitionContext Manual(string? message = null) => new()
     {
         Trigger = TransitionTrigger.Manual,
-        Source = "VmService.UpdateVmStatusAsync",
+        Source = "VmService.DeleteVmAsync",
         StatusMessage = message
     };
 

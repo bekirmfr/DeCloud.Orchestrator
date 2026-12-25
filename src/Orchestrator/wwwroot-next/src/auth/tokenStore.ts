@@ -31,6 +31,19 @@ export const tokenStore = {
     }
   },
 
+  /**
+   * Has the token run out, or will it within half a minute? Only a hint, from the
+   * browser's clock; the server decides. False for no token or an unreadable one.
+   */
+  isExpired(): boolean {
+    try {
+      const payload = this.get()!.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/");
+      return JSON.parse(atob(payload)).exp * 1000 < Date.now() + 30_000;
+    } catch {
+      return false;
+    }
+  },
+
   clear(): void {
     this.set(null);
   },
