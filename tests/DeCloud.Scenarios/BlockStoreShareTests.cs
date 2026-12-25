@@ -4,7 +4,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using DeCloud.Shared.Contracts;
+using DeCloud.Shared.Enums;
 using DeCloud.Shared.Models;
+using Nethereum.Signer;
 using Xunit;
 
 namespace DeCloud.Scenarios;
@@ -66,18 +68,12 @@ public sealed class BlockStoreShareTests
     [Fact]
     public async Task Only_block_stores_get_the_guest_list_and_only_registered_nodes_are_on_it()
     {
-        var inventory = new HardwareInventory
-        {
-            Cpu = new CpuInfo { PhysicalCores = 4, LogicalCores = 8, BenchmarkScore = 2000 },
-            Memory = new MemoryInfo { TotalBytes = 16 * Gb },
-            Storage = [new StorageInfo { DevicePath = "/dev/sda", MountPoint = "/", TotalBytes = 1000 * Gb }],
-        };
         var (first, firstToken) = await new Operator(_stack).RegisterAsync();
         var (second, secondToken) = await new Operator(_stack).RegisterAsync();
         using var firstApi = _stack.NewClient(firstToken);
         using var secondApi = _stack.NewClient(secondToken);
-        (await firstApi.PostAsJsonAsync("/api/nodes/me/evaluate", inventory)).EnsureSuccessStatusCode();
-        (await secondApi.PostAsJsonAsync("/api/nodes/me/evaluate", inventory)).EnsureSuccessStatusCode();
+        await EvaluateAsync(firstApi);
+        await EvaluateAsync(secondApi);
         var store = await StateAsync(firstApi);
         var other = await StateAsync(secondApi);
         var otherDht = (await secondApi.GetFromJsonAsync<DhtObligationState>(
@@ -104,21 +100,117 @@ public sealed class BlockStoreShareTests
             await firstApi.PostAsJsonAsync($"/api/nodes/{first}/deregister", new { reason = "scenario test" }), "deregister");
     }
 
+    /// <summary>
+    /// Each block store decides by itself which copies it keeps. This list tells it which VMs
+    /// have copies, which store speaks for each, who shares an owner, and where a customer's
+    /// location rule allows copies.
+    /// </summary>
+    [Fact]
+    public async Task Block_stores_learn_where_vms_run_and_where_their_copies_may_be()
+    {
+        // The simulated nodes are in no known country. These two are, and have the same owner.
+        var owner = EthECKey.GenerateKey();
+        var (german, germanToken) = await new Operator(_stack, owner, "DE", "eu-central").RegisterAsync();
+        var (french, frenchToken) = await new Operator(_stack, owner, "FR", "eu-west").RegisterAsync();
+        using var germanApi = _stack.NewClient(germanToken);
+        using var frenchApi = _stack.NewClient(frenchToken);
+        await EvaluateAsync(germanApi);
+        await EvaluateAsync(frenchApi);
+        var germanStore = await StateAsync(germanApi);
+        var frenchStore = await StateAsync(frenchApi);
+
+        var tenant = await Tenant.ReadyWithDepositAsync(_stack, 25m);
+        var anywhere = await tenant.CreateVmAsync(cpuCores: 1, memoryGb: 1, replicationFactor: 1);
+        var restricted = await tenant.CreateVmAsync(1, 1, 3,
+            new { target = "node.country", @operator = "not_in", value = new[] { "DE" } },
+            new { target = "node.locality.region", @operator = "neq", value = "eu-west" },
+            new { target = "node.cpu.cores", @operator = "gte", value = 1 }); // says nothing about copies
+        var withoutCopies = await tenant.CreateSmallVmAsync();
+        foreach (var vm in new[] { anywhere, restricted, withoutCopies })
+            await tenant.WaitForVmAsync(vm, VmStatus.Running, TimeSpan.FromMinutes(3));
+
+        var proof = Proof(germanStore.AuthToken, german);
+        var list = await GuestListAsync(german, proof);
+        var stores = list.GetProperty("stores").EnumerateArray().ToDictionary(s => s.GetProperty("peerId").GetString()!);
+        int Of(string peerId, string what) => stores[peerId].GetProperty(what).GetInt32();
+        JsonElement? Vm(string id) => list.GetProperty("vms").EnumerateArray()
+            .Where(v => v.GetProperty("vmId").GetString() == id).Cast<JsonElement?>().SingleOrDefault();
+
+        // The store of the node that runs the VM.
+        var host = Vm(anywhere)!.Value.GetProperty("host").GetString()!;
+        Assert.DoesNotContain(host, new[] { germanStore.PeerId, frenchStore.PeerId });
+        Assert.Contains(host, stores.Keys);
+        Assert.Equal(1, Vm(anywhere)!.Value.GetProperty("copies").GetInt32());
+        Assert.Equal(3, Vm(restricted)!.Value.GetProperty("copies").GetInt32());
+        Assert.Null(Vm(withoutCopies));
+
+        Assert.Equal(Of(germanStore.PeerId, "owner"), Of(frenchStore.PeerId, "owner"));
+        Assert.NotEqual(Of(germanStore.PeerId, "owner"), Of(host, "owner"));
+
+        Assert.False(Vm(anywhere)!.Value.TryGetProperty("places", out _));
+        var places = Vm(restricted)!.Value.GetProperty("places").EnumerateArray().Select(p => p.GetInt32()).ToList();
+        Assert.DoesNotContain(Of(germanStore.PeerId, "place"), places);
+        Assert.DoesNotContain(Of(frenchStore.PeerId, "place"), places);
+        Assert.Contains(Of(host, "place"), places);
+
+        // Only a VM that was really deleted is named as such.
+        var asked = new[] { anywhere, restricted, "no-such-vm" };
+        Assert.Empty((await DeletedAsync(german, proof, asked))!);
+        await tenant.DeleteVmAsync(anywhere);
+        await Stack.Eventually("the deletion to be reported", TimeSpan.FromMinutes(2),
+            async () => (await DeletedAsync(german, proof, asked))!.SequenceEqual([anywhere]));
+        list = await GuestListAsync(german, proof);
+        Assert.Null(Vm(anywhere));
+        Assert.NotNull(Vm(restricted));
+        Assert.Null(await DeletedAsync(german, null, asked));
+        Assert.Null(await DeletedAsync(french, proof, asked));
+
+        await tenant.DeleteVmAsync(restricted);
+        await tenant.DeleteVmAsync(withoutCopies);
+        await Tenant.ReadAsync(
+            await germanApi.PostAsJsonAsync($"/api/nodes/{german}/deregister", new { reason = "scenario test" }), "deregister");
+        await Tenant.ReadAsync(
+            await frenchApi.PostAsJsonAsync($"/api/nodes/{french}/deregister", new { reason = "scenario test" }), "deregister");
+    }
+
+    private static async Task EvaluateAsync(HttpClient api) =>
+        (await api.PostAsJsonAsync("/api/nodes/me/evaluate", new HardwareInventory
+        {
+            Cpu = new CpuInfo { PhysicalCores = 4, LogicalCores = 8, BenchmarkScore = 2000 },
+            Memory = new MemoryInfo { TotalBytes = 16 * Gb },
+            Storage = [new StorageInfo { DevicePath = "/dev/sda", MountPoint = "/", TotalBytes = 1000 * Gb }],
+        })).EnsureSuccessStatusCode();
+
     private static string Proof(string secret, string nodeId) => Convert.ToBase64String(
         HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes($"{nodeId}:vm-of-the-store")));
 
-    /// <summary>The list, or null if it was refused.</summary>
-    private async Task<List<string>?> GuestsAsync(string nodeId, string? proof)
+    /// <summary>Whom the store may connect to, or null if it was refused.</summary>
+    private async Task<List<string>?> GuestsAsync(string nodeId, string? proof) =>
+        Strings(await AskAsync(HttpMethod.Get, "guests", nodeId, proof), "peerIds");
+
+    private async Task<JsonElement> GuestListAsync(string nodeId, string proof) =>
+        (await AskAsync(HttpMethod.Get, "guests", nodeId, proof))!.Value;
+
+    /// <summary>Those of the VMs that were deleted, or null if it was refused.</summary>
+    private async Task<List<string>?> DeletedAsync(string nodeId, string? proof, string[] vmIds) =>
+        Strings(await AskAsync(HttpMethod.Post, "deleted-vms", nodeId, proof, vmIds), "vmIds");
+
+    private static List<string>? Strings(JsonElement? answer, string name) =>
+        answer?.GetProperty(name).EnumerateArray().Select(id => id.GetString()!).ToList();
+
+    /// <summary>Asks as a block store does. Null if it was refused.</summary>
+    private async Task<JsonElement?> AskAsync(
+        HttpMethod method, string what, string nodeId, string? proof, object? body = null)
     {
         using var api = _stack.NewClient();
-        using var request = new HttpRequestMessage(HttpMethod.Get,
-            $"/api/blockstore/guests?nodeId={nodeId}&vmId=vm-of-the-store");
+        using var request = new HttpRequestMessage(method,
+            $"/api/blockstore/{what}?nodeId={nodeId}&vmId=vm-of-the-store");
+        if (body != null) request.Content = JsonContent.Create(body);
         if (proof != null) request.Headers.Add("X-BlockStore-Token", proof);
         using var response = await api.SendAsync(request);
         if (response.StatusCode == HttpStatusCode.Unauthorized) return null;
         response.EnsureSuccessStatusCode();
-        return (await response.Content.ReadFromJsonAsync<JsonElement>())
-            .GetProperty("peerIds").EnumerateArray().Select(id => id.GetString()!).ToList();
+        return await response.Content.ReadFromJsonAsync<JsonElement>();
     }
 
     private static async Task AllocateStorageAsync(HttpClient api, string nodeId, double share)

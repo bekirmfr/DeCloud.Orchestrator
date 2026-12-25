@@ -5,14 +5,21 @@ using Nethereum.Signer;
 
 namespace DeCloud.Scenarios;
 
-/// <summary>A node operator with a new wallet and a made-up machine.</summary>
+/// <summary>A node operator with a made-up machine, and a new wallet unless one is given.</summary>
 internal sealed class Operator
 {
     private readonly Stack _stack;
-    private readonly EthECKey _key = EthECKey.GenerateKey();
+    private readonly EthECKey _key;
+    private readonly string _country, _region;
     private readonly string _machineId = Guid.NewGuid().ToString("N");
 
-    public Operator(Stack stack) => _stack = stack;
+    public Operator(Stack stack, EthECKey? key = null, string country = "ZZ", string region = "default")
+    {
+        _stack = stack;
+        _key = key ?? EthECKey.GenerateKey();
+        _country = country;
+        _region = region;
+    }
 
     /// <summary>Sign a fresh node declaration and register; returns the node id and its token.</summary>
     public async Task<(string NodeId, string Token)> RegisterAsync()
@@ -26,8 +33,8 @@ internal sealed class Operator
 $"""
 DeCloud Node Declaration
 
-Country:    ZZ
-Region:     default
+Country:    {_country}
+Region:     {_region}
 Machine ID: {_machineId}
 Wallet:     {wallet}
 Terms of Service version: {tos.GetProperty("version").GetString()}
@@ -50,8 +57,8 @@ workloads.
             hardwareInventory = new { },
             agentVersion = "scenario-test",
             supportedImages = Array.Empty<string>(),
-            country = "ZZ",
-            region = "default",
+            country = _country,
+            region = _region,
             signature = new EthereumMessageSigner().EncodeUTF8AndSign(message, _key),
             message,
         }), "node registration");
