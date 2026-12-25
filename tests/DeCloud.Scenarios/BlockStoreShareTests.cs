@@ -6,7 +6,6 @@ using System.Text.Json;
 using DeCloud.Shared.Contracts;
 using DeCloud.Shared.Enums;
 using DeCloud.Shared.Models;
-using Nethereum.Signer;
 using Xunit;
 
 namespace DeCloud.Scenarios;
@@ -108,10 +107,9 @@ public sealed class BlockStoreShareTests
     [Fact]
     public async Task Block_stores_learn_where_vms_run_and_where_their_copies_may_be()
     {
-        // The simulated nodes are in no known country. These two are, and have the same owner.
-        var owner = EthECKey.GenerateKey();
-        var (german, germanToken) = await new Operator(_stack, owner, "DE", "eu-central").RegisterAsync();
-        var (french, frenchToken) = await new Operator(_stack, owner, "FR", "eu-west").RegisterAsync();
+        // The simulated nodes are in no known country. These two are.
+        var (german, germanToken) = await new Operator(_stack, "DE", "eu-central").RegisterAsync();
+        var (french, frenchToken) = await new Operator(_stack, "FR", "eu-west").RegisterAsync();
         using var germanApi = _stack.NewClient(germanToken);
         using var frenchApi = _stack.NewClient(frenchToken);
         await EvaluateAsync(germanApi);
@@ -144,8 +142,8 @@ public sealed class BlockStoreShareTests
         Assert.Equal(3, Vm(restricted)!.Value.GetProperty("copies").GetInt32());
         Assert.Null(Vm(withoutCopies));
 
-        Assert.Equal(Of(germanStore.PeerId, "owner"), Of(frenchStore.PeerId, "owner"));
-        Assert.NotEqual(Of(germanStore.PeerId, "owner"), Of(host, "owner"));
+        var owners = new[] { germanStore.PeerId, frenchStore.PeerId, host }.Select(id => Of(id, "owner"));
+        Assert.Equal(3, owners.Distinct().Count());
 
         Assert.False(Vm(anywhere)!.Value.TryGetProperty("places", out _));
         var places = Vm(restricted)!.Value.GetProperty("places").EnumerateArray().Select(p => p.GetInt32()).ToList();

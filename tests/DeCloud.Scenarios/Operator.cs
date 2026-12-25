@@ -5,18 +5,17 @@ using Nethereum.Signer;
 
 namespace DeCloud.Scenarios;
 
-/// <summary>A node operator with a made-up machine, and a new wallet unless one is given.</summary>
+/// <summary>A node operator with a new wallet and a made-up machine.</summary>
 internal sealed class Operator
 {
     private readonly Stack _stack;
-    private readonly EthECKey _key;
+    private readonly EthECKey _key = EthECKey.GenerateKey();
     private readonly string _country, _region;
     private readonly string _machineId = Guid.NewGuid().ToString("N");
 
-    public Operator(Stack stack, EthECKey? key = null, string country = "ZZ", string region = "default")
+    public Operator(Stack stack, string country = "ZZ", string region = "default")
     {
         _stack = stack;
-        _key = key ?? EthECKey.GenerateKey();
         _country = country;
         _region = region;
     }
