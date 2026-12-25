@@ -124,8 +124,8 @@ public class DataStore
             var nodeIndexes = new[]
             {
             new CreateIndexModel<Node>(
-                Builders<Node>.IndexKeys.Ascending(n => n.WalletAddress),
-                new CreateIndexOptions { Name = "idx_wallet", Unique = true }),
+                Builders<Node>.IndexKeys.Ascending(n => n.WalletAddress), // an owner may have several nodes
+                new CreateIndexOptions { Name = "idx_wallet" }),
             new CreateIndexModel<Node>(
                 Builders<Node>.IndexKeys.Ascending(n => n.Status),
                 new CreateIndexOptions { Name = "idx_status" }),
