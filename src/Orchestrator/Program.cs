@@ -1,6 +1,7 @@
 using DeCloud.Orchestrator.Services.CloudInit;
 using DeCloud.Orchestrator.Services.CloudInit.Resolvers;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.IdentityModel.Tokens;
 using MongoDB.Driver;
@@ -20,6 +21,7 @@ using Orchestrator.Services.SystemVm;
 using Orchestrator.Services.Tenant;
 using Orchestrator.Services.VmScheduling;
 using Serilog;
+using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -152,6 +154,18 @@ builder.Services.AddSingleton<IAbuseReportService>(sp =>
     var logger = sp.GetRequiredService<ILogger<AbuseReportService>>();
     return new AbuseReportService(db, logger);
 });
+
+// Compression for the front-end's JavaScript and CSS (see UseResponseCompression below).
+// Only these types: they are public and the same for everyone. Compressing private answers
+// over HTTPS can leak secrets (the BREACH attack), so JSON and HTML must stay out of the list.
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+    options.MimeTypes = ["text/javascript", "text/css"];
+});
+builder.Services.Configure<BrotliCompressionProviderOptions>(o => o.Level = CompressionLevel.Optimal);
+builder.Services.Configure<GzipCompressionProviderOptions>(o => o.Level = CompressionLevel.Optimal);
+
 builder.Services.AddSingleton<ISchedulingConfigService, SchedulingConfigService>();
 builder.Services.AddScoped<NodePerformanceEvaluator>();
 builder.Services.AddSingleton<NodeCapacityCalculator>();
@@ -773,6 +787,11 @@ else
     Log.Information("║  🚀 PRODUCTION MODE                                      ║");
     Log.Information("╚══════════════════════════════════════════════════════════╝");
     Log.Information("");
+
+    // Must come before the static files it compresses.
+    app.UseWhen(
+        ctx => ctx.Request.Path.StartsWithSegments("/app/assets") || ctx.Request.Path.StartsWithSegments("/assets"),
+        assets => assets.UseResponseCompression());
 
     // Check if dist/ exists
     if (Directory.Exists(distPath))
