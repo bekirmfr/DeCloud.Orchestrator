@@ -11,7 +11,7 @@
 # - Attestation system for VM verification (NEW v3.0)
 # - Payment system with blockchain integration (NEW v3.0)
 # - Automatic recovery and backup timers
-# - fail2ban DDoS protection
+# - fail2ban SSH protection
 #
 # MAJOR CHANGES IN v3.0:
 # - Attestation configuration with security validation
@@ -730,7 +730,6 @@ install_dependencies() {
         gnupg \
         lsb-release \
         ufw \
-        fail2ban \
         > /dev/null 2>&1
     
 log_success "System dependencies installed"
@@ -1222,33 +1221,13 @@ install_fail2ban() {
         return
     fi
     
+    # The package's own SSH jail is all we need. No jail for the API: it logs to
+    # the journal and sees every client as Caddy's localhost address, and a jail
+    # whose log file is missing stops fail2ban from starting at all.
     apt-get install -y -qq fail2ban > /dev/null 2>&1
-    
-    # Create jail for orchestrator
-    cat > /etc/fail2ban/jail.d/decloud-orchestrator.conf << EOF
-[decloud-orchestrator]
-enabled = true
-port = ${API_PORT}
-filter = decloud-orchestrator
-logpath = ${LOG_DIR}/orchestrator.log
-maxretry = 5
-bantime = 3600
-findtime = 600
-EOF
-    
-    # Create filter
-    cat > /etc/fail2ban/filter.d/decloud-orchestrator.conf << EOF
-[Definition]
-failregex = ^.*Authentication failed.*from <HOST>.*$
-            ^.*Unauthorized access.*from <HOST>.*$
-            ^.*Invalid request.*from <HOST>.*$
-ignoreregex =
-EOF
-    
-    systemctl enable fail2ban --quiet 2>/dev/null || true
-    systemctl restart fail2ban 2>/dev/null || true
-    
-    log_success "fail2ban installed and configured"
+    systemctl enable --now fail2ban --quiet 2>/dev/null || true
+
+    log_success "fail2ban installed (SSH protection)"
 }
 
 # ============================================================
