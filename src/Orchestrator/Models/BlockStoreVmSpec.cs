@@ -43,7 +43,7 @@ public static class BlockStoreVmSpec
         MemoryBytes = 192L * 1024 * 1024,         // 192 MB
         DiskBytes = 2L * 1024 * 1024 * 1024,      // 2 GB
         QualityTier = QualityTier.Burstable,
-        ImageId = "system-vm-1.1.0",
+        ImageId = "system-vm-1.2.1",
         ComputePointCost = 1,
     };
 }
