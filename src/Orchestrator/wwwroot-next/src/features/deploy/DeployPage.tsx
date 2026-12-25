@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect } from "react";
 import { useParams, useSearchParams, useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import {
-    useTemplate, useImages, useBalance, useDeploy, runwayDays, fundGateBlocks, specFloorErrors,
+    useTemplate, useImages, useBalance, useDeploy, runwayDays, fundGateBlocks, specFloorErrors, templateFee,
     allowedQualityTiers, allowedBandwidthTiers, QUALITY_TIERS, BANDWIDTH_TIERS, GPU_MODES,
     REPLICATION_FACTORS, REPLICATION_VALUES,
     CUSTOMIZE_HINTS, resolveImageId, useConstraintVocabulary, usePlatformVariables,
@@ -11,6 +11,7 @@ import {
 import { ConstraintBuilder, MatchingNodes } from "./ConstraintBuilder";
 import { shouldRevealPassword, type DeployResult, type TemplateSpec, type Constraint } from "./deploySubmit";
 import { DeployTarget } from "./DeployTarget";
+import { BuyCreditsFirst, DeployCost } from "./DeployCost";
 import { DepositModal } from "../billing/DepositModal";
 import { credits } from "../billing/useBalance";
 import { PasswordReveal } from "./PasswordReveal";
@@ -59,7 +60,8 @@ export function DeployPage() {
     const { slug = "" } = useParams();
     const [searchParams] = useSearchParams();
     const pinnedNodeId = searchParams.get("node") || undefined;
-    const { api } = useAuth();
+    const { api, session } = useAuth();
+    const userId = session.kind === "authenticated" || session.kind === "uncertain" ? session.user.id : undefined;
     const navigate = useNavigate();
 
     const { data: template, isLoading, error } = useTemplate(api, slug);
@@ -198,8 +200,9 @@ export function DeployPage() {
     // which is why the page used to say "no hourly cost estimate" for a VM that
     // does in fact cost money.
     const costPerHour = price?.hourlyTotal ?? template.estimatedCostPerHour;
-    const days = runwayDays(balance?.balance, costPerHour);
-    const blocked = fundGateBlocks(balance?.balance, costPerHour);
+    const fee = templateFee(template, userId);
+    const days = runwayDays(balance && balance.balance - fee, costPerHour);
+    const blocked = fundGateBlocks(balance?.balance, costPerHour, fee);
 
     async function onDeploy() {
         const name = vmName.trim();
@@ -250,13 +253,7 @@ export function DeployPage() {
           configure a deploy they can't pay for). Server also enforces. */}
             {blocked ? (
                 <Card title="Buy credits to deploy">
-                    <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
-                        You have {credits(balance?.balance?.toFixed(2) ?? "0.00")}.
-                        Running this template costs about {credits(costPerHour?.toFixed(4) ?? "")} per hour.
-                    </p>
-                    <button className="btn-primary" onClick={() => setDepositOpen(true)} style={{ marginTop: "var(--space-3)" }}>
-                        Buy credits
-                    </button>
+                    <BuyCreditsFirst balance={balance?.balance} costPerHour={costPerHour} fee={fee} onBuy={() => setDepositOpen(true)} />
                 </Card>
             ) : (
                 <>
@@ -271,30 +268,7 @@ export function DeployPage() {
                             {BANDWIDTH_TIERS[effBwTier]?.split(" — ")[0] ?? "Unmetered"} bandwidth
                             {showGpu && effGpuMode !== 0 ? ` · ${GPU_MODES[effGpuMode]?.split(" — ")[0]} GPU` : ""}
                         </p>
-                        {price && (
-                            <div style={{ marginTop: "var(--space-3)", paddingTop: "var(--space-3)", borderTop: "1px solid var(--border-subtle)" }}>
-                                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-                                    <span style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>Estimated cost</span>
-                                    <span style={{ fontFamily: "var(--font-mono)", fontWeight: "var(--fw-medium)" }}>
-                                        {credits(price.hourlyTotal.toFixed(4))}/hr
-                                    </span>
-                                </div>
-                                <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-xs)", marginTop: 4, fontFamily: "var(--font-mono)" }}>
-                                    ≈ {price.dailyTotal.toFixed(2)}/day · {price.monthlyTotal.toFixed(2)}/month
-                                </p>
-                                {/* The estimator prices at PLATFORM DEFAULT rates (nodePricing: null).
-                    A node whose operator set higher rates bills more — never below floor. */}
-                                <p style={{ color: "var(--text-tertiary)", fontSize: "var(--text-xs)", marginTop: 4 }}>
-                                    At platform default rates. The node you land on may charge more.
-                                </p>
-                            </div>
-                        )}
-
-                        <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)", marginTop: 8 }}>
-                            {days != null
-                                ? `Runs about ${days < 1 ? "less than a day" : `${Math.floor(days)} days`} on your credits.`
-                                : "Estimating cost…"}
-                        </p>
+                        <DeployCost price={price} fee={fee} days={days} />
                     </Card>
 
                     <Card>

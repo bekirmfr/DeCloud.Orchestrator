@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { shouldRevealPassword } from "../deploySubmit";
-import { runwayDays, fundGateBlocks, specFloorErrors, allowedQualityTiers, allowedBandwidthTiers, CUSTOMIZE_HINTS, resolveImageId, operatorsForTarget, valueIsList, scalarKindForType, constraintTargetGroup, REPLICATION_VALUES, REPLICATION_FACTORS } from "../useDeploy";
+import { runwayDays, fundGateBlocks, templateFee, specFloorErrors, allowedQualityTiers, allowedBandwidthTiers, CUSTOMIZE_HINTS, resolveImageId, operatorsForTarget, valueIsList, scalarKindForType, constraintTargetGroup, REPLICATION_VALUES, REPLICATION_FACTORS } from "../useDeploy";
 
 describe("REPLICATION_VALUES — grounded against VmService's allowed set", () => {
   it("offers exactly the server-accepted factors {0,1,3,5}, each labeled", () => {
@@ -142,6 +142,29 @@ describe("fundGateBlocks — UX pre-check (server is authority)", () => {
   });
   it("does not false-block on unknown balance", () => {
     expect(fundGateBlocks(undefined, 1)).toBe(false);
+    expect(fundGateBlocks(undefined, 1, 5)).toBe(false);
+  });
+  it("blocks when the balance doesn't cover the one-time fee", () => {
+    expect(fundGateBlocks(4.99, 0.01, 5)).toBe(true);
+    expect(fundGateBlocks(4.99, undefined, 5)).toBe(true);
+  });
+  it("blocks when the fee would leave nothing to run on", () => {
+    expect(fundGateBlocks(5, 0.01, 5)).toBe(true);
+    expect(fundGateBlocks(5.01, 0.01, 5)).toBe(false);
+  });
+});
+
+describe("templateFee — same rule as the server's charge", () => {
+  it("charges for Per deploy templates, by name or number", () => {
+    expect(templateFee({ pricingModel: 1, templatePrice: 5, authorId: "0xA" }, "0xB")).toBe(5);
+    expect(templateFee({ pricingModel: "PerDeploy", templatePrice: 5, authorId: "0xA" })).toBe(5);
+  });
+  it("is zero for a Free template that still has an old price", () => {
+    expect(templateFee({ pricingModel: 0, templatePrice: 5 }, "0xB")).toBe(0);
+    expect(templateFee({ templatePrice: 5 }, "0xB")).toBe(0);
+  });
+  it("is zero for the author's own template", () => {
+    expect(templateFee({ pricingModel: 1, templatePrice: 5, authorId: "0xA" }, "0xA")).toBe(0);
   });
 });
 

@@ -85,7 +85,8 @@ export interface VmTemplate {
   iconUrl?: string;
   minimumSpec?: TemplateSpec | null;
   recommendedSpec?: TemplateSpec | null;
-  pricingModel?: string;        // "Free" | "PerDeploy"
+  authorId?: string;
+  pricingModel?: string | number;   // "Free" | "PerDeploy", by name or number
   templatePrice?: number;
   estimatedCostPerHour?: number;
   requiresGpu?: boolean;

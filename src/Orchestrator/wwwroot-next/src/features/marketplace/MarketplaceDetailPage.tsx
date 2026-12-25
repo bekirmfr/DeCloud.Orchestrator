@@ -1,7 +1,7 @@
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { type CSSProperties } from "react";
 import { useAuth } from "../../auth/AuthProvider";
-import { useTemplate } from "../deploy/useDeploy";
+import { templateFee, useTemplate } from "../deploy/useDeploy";
 import { useReviews, shortWallet, type MarketplaceReview } from "./useMarketplace";
 import { ReviewForm } from "./ReviewForm";
 import { Markdown } from "./Markdown";
@@ -47,7 +47,8 @@ function ReviewRow({ r }: { r: MarketplaceReview }) {
 }
 
 export function MarketplaceDetailPage() {
-  const { api } = useAuth();
+  const { api, session } = useAuth();
+  const userId = session.kind === "authenticated" || session.kind === "uncertain" ? session.user.id : undefined;
   const { slug } = useParams();
   const [params] = useSearchParams();
   const node = params.get("node");
@@ -67,6 +68,7 @@ export function MarketplaceDetailPage() {
   }
 
   const rec = template.recommendedSpec;
+  const fee = templateFee(template, userId);
   const revs = reviews.data ?? [];
   const avg = revs.length ? revs.reduce((s, r) => s + r.rating, 0) / revs.length : 0;
 
@@ -110,9 +112,9 @@ export function MarketplaceDetailPage() {
           {typeof template.estimatedCostPerHour === "number" && (
             <span style={{ fontFamily: "var(--font-mono)" }}>≈ {credits(template.estimatedCostPerHour.toFixed(4))}/hr</span>
           )}
-          {!!template.templatePrice && template.templatePrice > 0 && (
+          {fee > 0 && (
             <span style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
-              + {credits(template.templatePrice)} one-time template fee
+              + {credits(fee)} one-time template fee
             </span>
           )}
         </div>

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { artifactChanges, emptyArtifact, emptyForm, emptyPort, emptyVar, toPayload, fromTemplate, enumNum } from "../templateForm";
+import { artifactChanges, emptyArtifact, emptyForm, emptyPort, emptyVar, toPayload, fromTemplate, enumNum, specError } from "../templateForm";
 import type { VmTemplate } from "../../deploy/deploySubmit";
 
 describe("templateForm mapping", () => {
@@ -25,6 +25,19 @@ describe("templateForm mapping", () => {
     expect(f.recCpu).toBe(4);
     expect(f.recMemMb).toBe(2048);
     expect(f.recDiskGb).toBe(20);
+  });
+
+  it("keeps the recommended tier apart from the minimum through an edit", () => {
+    const t = { id: "1", slug: "s", name: "N", recommendedSpec: { qualityTier: 0 }, minimumSpec: { qualityTier: 1 } } as unknown as VmTemplate;
+    const p = toPayload(fromTemplate(t));
+    expect((p.recommendedSpec as Record<string, number>).qualityTier).toBe(0);
+    expect((p.minimumSpec as Record<string, number>).qualityTier).toBe(1);
+  });
+
+  it("specError refuses a recommended tier worse than the minimum", () => {
+    expect(specError({ ...emptyForm, recQualityTier: 2, minQualityTier: 1 })).toContain("tier");
+    expect(specError({ ...emptyForm, recQualityTier: 1, minQualityTier: 1 })).toBeNull();
+    expect(specError({ ...emptyForm, recQualityTier: 0, minQualityTier: 1 })).toBeNull();
   });
 
   it("toPayload drops empty env/port/variable rows", () => {

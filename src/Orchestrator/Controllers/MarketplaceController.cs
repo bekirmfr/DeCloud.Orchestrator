@@ -584,8 +584,10 @@ public class MarketplaceController : ControllerBase
             if (template.Status != TemplateStatus.Published && template.AuthorId != userId)
                 return BadRequest(ApiResponse<CreateVmResponse>.Fail("BAD_REQUEST", "Template is not available for deployment"));
 
-            // Check balance for paid templates
-            if (template.PricingModel == TemplatePricingModel.PerDeploy && template.TemplatePrice > 0)
+            // Check balance for paid templates. Authors are not charged for their own
+            // (SettleTemplateFeeAsync), so they are not refused over the fee either.
+            if (template.PricingModel == TemplatePricingModel.PerDeploy && template.TemplatePrice > 0
+                && template.AuthorId != userId)
             {
                 var hasBalance = await _balanceService.HasSufficientBalanceAsync(userId, template.TemplatePrice);
                 if (!hasBalance)
