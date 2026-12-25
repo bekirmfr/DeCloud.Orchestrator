@@ -85,7 +85,7 @@ public sealed class CreditLedger
             nameof(UsageRecord.UserId), nameof(UsageRecord.TotalCost));
 
         var overdrawn = charged
-            .Select(c => KeyValuePair.Create(c.Key, c.Value - added.GetValueOrDefault(c.Key)))
+            .Select(c => KeyValuePair.Create(c.Key, BooksCheck.InUsdcUnits(c.Value - added.GetValueOrDefault(c.Key))))
             .Where(c => c.Value > 0m)
             .OrderByDescending(c => c.Value)
             .ToList();

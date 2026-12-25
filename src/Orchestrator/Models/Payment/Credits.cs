@@ -80,7 +80,13 @@ public record BooksCheck(
     public decimal CreditsOutstanding => CreditsAdded - Charged;
 
     /// <summary>0 when every charge was split completely between payee and fee.</summary>
-    public decimal SplitDifference => Charged - PayeeShare - PlatformFee;
+    public decimal SplitDifference => InUsdcUnits(Charged - PayeeShare - PlatformFee);
 
     public bool Balanced => SplitDifference == 0m && Overdrawn.Count == 0;
+
+    /// <summary>
+    /// A difference in whole units of USDC, which has 6 decimals. Shares are stored with
+    /// up to 28 digits, so sums of them can differ in the last digit without any money missing.
+    /// </summary>
+    public static decimal InUsdcUnits(decimal difference) => Math.Round(difference, 6);
 }
