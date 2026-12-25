@@ -59,8 +59,8 @@ describe("transactions as text", () => {
   });
 
   it("gives every part, the full hash and exact amounts", () => {
-    expect(transactionsText([paid], "spending", "USDC", ",").split("\r\n")).toEqual([
-      "Sent (UTC),Transaction,Total (USDC),CPU,Memory,Disk,Bandwidth,GPU,Replication,Template fees,Not recorded",
+    expect(transactionsText([paid], "spending", "credits", ",").split("\r\n")).toEqual([
+      "Sent (UTC),Transaction,Total (credits),CPU,Memory,Disk,Bandwidth,GPU,Replication,Template fees,Not recorded",
       "2026-03-04T10:00:00Z,0xabc,3.0000001,1,0.0000001,0,0,0,0,2,0",
     ]);
   });
@@ -70,7 +70,7 @@ describe("transactions as text", () => {
     expect(row).toMatch(/\t0\.5$/);
   });
   it("says so when the date was not recorded", () => {
-    expect(transactionsText([{ ...paid, sentAt: null }], "spending", "USDC", ",")).toContain("after 2026-03-04T09:00:00Z,0xabc");
+    expect(transactionsText([{ ...paid, sentAt: null }], "spending", "credits", ",")).toContain("after 2026-03-04T09:00:00Z,0xabc");
   });
 });
 

@@ -809,7 +809,7 @@ public class TemplateService : ITemplateService
                 errors.Add("Paid templates must have a price greater than 0");
 
             if (template.TemplatePrice > 1000)
-                errors.Add("Template price cannot exceed 1000 USDC");
+                errors.Add("Template price cannot exceed 1000 credits");
         }
 
         // Validate specifications

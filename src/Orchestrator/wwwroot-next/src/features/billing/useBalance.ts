@@ -29,10 +29,18 @@ export interface BalanceResponse {
   totalBalance: number;
   /** Sum of HourlyRateCrypto across Running, non-paused VMs (server-computed). */
   hourlyBurnRate: number;
+  /** What earnings are paid out in, and what credits are bought with. */
   tokenSymbol: string;
   pendingDepositsList?: PendingDeposit[];
   recentUsage?: UsageSummary[];
 }
+
+/**
+ * How a customer's amounts are written: "18.13 credits". One credit costs 1 USD
+ * and is bought with 1 USDC, so the numbers are the server's own. Earnings are
+ * paid out in USDC and are never written this way.
+ */
+export const credits = (amount: number | string) => `${amount} ${Number(amount) === 1 ? "credit" : "credits"}`;
 
 export function useBalance(api: Api) {
   return useQuery({
@@ -93,4 +101,17 @@ export function useDepositInfo(api: Api) {
     queryFn: () => api<DepositInfoResponse>("/api/payment/deposit-info"),
     staleTime: Infinity,
   });
+}
+
+// The same settings, asked for again every time the caller opens. For paying: a
+// tab can stay open across a server update, and money must not go by old settings.
+export function useFreshDepositInfo(api: Api) {
+  const query = useQuery({
+    queryKey: ["deposit-info"],
+    queryFn: () => api<DepositInfoResponse>("/api/payment/deposit-info"),
+    staleTime: Infinity,
+    refetchOnMount: "always",
+  });
+  const checked = query.isFetchedAfterMount && !query.isFetching;
+  return { info: query.data, fresh: checked && !query.isError, failed: checked && query.isError };
 }

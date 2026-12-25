@@ -105,7 +105,7 @@ export async function buyCredits(
   const amountNum = parseFloat(amount);
   if (isNaN(amountNum) || amountNum <= 0) throw new Error("Enter a valid amount.");
   const min = config.minDeposit || 1;
-  if (amountNum < min) throw new Error(`The smallest purchase is ${min} USDC.`);
+  if (amountNum < min) throw new Error(`The smallest purchase costs ${min} USDC.`);
 
   const gas = await gasOverrides(signer);
   const decimals = Number(await usdc.decimals());

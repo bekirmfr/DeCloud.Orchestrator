@@ -2,12 +2,12 @@ import { useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../auth/AuthProvider";
-import { useBalance, useDepositInfo } from "./useBalance";
+import { credits, formatRunway, runwayDays, useBalance, useFreshDepositInfo } from "./useBalance";
 import { buyCredits, readWalletUsdc, type TxProgress } from "./paymentClient";
+import { PaymentDetails } from "./PaymentDetails";
 
-// Shared, polished deposit modal — used by the Wallet page and the sidebar
-// balance modal. Structure mirrors the legacy deposit modal (info card → amount
-// → prominent action), styled with the app's tokens.
+// Buying credits: how many, what they cost, how to pay. Used by the Wallet page,
+// the balance window and the deploy page.
 
 const rejected = (e: unknown) => {
   const c = (e as { code?: unknown })?.code;
@@ -15,20 +15,22 @@ const rejected = (e: unknown) => {
 };
 
 export const overlay: CSSProperties = { position: "fixed", inset: 0, background: "rgba(0,0,0,0.65)", display: "flex", alignItems: "center", justifyContent: "center", padding: "var(--space-4)", zIndex: 60 };
-export const modalCard: CSSProperties = { background: "var(--surface-1)", border: "1px solid var(--border)", borderRadius: "var(--radius-card)", width: "100%", maxWidth: 440, overflow: "hidden", boxShadow: "0 20px 60px rgba(0,0,0,0.5)" };
+export const modalCard: CSSProperties = { background: "var(--surface-1)", border: "1px solid var(--border)", borderRadius: "var(--radius-card)", width: "100%", maxWidth: 440, maxHeight: "100%", overflow: "auto", boxShadow: "0 20px 60px rgba(0,0,0,0.5)" };
 export const modalHead: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "var(--space-4)", borderBottom: "1px solid var(--border-subtle)" };
 export const modalBody: CSSProperties = { padding: "var(--space-4)", display: "flex", flexDirection: "column", gap: "var(--space-4)" };
 export const infoCard: CSSProperties = { background: "var(--surface-2)", borderRadius: "var(--radius)", padding: "var(--space-3) var(--space-4)", display: "flex", flexDirection: "column", gap: "var(--space-2)" };
 const infoRow: CSSProperties = { display: "flex", justifyContent: "space-between", alignItems: "center", gap: "var(--space-3)", fontSize: "var(--text-sm)" };
 const infoLabel: CSSProperties = { color: "var(--text-tertiary)" };
-const pill: CSSProperties = { fontFamily: "var(--font-mono)", color: "var(--accent)", background: "rgba(0,0,0,0.28)", padding: "3px 8px", borderRadius: "var(--radius-sm)", fontSize: "var(--text-sm)" };
 export const inputStyle: CSSProperties = { width: "100%", boxSizing: "border-box", padding: "var(--space-3)", fontSize: "var(--text-lg)", fontFamily: "var(--font-mono)", background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: "var(--radius)", color: "var(--text-primary)" };
+const fieldLabel: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-2)", fontSize: "var(--text-sm)", fontWeight: "var(--fw-medium)", color: "var(--text-secondary)" };
+const inputSuffix: CSSProperties = { position: "absolute", right: "var(--space-3)", top: "50%", transform: "translateY(-50%)", color: "var(--text-secondary)", fontWeight: "var(--fw-regular)", pointerEvents: "none" };
+const payOption: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-3)", padding: "var(--space-3)", border: "1px solid var(--accent)", borderRadius: "var(--radius)", background: "var(--accent-soft)", fontSize: "var(--text-sm)", cursor: "pointer" };
 export const bigBtn: CSSProperties = { width: "100%", padding: "12px", fontSize: "var(--text-md)", fontWeight: 600 };
 
-export function ModalHeader({ icon, title, onClose, busy }: { icon: string; title: string; onClose: () => void; busy?: boolean }) {
+export function ModalHeader({ title, onClose, busy }: { title: string; onClose: () => void; busy?: boolean }) {
   return (
     <div style={modalHead}>
-      <strong style={{ fontSize: "var(--text-lg)", display: "flex", alignItems: "center", gap: 8 }}><span>{icon}</span>{title}</strong>
+      <strong style={{ fontSize: "var(--text-lg)" }}>{title}</strong>
       <button className="btn-ghost" disabled={busy} onClick={onClose} aria-label="Close" style={{ fontSize: "var(--text-lg)", lineHeight: 1 }}>✕</button>
     </div>
   );
@@ -37,7 +39,7 @@ export function ModalHeader({ icon, title, onClose, busy }: { icon: string; titl
 export function DepositModal({ onClose }: { onClose: () => void }) {
   const { api, wallet, getSigner } = useAuth();
   const qc = useQueryClient();
-  const { data: info } = useDepositInfo(api);
+  const { info, fresh, failed } = useFreshDepositInfo(api);
   const { data: bal } = useBalance(api);
   const sym = bal?.tokenSymbol ?? "USDC";
   const connected = wallet.kind === "connected";
@@ -55,19 +57,33 @@ export function DepositModal({ onClose }: { onClose: () => void }) {
   const [err, setErr] = useState<string | null>(null);
   const [doneTx, setDoneTx] = useState<string | null>(null);
 
-  const payTo = info?.companyWalletAddress ?? "";
-  const shortAddr = payTo ? `${payTo.slice(0, 10)}…${payTo.slice(-8)}` : "";
-  const txUrl = info && doneTx ? `${info.explorerUrl}/tx/${doneTx}` : undefined;
+  const payTo = (fresh && info?.companyWalletAddress) || "";
+  // Say why the button is off, instead of leaving it grey without a word.
+  const blocked = failed ? "The server did not answer. Close this window and try again."
+    : fresh && !payTo ? "Credits cannot be bought right now: the server has no wallet to pay to."
+    : null;
+  const txUrl = info?.explorerUrl && doneTx ? `${info.explorerUrl}/tx/${doneTx}` : undefined;
 
-  async function onDeposit() {
+  const wanted = Number(amount) || 0;
+  // One credit costs one USDC. What is shown is exactly what the wallet is asked to send.
+  const cost = wanted.toFixed(2);
+  const tooFew = wanted > 0 && !!info && Number(cost) < info.minDeposit;
+  const days = wanted > 0 ? runwayDays(wanted, bal?.hourlyBurnRate) : null;
+  const hint = tooFew ? `The smallest purchase is ${credits(info!.minDeposit)}.`
+    : days != null ? `${formatRunway(days)} more at your current usage`
+    : null;
+
+  async function onPay() {
     if (!info) return;
     setBusy(true); setErr(null); setProgress(null); setDoneTx(null);
     try {
-      const { txHash } = await buyCredits(await getSigner(), info, amount.trim(), (p: TxProgress) => setProgress(p.message));
-      setDoneTx(txHash); setAmount(""); setProgress(null);
+      const { txHash } = await buyCredits(await getSigner(), info, cost, (p: TxProgress) => setProgress(p.message));
+      setDoneTx(txHash); setProgress(null);
       qc.invalidateQueries({ queryKey: ["balance"] });
       qc.invalidateQueries({ queryKey: ["onchain-balances"] });
+      qc.invalidateQueries({ queryKey: ["wallet-usdc"] });
     } catch (e) {
+      setProgress(null);
       setErr(rejected(e) ? "Cancelled in wallet." : (e as Error).message || "Purchase failed.");
     } finally {
       setBusy(false);
@@ -77,48 +93,57 @@ export function DepositModal({ onClose }: { onClose: () => void }) {
   return (
     <div onClick={() => !busy && onClose()} style={overlay}>
       <div onClick={(e) => e.stopPropagation()} style={modalCard}>
-        <ModalHeader icon="💰" title="Buy credits" onClose={onClose} busy={busy} />
-        <div style={modalBody}>
-          {info && (
-            <div style={infoCard}>
-              {connected && (
-                <div style={infoRow}><span style={infoLabel}>In your wallet</span><strong className="mono">{(walletUsdc ?? 0).toFixed(2)} {sym}</strong></div>
-              )}
-              <div style={infoRow}><span style={infoLabel}>Network</span><strong>{info.chainName}</strong></div>
-              <div style={infoRow}><span style={infoLabel}>Paid to</span>
-                {info.explorerUrl
-                  ? <a href={`${info.explorerUrl}/address/${payTo}`} target="_blank" rel="noreferrer" style={pill}>{shortAddr}</a>
-                  : <code style={pill}>{shortAddr}</code>}
-              </div>
-              <div style={infoRow}><span style={infoLabel}>Smallest purchase</span><strong>{info.minDeposit} {sym}</strong></div>
-            </div>
-          )}
-
-          <p style={{ margin: 0, color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>
-            Credits pay for your VMs on DeCloud. They cannot be paid out again or sent to someone else.
-          </p>
-
-          <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
-            <label style={{ fontSize: "var(--text-sm)", fontWeight: "var(--fw-medium)" }}>Amount ({sym})</label>
-            <input type="number" min={info?.minDeposit} step="any" placeholder="10.00" value={amount} disabled={busy || !info}
-              onChange={(e) => setAmount(e.target.value)} style={inputStyle} />
+        <ModalHeader title="Buy credits" onClose={onClose} busy={busy} />
+        {doneTx ? (
+          <div style={modalBody}>
+            <p style={{ margin: 0, color: "var(--success)", fontWeight: "var(--fw-medium)" }}>✓ Payment confirmed. Your {credits(cost)} appear in about a minute.</p>
+            {txUrl && <a href={txUrl} target="_blank" rel="noreferrer" style={{ color: "var(--text-accent)", fontSize: "var(--text-sm)" }}>View transaction ↗</a>}
+            <button className="btn-ghost" style={bigBtn} onClick={onClose}>Done</button>
           </div>
+        ) : (
+          <div style={modalBody}>
+            <label style={fieldLabel}>
+              How many credits?
+              <span style={{ position: "relative" }}>
+                <input type="number" min={info?.minDeposit} step="0.01" placeholder="50" autoFocus value={amount} disabled={busy}
+                  onChange={(e) => setAmount(e.target.value)} style={{ ...inputStyle, paddingRight: 90 }} />
+                <span style={inputSuffix}>credits</span>
+              </span>
+              {hint && <span style={{ color: tooFew ? "var(--warning)" : "var(--text-tertiary)", fontSize: "var(--text-xs)", fontWeight: "var(--fw-regular)" }}>{hint}</span>}
+            </label>
 
-          {doneTx ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              <p style={{ margin: 0, color: "var(--success)", fontWeight: "var(--fw-medium)" }}>✓ Payment confirmed. Your credits appear in about a minute.</p>
-              {txUrl && <a href={txUrl} target="_blank" rel="noreferrer" style={{ color: "var(--accent)", fontSize: "var(--text-sm)" }}>View transaction ↗</a>}
-              <button className="btn-ghost" style={{ ...bigBtn, marginTop: 4 }} onClick={onClose}>Done</button>
+            <div style={infoCard}>
+              <div style={infoRow}><span style={infoLabel}>1 credit</span><span>1.00 USD</span></div>
+              <div style={infoRow}><span style={infoLabel}>You pay</span><strong style={{ fontSize: "var(--text-md)" }}>{wanted > 0 ? `${cost} ${sym}` : "—"}</strong></div>
             </div>
-          ) : (
-            <button className="btn-primary" style={bigBtn} disabled={busy || !info || !payTo || !amount.trim()} onClick={onDeposit}>
-              {busy ? "Working…" : "Buy credits"}
-            </button>
-          )}
 
-          {progress && <p style={{ margin: 0, color: "var(--text-accent)", fontSize: "var(--text-sm)", textAlign: "center" }}>{progress}</p>}
-          {err && <p style={{ margin: 0, color: "var(--danger)", fontSize: "var(--text-sm)", textAlign: "center" }}>{err}</p>}
-        </div>
+            <fieldset disabled={busy} style={{ margin: 0, padding: 0, border: 0, minWidth: 0 }}>
+              <legend style={{ ...fieldLabel, display: "block", padding: 0, marginBottom: "var(--space-2)" }}>Pay with</legend>
+              <label style={payOption}>
+                <input type="radio" name="pay-with" defaultChecked style={{ accentColor: "var(--accent)" }} />
+                <span>
+                  <span style={{ display: "block" }}>Crypto</span>
+                  <span style={{ color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>
+                    {sym}{info ? ` on ${info.chainName}` : ""}, from your wallet{walletUsdc != null ? ` (${walletUsdc.toFixed(2)} available)` : ""}
+                  </span>
+                </span>
+              </label>
+            </fieldset>
+
+            <button className="btn-primary" style={bigBtn} disabled={busy || !payTo || wanted <= 0 || tooFew} onClick={onPay}>
+              {busy ? "Working…" : wanted > 0 ? `Pay ${cost} ${sym}` : "Pay"}
+            </button>
+
+            {blocked && <p role="alert" style={{ margin: 0, color: "var(--danger)", fontSize: "var(--text-sm)", textAlign: "center" }}>{blocked}</p>}
+            {progress && <p style={{ margin: 0, color: "var(--text-accent)", fontSize: "var(--text-sm)", textAlign: "center" }}>{progress}</p>}
+            {err && <p role="alert" style={{ margin: 0, color: "var(--danger)", fontSize: "var(--text-sm)", textAlign: "center" }}>{err}</p>}
+
+            <p style={{ margin: 0, color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>
+              Credits pay for your VMs on DeCloud. They cannot be paid out again or sent to someone else.
+            </p>
+            {info && <PaymentDetails info={info} payTo={payTo} symbol={sym} />}
+          </div>
+        )}
       </div>
     </div>
   );

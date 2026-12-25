@@ -28,14 +28,16 @@ function Choice<T extends string>({ label, value, options, onChange }: {
   );
 }
 
-export function StatisticsSection({ api, symbol, explorerTx }: {
-  api: Api; symbol: string; explorerTx: (hash: string) => string | undefined;
+export function StatisticsSection({ api, payoutSymbol, explorerTx }: {
+  api: Api; payoutSymbol: string; explorerTx: (hash: string) => string | undefined;
 }) {
   const [kind, setKind] = useState<StatsKind>("spending");
   const [period, setPeriod] = useState<Period>("Day");
   const [rowsBy, setRowsBy] = useState<"source" | "period">("source");
   const { data, isLoading, isError } = useStatistics(api, kind, period);
 
+  // Customers spend credits; suppliers are paid in the token.
+  const symbol = kind === "spending" ? "credits" : payoutSymbol;
   const range = PERIODS.find(([p]) => p === period)![2];
   const label = (d: Date) => d.toLocaleDateString(undefined, period === "Month"
     ? { month: "short", year: "numeric" }
