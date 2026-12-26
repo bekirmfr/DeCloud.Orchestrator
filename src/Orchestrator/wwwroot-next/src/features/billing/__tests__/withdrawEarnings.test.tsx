@@ -86,7 +86,7 @@ describe("withdrawing earnings", () => {
 
   it("shows what waits and offers nothing before it is ready", async () => {
     await show(some({ available: 0n, waiting: usdc(5), freeAt: new Date(2026, 11, 27, 9, 41) }));
-    expect(host.textContent).toContain("Waiting5.00 USDCready ");
+    expect(host.textContent).toContain("24-hour wait5.00 USDCready ");
     expect(button("Withdraw earnings")!.disabled).toBe(true);
   });
 
@@ -100,7 +100,7 @@ describe("withdrawing earnings", () => {
   it("offers nothing while the server has no payout contract", async () => {
     await show(some(), { ...info, payoutContractAddress: "" });
     expect(readEarnings).not.toHaveBeenCalled();
-    expect(host.textContent).toContain("Not added yet0.00 USDC");
+    expect(host.textContent).toContain("Pending earnings0.00 USDC");
     expect(button("Withdraw")).toBeUndefined();
   });
 });

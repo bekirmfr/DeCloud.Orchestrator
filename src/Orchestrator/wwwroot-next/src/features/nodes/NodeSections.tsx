@@ -128,7 +128,7 @@ export function NodeEarnings({ unsettled }: { unsettled?: number }) {
     return (
         <Section title="Earnings">
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <KV k="Unsettled" v={usdc(unsettled)} />
+                <KV k="Pending earnings" v={usdc(unsettled)} />
             </div>
             <p style={{ margin: "8px 0 0", color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>
                 Earned by this node and not added to the payout contract yet. Withdraw earnings on the{" "}

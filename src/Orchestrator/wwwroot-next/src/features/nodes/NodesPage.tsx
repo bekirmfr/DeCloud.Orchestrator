@@ -56,7 +56,7 @@ function MyNodeCard({ n, earn }: { n: OrchNode; earn?: NodeEarnings }) {
                 <span>Heartbeat {ago(n.lastHeartbeat)}</span>
             </div>
             <div style={{ ...metaRow, marginTop: 4 }}>
-                <span>Unsettled {usdc(earn?.pending)}</span>
+                <span>Pending {usdc(earn?.pending)}</span>
                 {n.agentVersion && <span>Agent v{n.agentVersion}</span>}
                 {n.architecture && <span>{n.architecture}</span>}
             </div>

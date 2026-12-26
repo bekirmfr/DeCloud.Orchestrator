@@ -196,7 +196,7 @@ export function DashboardPage() {
                     stats={[
                         { label: "Scheduling-ready", value: `${nodesReady} of ${nodeCount}` },
                         { label: "VMs hosted", value: String(nodesHosted) },
-                        { label: "Unsettled", value: `${nodesUnsettled.toFixed(2)} ${sym}` },
+                        { label: "Pending earnings", value: `${nodesUnsettled.toFixed(2)} ${sym}` },
                     ]}
                 />
                 <SummaryCard
