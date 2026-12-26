@@ -1,24 +1,27 @@
-﻿using Nethereum.Web3;
-using Orchestrator.Interfaces.Blockchain;
+﻿using Orchestrator.Interfaces.Blockchain;
 using Orchestrator.Models;
 using Orchestrator.Models.Payment;
 using Orchestrator.Persistence;
+using Orchestrator.Services.Blockchain;
 
 namespace Orchestrator.Services.Settlement;
 
 /// <summary>
-/// Settles owed charges on-chain every SettlementInterval.
+/// Adds what payees earned to the payout contract, every SettlementInterval. No
+/// money moves here: payees withdraw it themselves, 24 hours later, straight from
+/// the company wallet.
 ///
-/// A charge must be paid exactly once, even if the orchestrator stops halfway or
+/// A charge must count exactly once, even if the orchestrator stops halfway or
 /// an RPC reply is lost. So for each transaction:
 ///   1. sign it, without sending
 ///   2. store it and tie the charges to its hash
 ///   3. send it
-///   4. mark as settled only the lines its receipt says were paid
+///   4. mark as settled only the lines its receipt says were added
 ///   5. once it is RequiredConfirmations deep, release the lines it skipped
 /// Every run first finishes what earlier runs left open (steps 3 to 5), with the
 /// same stored transaction, and sends nothing new while an old one is not mined.
-/// Then it compares the ledger with the contract, before anything new is sent.
+/// Then it looks for an emergency stop, and compares the ledger with the contract,
+/// before anything new is sent.
 /// </summary>
 public class OnChainSettlementService : BackgroundService
 {
@@ -56,8 +59,10 @@ public class OnChainSettlementService : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _logger.LogInformation(
-            "Automated Settlement Service started - interval: {Interval}, min amount per run: {MinAmount} USDC",
+            "Automated Settlement Service started - interval: {Interval}, min amount per payee: {MinAmount} USDC",
             _config.SettlementInterval, _config.MinSettlementAmount);
+        if (Contract == "")
+            _logger.LogWarning("Payment:PayoutContractAddress is not set: nothing is settled, earnings stay owed until it is");
 
         await Task.Delay(_config.SettlementInitialDelay, stoppingToken);
 
@@ -76,12 +81,29 @@ public class OnChainSettlementService : BackgroundService
         }
     }
 
+    /// <summary>The payout contract in one spelling; empty when there is none.</summary>
+    private string Contract => _config.PayoutContractAddress.Trim().ToLowerInvariant();
+
     private async Task RunAsync(CancellationToken ct)
     {
+        await _booksCheck.RunAsync();
+        if (Contract == "") return;
+
         await _ledger.ReleaseOrphansAsync();
 
         foreach (var open in await _ledger.GetOpenSettlementsAsync())
         {
+            if (open.Contract != Contract)
+            {
+                // Sent to a contract we no longer use, in the moment before the change. We
+                // can't read its outcome here, so its charges stay reserved: rather paid
+                // late, by hand, than twice.
+                if (open.Status == OnChainSettlementStatus.Sent)
+                    _logger.LogError(
+                        "Settlement {TxHash} was sent to another contract and never finished; somebody must look at it", open.TxHash);
+                continue;
+            }
+
             if (!await AdvanceAsync(open))
             {
                 _logger.LogWarning(
@@ -91,20 +113,24 @@ public class OnChainSettlementService : BackgroundService
             }
         }
 
-        await _ledgerCheck.RunAsync();
-        await _booksCheck.RunAsync();
+        var state = await _blockchain.GetPayoutContractStateAsync();
+        await CallOffStoppedAsync(state);
+        var books = await _ledger.GetPayeeBooksAsync(Contract);
+        await _ledgerCheck.RunAsync(state, books);
 
-        var batches = await _settlementService.GetPendingSettlementsAsync();
-        var total = batches.Sum(b => b.Amount);
-        if (batches.Count == 0 || total < _config.MinSettlementAmount)
+        if (!string.Equals(state.ServerKey, _config.OrchestratorWalletAddress, StringComparison.OrdinalIgnoreCase))
         {
-            _logger.LogDebug("Nothing to settle yet: {Total} USDC (minimum {MinAmount})", total, _config.MinSettlementAmount);
+            _logger.LogWarning(
+                "The payout contract does not accept our key (it has {ServerKey}): earnings stay owed until the company wallet sets it",
+                state.ServerKey);
             return;
         }
 
-        _logger.LogInformation("Settling {Total} USDC in {Count} lines", total, batches.Count);
+        var lines = await ReadyLinesAsync(state, books);
+        if (lines.Count == 0) return;
+        _logger.LogInformation("Adding {Total} USDC of earnings for {Count} payees", lines.Sum(l => l.Amount), lines.Count);
 
-        foreach (var chunk in batches.Chunk(_config.MaxSettlementsPerBatch))
+        foreach (var chunk in lines.Chunk(_config.MaxSettlementsPerBatch))
         {
             ct.ThrowIfCancellationRequested();
 
@@ -125,8 +151,9 @@ public class OnChainSettlementService : BackgroundService
                 TxHash = signed.TxHash,
                 RawTransaction = signed.RawTransaction,
                 Nonce = signed.Nonce,
+                Contract = Contract,
                 Status = OnChainSettlementStatus.Sent,
-                Batches = chunk.ToList()
+                Lines = chunk.ToList()
             };
             await _ledger.ReserveAsync(settlement);
             await _blockchain.BroadcastAsync(settlement.RawTransaction);
@@ -135,6 +162,54 @@ public class OnChainSettlementService : BackgroundService
             {
                 _logger.LogWarning("Settlement {TxHash} was sent but not mined yet; the next run follows up", settlement.TxHash);
                 return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// What is owed and would be accepted now. The contract skips a payee whose last
+    /// earnings are still waiting, and one whose earnings are not what we think they
+    /// are; asking anyway would only cost gas.
+    /// </summary>
+    private async Task<List<SettlementLine>> ReadyLinesAsync(
+        PayoutContractState state, Dictionary<string, PayeeBooks> books)
+    {
+        var ready = new List<SettlementLine>();
+        foreach (var line in await _settlementService.GetPendingSettlementsAsync())
+        {
+            var known = books.GetValueOrDefault(line.PayeeWallet);
+            if (known?.LastAddedAt + PayoutContract.Wait > state.Time) continue;
+
+            line.EarnedBefore = known?.Earned ?? 0m;
+            var inContract = await _blockchain.GetEarnedAsync(line.PayeeWallet, state.Block);
+            if (inContract != line.EarnedBefore)
+            {
+                _logger.LogError(
+                    "Nothing is added for {Payee}: they earned {InLedger} USDC according to our books, {InContract} according to the contract",
+                    line.PayeeWallet, line.EarnedBefore, inContract);
+                continue;
+            }
+            ready.Add(line);
+        }
+        return ready;
+    }
+
+    /// <summary>
+    /// The company wallet can call off all earnings that are still waiting (the
+    /// contract's emergencyStop). Ours among them are owed again and are added anew.
+    /// </summary>
+    private async Task CallOffStoppedAsync(PayoutContractState state)
+    {
+        foreach (var round in (await _ledger.GetSettlementsBeforeRoundAsync(Contract, state.Round)).GroupBy(s => s.Round))
+        {
+            var stoppedAt = await _blockchain.GetEmergencyStopTimeAsync(round.Key, state.Block);
+            // Earnings whose wait was over by then are the payee's for good.
+            foreach (var settlement in round.Where(s => stoppedAt < s.AddedAt + PayoutContract.Wait))
+            {
+                await _ledger.CallOffAsync(settlement);
+                _logger.LogWarning(
+                    "The emergency stop of {StoppedAt:u} called off settlement {TxHash}; its {Amount} USDC are owed again",
+                    stoppedAt, settlement.TxHash, settlement.Lines.Where(l => l.Accepted).Sum(l => l.Amount));
             }
         }
     }
@@ -174,9 +249,8 @@ public class OnChainSettlementService : BackgroundService
 
         if (settlement.Status == OnChainSettlementStatus.Mined)
         {
-            _logger.LogWarning("Settlement {TxHash} is no longer in a block; its charges are unpaid again", settlement.TxHash);
-            await _ledger.ApplyPaymentsAsync(settlement.TxHash, []);
-            await _ledger.SetStatusAsync(settlement.TxHash, OnChainSettlementStatus.Sent);
+            _logger.LogWarning("Settlement {TxHash} is no longer in a block; its charges are not settled any more", settlement.TxHash);
+            await RecordOutcomeAsync(settlement, OnChainSettlementStatus.Sent, blockHash: null, added: []);
         }
 
         if (nonceUsedUp)
@@ -191,17 +265,16 @@ public class OnChainSettlementService : BackgroundService
         return false;
     }
 
-    /// <summary>Record what the transaction paid and, once it is final, release what it did not.</summary>
+    /// <summary>Record what the transaction added and, once it is final, release what it did not.</summary>
     private async Task ApplyReceiptAsync(OnChainSettlement settlement, SettlementReceipt receipt)
     {
         if (settlement.BlockHash != receipt.BlockHash)
         {
-            var paid = MatchPayments(settlement, receipt);
-            await _ledger.ApplyPaymentsAsync(settlement.TxHash, paid);
-            await _ledger.SetStatusAsync(settlement.TxHash, OnChainSettlementStatus.Mined, receipt.BlockHash);
+            await RecordOutcomeAsync(settlement, OnChainSettlementStatus.Mined, receipt.BlockHash, receipt.Added);
 
-            _logger.LogInformation("Settlement {TxHash}: {Paid} of {Lines} lines paid, {Amount} USDC{Reverted}",
-                settlement.TxHash, paid.Count, settlement.Batches.Count, paid.Sum(p => p.Batch.Amount),
+            var accepted = settlement.Lines.Where(l => l.Accepted).ToList();
+            _logger.LogInformation("Settlement {TxHash}: {Added} of {Lines} lines added, {Amount} USDC{Reverted}",
+                settlement.TxHash, accepted.Count, settlement.Lines.Count, accepted.Sum(l => l.Amount),
                 receipt.Succeeded ? "" : " (the contract rejected the transaction)");
         }
 
@@ -209,22 +282,23 @@ public class OnChainSettlementService : BackgroundService
 
         var released = await _ledger.ReleaseUnpaidAsync(settlement.TxHash);
         if (released > 0)
-            _logger.LogWarning("Settlement {TxHash} did not pay {Count} charges; they are owed again", settlement.TxHash, released);
+            _logger.LogWarning("Settlement {TxHash} did not settle {Count} charges; they are owed again", settlement.TxHash, released);
 
         await _ledger.SetStatusAsync(settlement.TxHash,
             receipt.Succeeded ? OnChainSettlementStatus.Confirmed : OnChainSettlementStatus.Reverted,
             receipt.BlockHash);
     }
 
-    private static List<SettlementPayment> MatchPayments(OnChainSettlement settlement, SettlementReceipt receipt)
+    private Task RecordOutcomeAsync(
+        OnChainSettlement settlement, OnChainSettlementStatus status, string? blockHash, List<AddedEarnings> added)
     {
-        static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
-
-        return receipt.Payments
-            .Select(e => new SettlementPayment(
-                settlement.Batches.Single(b =>
-                    b.VmId == e.VmId && Same(b.UserWallet, e.User) && Same(b.PayeeWallet, e.Node)),
-                Web3.Convert.FromWei(e.PlatformFee, 6)))
-            .ToList();
+        settlement.Status = status;
+        settlement.BlockHash = blockHash;
+        settlement.AddedAt = added.FirstOrDefault()?.AddedAt;
+        settlement.Round = added.FirstOrDefault()?.Round ?? 0;
+        foreach (var line in settlement.Lines)
+            line.Accepted = added.Any(a =>
+                a.Amount == line.Amount && string.Equals(a.PayeeWallet, line.PayeeWallet, StringComparison.OrdinalIgnoreCase));
+        return _ledger.ApplyOutcomeAsync(settlement);
     }
 }

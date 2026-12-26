@@ -1,5 +1,5 @@
-# CI for DeCloud.Orchestrator: run the stack tests on every pull request and
-# on every push to master. The stack tests build this repository (Docker
+# CI for DeCloud.Orchestrator: run the contract tests and the stack tests on
+# every pull request and on every push to master. The stack tests build this repository (Docker
 # image), the NodeAgent and Shared at their default branches, start the
 # throwaway stack and run tests/DeCloud.Scenarios. See stack-tests.yml.
 
@@ -18,6 +18,17 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # dev/chain/test, in the same image (pinned Foundry, solc and libraries) as the local chain.
+  contract-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --build-context contracts=contracts -t decloud-devchain:dev dev/chain
+      - run: docker run --rm decloud-devchain:dev forge test
+
   stack-tests:
     uses: ./.github/workflows/stack-tests.yml
     with:

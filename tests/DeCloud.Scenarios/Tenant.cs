@@ -1,6 +1,8 @@
 using System.Net.Http.Json;
 using System.Numerics;
 using System.Text.Json;
+using Nethereum.ABI.FunctionEncoding.Attributes;
+using Nethereum.Contracts;
 using Nethereum.Hex.HexTypes;
 using Nethereum.Signer;
 using Nethereum.Web3;
@@ -21,9 +23,10 @@ public sealed class Tenant
          {"type":"function","name":"approve","stateMutability":"nonpayable","inputs":[{"name":"spender","type":"address"},{"name":"amount","type":"uint256"}],"outputs":[{"type":"bool"}]},
          {"type":"function","name":"transfer","stateMutability":"nonpayable","inputs":[{"name":"to","type":"address"},{"name":"amount","type":"uint256"}],"outputs":[{"type":"bool"}]}]
         """;
-    private const string EscrowAbi = """
-        [{"type":"function","name":"deposit","stateMutability":"nonpayable","inputs":[{"name":"amount","type":"uint256"}],"outputs":[]},
-         {"type":"function","name":"withdrawBalance","stateMutability":"nonpayable","inputs":[{"name":"amount","type":"uint256"}],"outputs":[]}]
+    private const string PayoutsAbi = """
+        [{"type":"function","name":"withdraw","stateMutability":"nonpayable","inputs":[{"name":"amount","type":"uint256"}],"outputs":[]},
+         {"type":"function","name":"emergencyStop","stateMutability":"nonpayable","inputs":[],"outputs":[]},
+         {"type":"function","name":"setServerKey","stateMutability":"nonpayable","inputs":[{"name":"serverKey_","type":"address"}],"outputs":[]}]
         """;
 
     private static readonly HexBigInteger Gas = new(500_000);
@@ -48,8 +51,8 @@ public sealed class Tenant
 
     /// <summary>
     /// The stack's company wallet: the throwaway key that deployed the contracts
-    /// (dev/chain/deploy.sh). Credits are bought from it, and it pays every
-    /// settlement out of the float it keeps in the escrow.
+    /// (dev/chain/deploy.sh). Credits are bought from it, payees are paid from it,
+    /// and it owns the payout contract.
     /// </summary>
     public static Tenant Company(Stack stack) => new(stack, new EthECKey(
         Environment.GetEnvironmentVariable("DECLOUD_COMPANY_KEY") is { Length: > 0 } key
@@ -140,51 +143,90 @@ public sealed class Tenant
         await SendAsync(usdcContract.GetFunction("transfer"), "transfer", _stack.CompanyWallet, amount);
     }
 
-    /// <summary>As the company wallet: put test USDC into the escrow, where payouts are taken from.</summary>
-    public async Task DepositFloatAsync(decimal usdc)
+    /// <summary>As a payee: withdraw earnings from the payout contract to this wallet.</summary>
+    public async Task WithdrawEarningsAsync(decimal usdc)
     {
-        var amount = await FaucetAsync(usdc);
-        var usdcContract = _web3.Eth.GetContract(UsdcAbi, _stack.UsdcAddress);
-        var escrow = _web3.Eth.GetContract(EscrowAbi, _stack.EscrowAddress);
-        await SendAsync(usdcContract.GetFunction("approve"), "approve", _stack.EscrowAddress, amount);
-        await SendAsync(escrow.GetFunction("deposit"), "deposit", amount);
+        await FundGasAsync();
+        await SendAsync(Payouts.GetFunction("withdraw"), "withdraw", Web3.Convert.ToWei(usdc, 6));
+    }
+
+    /// <summary>As a payee: would the contract let this wallet withdraw that much now?</summary>
+    public async Task<bool> CanWithdrawAsync(decimal usdc)
+    {
+        try
+        {
+            await _web3.Eth.Transactions.Call.SendRequestAsync(Payouts.GetFunction("withdraw")
+                .CreateCallInput(Address, null, null, Web3.Convert.ToWei(usdc, 6)));
+            return true;
+        }
+        catch (Nethereum.JsonRpc.Client.RpcResponseException)
+        {
+            return false;
+        }
+    }
+
+    private Nethereum.Contracts.Contract Payouts => _web3.Eth.GetContract(PayoutsAbi, _stack.PayoutsAddress);
+
+    /// <summary>As the company wallet: remove the server key and call off everything that is still waiting.</summary>
+    public Task EmergencyStopAsync() => SendAsync(Payouts.GetFunction("emergencyStop"), "emergencyStop");
+
+    /// <summary>
+    /// As the company wallet: say which key can add earnings. Give a gas price to outbid
+    /// something waiting for the next block; then this returns without waiting to be mined.
+    /// Keep the price close: later transactions base their own on the recent ones.
+    /// </summary>
+    public async Task SetServerKeyAsync(string serverKey, BigInteger? gasPrice = null)
+    {
+        var set = Payouts.GetFunction("setServerKey");
+        if (gasPrice is { } price)
+            await set.SendTransactionAsync(Address, Gas, new HexBigInteger(price), null, serverKey);
+        else
+            await SendAsync(set, "setServerKey", serverKey);
     }
 
     private async Task<BigInteger> FaucetAsync(decimal usdc)
     {
         var amount = new BigInteger(usdc * 1_000_000m); // USDC has 6 decimals
 
-        // Gas money. anvil_setBalance exists only on Anvil (checked by Stack).
-        await _web3.Client.SendRequestAsync<object>("anvil_setBalance", null,
-            Address, "0x" + BigInteger.Pow(10, 21).ToString("x"));
-
+        await FundGasAsync();
         await SendAsync(_web3.Eth.GetContract(UsdcAbi, _stack.UsdcAddress).GetFunction("faucet"), "faucet", Address, amount);
         return amount;
     }
 
-    /// <summary>
-    /// As the company wallet: send, without waiting for it to be mined, a transaction
-    /// that takes the whole float out of the escrow. Give a gas price to outbid something
-    /// waiting for the next block. Keep it close: later transactions base their own price
-    /// on the recent ones.
-    /// </summary>
-    public async Task SendWithdrawFloatAsync(BigInteger gasPrice)
-    {
-        var withdraw = _web3.Eth.GetContract(EscrowAbi, _stack.EscrowAddress).GetFunction("withdrawBalance");
-        await withdraw.SendTransactionAsync(Address, Gas, new HexBigInteger(gasPrice), null, BigInteger.Zero);
-    }
+    /// <summary>Gas money. anvil_setBalance exists only on Anvil (checked by Stack).</summary>
+    private Task FundGasAsync() => _web3.Client.SendRequestAsync<object>("anvil_setBalance", null,
+        Address, "0x" + BigInteger.Pow(10, 21).ToString("x"));
 
     /// <summary>
-    /// With the orchestrator's key (<see cref="Admin"/>): have the escrow move money
-    /// from a user to this wallet, without the orchestrator knowing.
+    /// With the orchestrator's key (<see cref="Admin"/>), as a thief would: add earnings
+    /// for a wallet to the payout contract, without the orchestrator knowing.
     /// </summary>
-    public async Task SettleDirectlyAsync(string user, decimal usdc)
+    public async Task AddEarningsDirectlyAsync(string payee, decimal usdc)
     {
-        const string abi = """[{"type":"function","name":"batchReportUsage","stateMutability":"nonpayable","inputs":[{"name":"users","type":"address[]"},{"name":"nodes","type":"address[]"},{"name":"amounts","type":"uint256[]"},{"name":"vmIds","type":"string[]"}],"outputs":[]}]""";
-        var receipt = await _web3.Eth.GetContract(abi, _stack.EscrowAddress).GetFunction("batchReportUsage")
-            .SendTransactionAndWaitForReceiptAsync(Address, new HexBigInteger(500_000), null, CancellationToken.None,
-                new[] { user }, new[] { Address }, new[] { Web3.Convert.ToWei(usdc, 6) }, new[] { "not-in-the-ledger" });
-        if (receipt.Status.Value != 1) throw new InvalidOperationException("direct settlement failed");
+        var amount = Web3.Convert.ToWei(usdc, 6);
+        var message = new AddEarnings
+        {
+            Gas = 500_000,
+            Lines = [new Line { Payee = payee, Amount = amount, Parts = [amount, 0, 0, 0, 0, 0, 0, 0, 0] }]
+        };
+        var receipt = await _web3.Eth.GetContractTransactionHandler<AddEarnings>()
+            .SendRequestAndWaitForReceiptAsync(_stack.PayoutsAddress, message);
+        Assert.True(receipt.Status.Value == 1 && receipt.Logs.Length == 1, "the contract did not add the earnings");
+    }
+
+    [Function("addEarnings")]
+    private sealed class AddEarnings : FunctionMessage
+    {
+        [Parameter("tuple[]", "lines", 1, "Line")] public List<Line> Lines { get; set; } = [];
+    }
+
+    [Struct("Line")]
+    private sealed class Line
+    {
+        [Parameter("address", "payee", 1)] public string Payee { get; set; } = "";
+        [Parameter("uint128", "earnedBefore", 2)] public BigInteger EarnedBefore { get; set; }
+        [Parameter("uint128", "amount", 3)] public BigInteger Amount { get; set; }
+        [Parameter("uint128[9]", "parts", 4)] public List<BigInteger> Parts { get; set; } = [];
     }
 
     /// <summary>Signed in, ToS accepted, and <paramref name="usdc"/> of credits bought and visible.</summary>

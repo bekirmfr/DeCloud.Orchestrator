@@ -17,8 +17,8 @@ public interface IBlockchainService
     // ═══════════════════════════════════════════════════════════════════════════
 
     /// <summary>
-    /// What a wallet holds in the escrow contract, in USDC. For the company
-    /// wallet this is the money settlements are paid from.
+    /// What a wallet holds in the old escrow contract, in USDC. Needed to carry
+    /// balances from before credits over.
     /// </summary>
     Task<decimal> GetEscrowBalanceAsync(string walletAddress);
 
@@ -34,24 +34,16 @@ public interface IBlockchainService
     /// </summary>
     Task<List<UsdcTransfer>> GetCreditPurchasesAsync(long fromBlock, long toBlock);
 
-    /// <summary>
-    /// Share of each settled charge the escrow contract keeps for the platform
-    /// (0.15 = 15%). Read from the contract, which is what enforces it.
-    /// </summary>
-    Task<decimal> GetPlatformFeeRatioAsync();
-
     // ═══════════════════════════════════════════════════════════════════════════
     // SETTLEMENT TRANSACTIONS
     // Signing and sending are separate so the transaction can be stored in between.
     // ═══════════════════════════════════════════════════════════════════════════
 
     /// <summary>
-    /// Sign a transaction that pays these lines, without sending it. Throws if the
-    /// contract would reject it. It only moves the amounts given: replicated
-    /// storage is already priced in them, so the contract's own storage charge
-    /// (settleCycle) must not be used on top.
+    /// Sign a transaction that adds these earnings to the payout contract, without
+    /// sending it. Throws if the contract would reject it.
     /// </summary>
-    Task<SignedSettlement> SignSettlementAsync(IReadOnlyCollection<SettlementBatch> lines);
+    Task<SignedSettlement> SignSettlementAsync(IReadOnlyCollection<SettlementLine> lines);
 
     /// <summary>
     /// Send a signed transaction. Sending the same one again is harmless. A
@@ -70,9 +62,16 @@ public interface IBlockchainService
     /// </summary>
     Task<bool> IsNonceUsedUpAsync(long nonce);
 
-    /// <summary>
-    /// Everything the escrow contract has ever settled, in USDC, as of the
-    /// newest block that is RequiredConfirmations deep.
-    /// </summary>
-    Task<decimal> GetTotalSettledAsync();
+    // ═══════════════════════════════════════════════════════════════════════════
+    // THE PAYOUT CONTRACT
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    /// <summary>The payout contract and the money behind it, as of the newest block that is RequiredConfirmations deep.</summary>
+    Task<PayoutContractState> GetPayoutContractStateAsync();
+
+    /// <summary>What a payee has earned in the payout contract at a block, in USDC: withdrawn and waiting included, called off excluded.</summary>
+    Task<decimal> GetEarnedAsync(string payeeWallet, ulong block);
+
+    /// <summary>When an emergency stop ended this round of the payout contract.</summary>
+    Task<DateTime> GetEmergencyStopTimeAsync(long round, ulong block);
 }

@@ -239,7 +239,7 @@ parse_args() {
                 shift 2
                 ;;
             --platform-fee)
-                log_warn "--platform-fee is ignored: the escrow contract sets the platform fee"
+                log_warn "--platform-fee is ignored: it is Payment:PlatformFeeRatio in appsettings.json"
                 shift 2
                 ;;
             --min-settlement)

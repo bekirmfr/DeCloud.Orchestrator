@@ -12,8 +12,9 @@ namespace DeCloud.Scenarios;
 /// <summary>
 /// Settlement on the local stack, which settles every few seconds however little
 /// is owed (Payment__* settings in dev/compose.yml). Customers pay with credits;
-/// the company wallet pays the payees out of its float in the escrow. What the
-/// orchestrator says is settled is always checked against what the escrow paid.
+/// what payees earned is added to the payout contract, and they withdraw it from
+/// the company wallet 24 hours later. The tests move the chain's clock for that.
+/// What the orchestrator says is settled is always checked against the contract.
 /// </summary>
 [Collection(StackCollection.Name)]
 public sealed class SettlementTests
@@ -30,15 +31,16 @@ public sealed class SettlementTests
         var vmId = await tenant.CreateVmAsync(cpuCores: 4, memoryGb: 4);
         await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
 
-        // Several settlements, so a charge that is paid twice would show.
-        await Stack.Eventually("two settlements", SettleTimeout, async () =>
+        // Several settlements, so a charge that is settled twice would show.
+        await _stack.EventuallySettled("two settlements", SettleTimeout, async () =>
             SettlementTxs(await tenant.GetUsageAsync(vmId)).Count >= 2);
 
         await tenant.DeleteVmAsync(vmId);
         var usage = await WaitUntilAllSettledAsync(tenant, vmId);
 
         await AssertSuccessfulAsync(usage);
-        await AssertPaidAsync(tenant, vmId, 25m, usage);
+        Assert.Equal(usage.Sum(Cost), 25m - await tenant.GetBalanceAsync());
+        await AssertContractMatchesBooksAsync();
 
         // The monthly statistics add up to the same charges, split by resource.
         var month = await tenant.GetStatisticsAsync("spending");
@@ -64,14 +66,9 @@ public sealed class SettlementTests
         // and nobody has used more credit than they bought.
         var admin = Tenant.Admin(_stack);
         await admin.SignInAsync();
-        using var adminApi = admin.Api();
         JsonElement books = default;
         await Stack.Eventually("a books check that has seen these charges", SettleTimeout, async () =>
-        {
-            var body = await Tenant.ReadAsync(await adminApi.GetAsync("/api/payment/books-check"), "books check");
-            return body.TryGetProperty("data", out books) && books.ValueKind == JsonValueKind.Object
-                && books.GetProperty("charged").GetDecimal() >= usage.Sum(Cost);
-        });
+            (books = await CheckAsync(admin, "books-check")).GetProperty("charged").GetDecimal() >= usage.Sum(Cost));
         Assert.True(books.GetProperty("balanced").GetBoolean(), $"the books do not add up: {books}");
         Assert.Empty(books.GetProperty("overdrawn").EnumerateArray());
         Assert.True(books.GetProperty("creditsAdded").GetDecimal() >= 25m);
@@ -106,8 +103,22 @@ public sealed class SettlementTests
         });
         Assert.Equal(price, fee.GetProperty("cost").GetDecimal());
 
-        // The author can withdraw the price minus the contract's fee, 15% by default.
-        Assert.Equal(price * 0.85m, await _stack.GetEarnedAsync(author.Address));
+        // The author earned the price minus the platform fee, 15% by default, all of it as a
+        // template fee. The money waits 24 hours; then the author withdraws it, in parts if
+        // they like, and it comes straight from the company wallet.
+        const decimal net = price * 0.85m;
+        Assert.Equal(new Stack.Earnings(net, 0m, 0m, net), await _stack.GetEarningsAsync(author.Address));
+        var added = Assert.Single(await _stack.GetAdditionsAsync(), a => a.Payee == author.Address);
+        Assert.Equal(net, added.Parts[6]);
+        Assert.False(await author.CanWithdrawAsync(net), "the author could withdraw before the 24 hours were over");
+
+        await _stack.NextDayAsync();
+        Assert.False(await author.CanWithdrawAsync(net + 0.000001m), "the author could withdraw more than earned");
+        await author.WithdrawEarningsAsync(0.7m);
+        await author.WithdrawEarningsAsync(net - 0.7m);
+        Assert.Equal(net, await _stack.GetUsdcAsync(author.Address));
+        Assert.Equal(new Stack.Earnings(net, net, 0m, 0m), await _stack.GetEarningsAsync(author.Address));
+        Assert.Equal(0m, await _stack.GetUsdcAsync(_stack.PayoutsAddress));
 
         using var authorApi = author.Api();
         var earnings = await Tenant.ReadAsync(
@@ -133,97 +144,141 @@ public sealed class SettlementTests
 
         await tenant.DeleteVmAsync(vmId);
         var usage = await WaitUntilAllSettledAsync(tenant, vmId);
-        await AssertPaidAsync(tenant, vmId, 25m, usage);
+        Assert.Equal(usage.Sum(Cost), 25m - await tenant.GetBalanceAsync());
+        await AssertContractMatchesBooksAsync();
     }
 
     [Fact]
-    public async Task A_charge_the_contract_skips_stays_owed_until_it_is_paid()
+    public async Task Charges_the_contract_refuses_stay_owed_until_it_accepts_them()
     {
         var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
         var vmId = await tenant.CreateVmAsync(cpuCores: 4, memoryGb: 4);
         await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
+        await Stack.Eventually("a charge", SettleTimeout, async () => (await tenant.GetUsageAsync(vmId)).Count > 0);
 
-        // Take the company's float out from under a settlement that was already
-        // sent: pause the chain, wait for the settlement to be in the queue, and
-        // have a withdrawal overtake it in the same block.
+        // Take the server key away under a settlement that was already sent: pause the
+        // chain, wait for the settlement to be in the queue, and overtake it in the same block.
         var company = Tenant.Company(_stack);
-        var paidBefore = 0m;
-        List<JsonElement> skipped;
+        var serverKey = Tenant.Admin(_stack).Address;
+        var refused = "";
         try
         {
+            await _stack.NextDayAsync();
             await _stack.AnvilAsync("evm_setIntervalMining", 0);
             try
             {
-                var waiting = "";
                 await Stack.Eventually("a settlement waiting to be mined", SettleTimeout, async () =>
                 {
-                    waiting = await _stack.AnvilAsync("txpool_content");
-                    if (Mentions(waiting, vmId)) return true;
-                    // Let anybody else's settlement through: only one is sent at a time. Mining
-                    // an empty queue could take in this VM's, sent just after the look above.
-                    if (waiting.Contains(_stack.EscrowAddress[2..], StringComparison.OrdinalIgnoreCase))
-                        await _stack.AnvilAsync("evm_mine");
+                    refused = await _stack.AnvilAsync("txpool_content");
+                    if (refused.Contains(_stack.PayoutsAddress[2..], StringComparison.OrdinalIgnoreCase)) return true;
+                    // Nothing yet: perhaps every payee had just been settled. Another day.
+                    await _stack.NextDayAsync();
+                    await Task.Delay(TimeSpan.FromSeconds(5));
                     return false;
                 });
-                await company.SendWithdrawFloatAsync(2 * HighestGasPrice(waiting));
+                await company.SetServerKeyAsync(Nobody, 2 * HighestGasPrice(refused));
                 await _stack.AnvilAsync("evm_mine");
             }
             finally
             {
                 await _stack.AnvilAsync("evm_setIntervalMining", 1);
             }
-            Assert.Equal(0m, await _stack.GetEscrowBalanceAsync(company.Address));
 
-            // The settlement transaction itself succeeds, but it did not pay this
-            // VM's line. Give the orchestrator time for a few more runs.
+            // Give the orchestrator time for a few more runs. Nothing can be settled, and
+            // nothing is lost: the charges are owed again.
+            var before = SettlementTxs(await tenant.GetUsageAsync(vmId));
             await Task.Delay(TimeSpan.FromSeconds(20));
-            var soFar = await tenant.GetUsageAsync(vmId);
-            skipped = soFar.Where(u => !IsSettled(u)).ToList();
-            paidBefore = soFar.Where(IsSettled).Sum(Cost);
-            Assert.NotEmpty(skipped);
+            await _stack.NextDayAsync();
+            await Task.Delay(TimeSpan.FromSeconds(10));
+            var usage = await tenant.GetUsageAsync(vmId);
+            Assert.Equal(before, SettlementTxs(usage));
+            Assert.Contains(usage, u => !IsSettled(u));
         }
         finally
         {
-            // The other scenarios need the float too.
-            await company.DepositFloatAsync(1_000_000m);
+            // The other scenarios need it too.
+            await company.SetServerKeyAsync(serverKey);
         }
 
-        // Money is back: what was skipped is paid after all, and only once.
         await tenant.DeleteVmAsync(vmId);
-        var usage = await WaitUntilAllSettledAsync(tenant, vmId);
-
-        Assert.True(usage.Sum(Cost) >= paidBefore + skipped.Sum(Cost), "a skipped charge disappeared");
-        await AssertPaidAsync(tenant, vmId, 25m, usage);
+        var settled = await WaitUntilAllSettledAsync(tenant, vmId);
+        await AssertSuccessfulAsync(settled);
+        Assert.Equal(settled.Sum(Cost), 25m - await tenant.GetBalanceAsync());
+        await AssertContractMatchesBooksAsync();
     }
 
     [Fact]
-    public async Task A_payment_the_ledger_does_not_know_is_noticed()
+    public async Task What_an_emergency_stop_calls_off_is_owed_again_and_settled_once()
+    {
+        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
+        var vmId = await tenant.CreateVmAsync(cpuCores: 4, memoryGb: 4);
+        await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
+        await _stack.EventuallySettled("a settlement", SettleTimeout, async () =>
+            SettlementTxs(await tenant.GetUsageAsync(vmId)).Count >= 1);
+        // Everything settled so far is the payees' for good; what comes now is still waiting.
+        await _stack.NextDayAsync();
+        var safe = SettlementTxs(await tenant.GetUsageAsync(vmId));
+        await Stack.Eventually("a settlement that is still waiting", SettleTimeout, async () =>
+            !SettlementTxs(await tenant.GetUsageAsync(vmId)).IsSubsetOf(safe));
+        await tenant.DeleteVmAsync(vmId);
+        var waiting = SettlementTxs(await tenant.GetUsageAsync(vmId)).Except(safe).ToHashSet();
+
+        var company = Tenant.Company(_stack);
+        try
+        {
+            await company.EmergencyStopAsync();
+            await Stack.Eventually("the called off charges to be owed again", SettleTimeout, async () =>
+                !SettlementTxs(await tenant.GetUsageAsync(vmId)).Overlaps(waiting));
+            var usage = await tenant.GetUsageAsync(vmId);
+            Assert.Contains(usage, u => !IsSettled(u));
+            Assert.Superset(safe, SettlementTxs(usage));
+        }
+        finally
+        {
+            await company.SetServerKeyAsync(Tenant.Admin(_stack).Address);
+        }
+
+        var settled = await WaitUntilAllSettledAsync(tenant, vmId);
+        Assert.DoesNotContain(SettlementTxs(settled), waiting.Contains);
+        Assert.Equal(settled.Sum(Cost), 25m - await tenant.GetBalanceAsync());
+        await AssertContractMatchesBooksAsync();
+    }
+
+    [Fact]
+    public async Task Earnings_the_ledger_does_not_know_are_noticed()
     {
         var admin = Tenant.Admin(_stack);
         await admin.SignInAsync();
-        var before = await LedgerDifferenceAsync(admin);
+        var before = (await CheckAsync(admin, "ledger-check")).GetProperty("difference").GetDecimal();
 
-        // Settle 1 USDC of the company's float behind the orchestrator's back, with its own key.
-        await admin.SettleDirectlyAsync(_stack.CompanyWallet, 1m);
+        // Add 1 USDC of earnings behind the orchestrator's back, with its own key.
+        await admin.AddEarningsDirectlyAsync(new Tenant(_stack).Address, 1m);
 
-        await Stack.Eventually("the check to notice the payment", SettleTimeout, async () =>
-            await LedgerDifferenceAsync(admin) == before - 1m);
+        JsonElement check = default;
+        await Stack.Eventually("the check to notice them", SettleTimeout, async () =>
+            (check = await CheckAsync(admin, "ledger-check")).GetProperty("difference").GetDecimal() == before - 1m);
+
+        // The same check says whether the company wallet can pay everybody.
+        Assert.Equal(0m, check.GetProperty("shortfall").GetDecimal());
+        Assert.True(check.GetProperty("companyBalance").GetDecimal() > 0m);
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────
 
-    /// <summary>Settled according to the ledger, minus settled according to the contract.</summary>
-    private static async Task<decimal> LedgerDifferenceAsync(Tenant admin)
+    private const string Nobody = "0x0000000000000000000000000000000000000000";
+
+    /// <summary>The last result of one of the administrator's checks; waits for the first one to complete.</summary>
+    private static async Task<JsonElement> CheckAsync(Tenant admin, string name)
     {
         using var api = admin.Api();
         JsonElement check = default;
-        await Stack.Eventually("a ledger check", SettleTimeout, async () =>
+        await Stack.Eventually($"a {name}", SettleTimeout, async () =>
         {
             // No "data" until the first check has completed.
-            var body = await Tenant.ReadAsync(await api.GetAsync("/api/payment/ledger-check"), "ledger check");
-            return body.TryGetProperty("data", out check);
+            var body = await Tenant.ReadAsync(await api.GetAsync($"/api/payment/{name}"), name);
+            return body.TryGetProperty("data", out check) && check.ValueKind == JsonValueKind.Object;
         });
-        return check.GetProperty("difference").GetDecimal();
+        return check;
     }
 
     private static bool IsSettled(JsonElement charge) => charge.GetProperty("settled").GetBoolean();
@@ -232,10 +287,10 @@ public sealed class SettlementTests
     private static HashSet<string> SettlementTxs(IEnumerable<JsonElement> usage) =>
         usage.Where(IsSettled).Select(u => u.GetProperty("settlementTxHash").GetString()!).ToHashSet();
 
-    private static async Task<List<JsonElement>> WaitUntilAllSettledAsync(Tenant tenant, string vmId)
+    private async Task<List<JsonElement>> WaitUntilAllSettledAsync(Tenant tenant, string vmId)
     {
         List<JsonElement> usage = new();
-        await Stack.Eventually("every charge to be settled", SettleTimeout, async () =>
+        await _stack.EventuallySettled("every charge to be settled", SettleTimeout, async () =>
         {
             usage = await tenant.GetUsageAsync(vmId);
             return usage.Count > 0 && usage.All(IsSettled);
@@ -254,27 +309,35 @@ public sealed class SettlementTests
     }
 
     /// <summary>
-    /// The tenant, whose only VM this is, paid exactly what was charged, in credits.
-    /// And the escrow paid the same out for this VM: USDC has 6 decimals, so each
-    /// settlement line may be up to one millionth lower (a VM has at most two lines
-    /// in a transaction: the node operator and a template author).
+    /// Everything together, so nothing is settled twice or lost: what the payees have
+    /// earned in the contract is their share of all settled charges. USDC has 6 decimals,
+    /// so each line of a settlement may be up to one millionth lower.
     /// </summary>
-    private async Task AssertPaidAsync(Tenant tenant, string vmId, decimal bought, List<JsonElement> usage)
+    private async Task AssertContractMatchesBooksAsync()
     {
-        var charged = usage.Sum(Cost);
-        Assert.Equal(charged, bought - await tenant.GetBalanceAsync());
+        var admin = Tenant.Admin(_stack);
+        await admin.SignInAsync();
+        decimal inBooks = 0m, inContract = 0m;
+        var lines = 0;
+        await Stack.Eventually("the contract and the books to agree", TimeSpan.FromMinutes(1), async () =>
+        {
+            var books = await CheckAsync(admin, "books-check");
+            inBooks = books.GetProperty("payeeShare").GetDecimal() - books.GetProperty("owedToPayees").GetDecimal();
 
-        var paid = (await _stack.GetPaymentsAsync(vmId)).Values.Sum();
-        Assert.InRange(charged - paid, 0m, 0.000002m * SettlementTxs(usage).Count);
+            // Without what Earnings_the_ledger_does_not_know_are_noticed added.
+            var ours = (await CheckAsync(admin, "ledger-check")).GetProperty("difference").GetDecimal();
+            var additions = await _stack.GetAdditionsAsync();
+            lines = additions.Count;
+            inContract = ours;
+            foreach (var payee in additions.Select(a => a.Payee).Distinct())
+                inContract += (await _stack.GetEarningsAsync(payee)).Earned;
+            return inBooks - inContract is >= 0m && inBooks - inContract <= 0.000001m * lines;
+        });
     }
 
     private static BigInteger HighestGasPrice(string transactions) =>
         Regex.Matches(transactions, "\"(?:gasPrice|maxFeePerGas)\":\\s*\"(0x[0-9a-fA-F]+)\"")
             .Max(m => new HexBigInteger(m.Groups[1].Value).Value);
-
-    // A VM id appears in a transaction's input data as the hex of its characters.
-    private static bool Mentions(string transactions, string vmId) =>
-        transactions.Contains(Convert.ToHexString(System.Text.Encoding.ASCII.GetBytes(vmId)), StringComparison.OrdinalIgnoreCase);
 
     private async Task<string> PublishTemplateAsync(Tenant author, decimal price)
     {

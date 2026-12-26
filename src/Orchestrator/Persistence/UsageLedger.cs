@@ -15,7 +15,11 @@ namespace Orchestrator.Persistence;
 /// A charge is in one of three states:
 ///   owed      SettledOnChain = false, no SettlementTxHash
 ///   reserved  SettledOnChain = false, SettlementTxHash = the transaction that may pay it
-///   settled   SettledOnChain = true,  SettlementTxHash = the transaction that paid it
+///   settled   SettledOnChain = true,  SettlementTxHash = the transaction that settled it
+///
+/// Settled means that the payee's share was added to their earnings in the payout
+/// contract, from where they withdraw it themselves after 24 hours. An emergency stop
+/// within those 24 hours makes it owed again.
 /// </summary>
 public sealed class UsageLedger
 {
@@ -241,58 +245,57 @@ public sealed class UsageLedger
     /// </summary>
     public async Task ReserveAsync(OnChainSettlement settlement)
     {
-        foreach (var batch in settlement.Batches)
+        foreach (var line in settlement.Lines)
         {
-            var ids = batch.UsageRecordIds;
+            var ids = line.UsageRecordIds;
             var result = await Records.UpdateManyAsync(
                 r => ids.Contains(r.Id) && !r.SettledOnChain && r.SettlementTxHash == null,
                 Builders<UsageRecord>.Update
                     .Set(r => r.SettlementTxHash, settlement.TxHash)
-                    .Set(r => r.PayeeWallet, batch.PayeeWallet));
+                    .Set(r => r.PayeeWallet, line.PayeeWallet));
             if (result.ModifiedCount != ids.Count)
                 throw new InvalidOperationException(
-                    $"Only {result.ModifiedCount} of {ids.Count} charges of VM {batch.VmId} were still owed; settlement not sent.");
+                    $"Only {result.ModifiedCount} of {ids.Count} charges owed to {line.PayeeWallet} were still owed; settlement not sent.");
         }
         await Settlements.InsertOneAsync(settlement);
     }
 
     /// <summary>
-    /// Record what the transaction paid. Safe to repeat: it first undoes what an
-    /// earlier call recorded for the same transaction (the chain may have
-    /// re-ordered it into another block with a different outcome).
+    /// Record which lines the contract added: on the charges, then on the settlement.
+    /// Safe to repeat: it first undoes what an earlier call recorded for the same
+    /// transaction (the chain may have re-ordered it into another block with a
+    /// different outcome).
     /// </summary>
-    public async Task ApplyPaymentsAsync(string txHash, IEnumerable<SettlementPayment> payments)
+    public async Task ApplyOutcomeAsync(OnChainSettlement settlement)
     {
         await Records.UpdateManyAsync(
-            r => r.SettlementTxHash == txHash && r.SettledOnChain,
+            r => r.SettlementTxHash == settlement.TxHash && r.SettledOnChain,
             Builders<UsageRecord>.Update.Set(r => r.SettledOnChain, false));
 
-        foreach (var paid in payments)
-        {
-            // The contract decides the fee, so the split is taken from what it did.
-            var feeRatio = paid.PlatformFee / paid.Batch.Amount;
-            var fee = new BsonDocument("$multiply",
-                new BsonArray { "$" + nameof(UsageRecord.TotalCost), new BsonDecimal128(feeRatio) });
+        var payees = settlement.Lines.Where(l => l.Accepted).Select(l => l.PayeeWallet).ToList();
+        await Records.UpdateManyAsync(
+            Where.Eq(r => r.SettlementTxHash, settlement.TxHash) & Where.In(r => r.PayeeWallet, payees),
+            Builders<UsageRecord>.Update.Set(r => r.SettledOnChain, true));
 
-            await Records.UpdateManyAsync(
-                Where.Eq(r => r.SettlementTxHash, txHash)
-                    & Where.Eq(r => r.VmId, paid.Batch.VmId)
-                    & Where.Eq(r => r.UserId, paid.Batch.UserId)
-                    & Where.Eq(r => r.PayeeWallet, paid.Batch.PayeeWallet),
-                Builders<UsageRecord>.Update.Pipeline(new BsonDocument[]
-                {
-                    new("$set", new BsonDocument
-                    {
-                        { nameof(UsageRecord.SettledOnChain), true },
-                        { nameof(UsageRecord.PlatformFee), fee },
-                        { nameof(UsageRecord.NodeShare), new BsonDocument("$subtract",
-                            new BsonArray { "$" + nameof(UsageRecord.TotalCost), fee }) }
-                    })
-                }));
-        }
+        settlement.UpdatedAt = DateTime.UtcNow;
+        await Settlements.ReplaceOneAsync(s => s.TxHash == settlement.TxHash, settlement);
     }
 
-    /// <summary>Charges the transaction did not pay go back to owed.</summary>
+    /// <summary>
+    /// An emergency stop called the settlement off: what it added is owed again.
+    /// Safe to repeat, so it also finishes a call that was cut short.
+    /// </summary>
+    public async Task CallOffAsync(OnChainSettlement settlement)
+    {
+        await Records.UpdateManyAsync(
+            r => r.SettlementTxHash == settlement.TxHash,
+            Builders<UsageRecord>.Update
+                .Set(r => r.SettledOnChain, false)
+                .Set(r => r.SettlementTxHash, null));
+        await SetStatusAsync(settlement.TxHash, OnChainSettlementStatus.CalledOff);
+    }
+
+    /// <summary>Charges the transaction did not settle go back to owed.</summary>
     public async Task<long> ReleaseUnpaidAsync(string txHash)
     {
         var result = await Records.UpdateManyAsync(
@@ -315,57 +318,75 @@ public sealed class UsageLedger
         }
     }
 
-    /// <summary>What the ledger says each transaction paid, per VM. All transactions, or only those without a stored settlement.</summary>
-    public async Task<List<SettledLine>> GetSettledLinesAsync(bool onlyWithoutSettlement)
-    {
-        var query = Records.Aggregate()
-            .Match(r => r.SettledOnChain)
-            // One line of a transaction: a VM's charges to one payee. The amount
-            // sent is their sum, cut to USDC's 6 decimals.
-            .Group(new BsonDocument
-            {
-                { "_id", new BsonDocument
-                    {
-                        { "tx", "$" + nameof(UsageRecord.SettlementTxHash) },
-                        { "vm", "$" + nameof(UsageRecord.VmId) },
-                        { "payee", new BsonDocument("$ifNull", new BsonArray
-                            { "$" + nameof(UsageRecord.PayeeWallet), "$" + nameof(UsageRecord.NodeId) }) }
-                    } },
-                { "amount", new BsonDocument("$sum", "$" + nameof(UsageRecord.TotalCost)) }
-            })
-            .AppendStage<BsonDocument>(new BsonDocument("$group", new BsonDocument
-            {
-                { "_id", new BsonDocument { { "tx", "$_id.tx" }, { "vm", "$_id.vm" } } },
-                { "amount", new BsonDocument("$sum",
-                    new BsonDocument("$trunc", new BsonArray { "$amount", 6 })) }
-            }));
-
-        if (onlyWithoutSettlement)
-        {
-            query = query
-                .AppendStage<BsonDocument>(new BsonDocument("$lookup", new BsonDocument
-                {
-                    { "from", Settlements.CollectionNamespace.CollectionName },
-                    { "localField", "_id.tx" },
-                    { "foreignField", "_id" },
-                    { "as", "settlement" }
-                }))
-                .AppendStage<BsonDocument>(new BsonDocument("$match",
-                    new BsonDocument("settlement", new BsonArray())));
-        }
-
-        var rows = await query.ToListAsync();
-        return rows.Select(r => new SettledLine(
-            r["_id"].AsBsonDocument.GetValue("tx", BsonNull.Value) is BsonString tx ? tx.Value : "",
-            r["_id"]["vm"].AsString,
-            r["amount"].ToDecimal())).ToList();
-    }
-
     /// <summary>Settlements still waiting for the chain, in the order they were sent.</summary>
     public Task<List<OnChainSettlement>> GetOpenSettlementsAsync() =>
         Settlements.Find(s => s.Status == OnChainSettlementStatus.Sent || s.Status == OnChainSettlementStatus.Mined)
             .SortBy(s => s.Nonce)
             .ToListAsync();
+
+    /// <summary>
+    /// Final settlements that added earnings before the contract's current round. An
+    /// emergency stop came after them; whether it still caught them is a matter of time.
+    /// </summary>
+    public Task<List<OnChainSettlement>> GetSettlementsBeforeRoundAsync(string contract, long round) =>
+        Settlements.Find(s => s.Contract == contract
+                && s.Status == OnChainSettlementStatus.Confirmed && s.AddedAt != null && s.Round < round)
+            .ToListAsync();
+
+    /// <summary>What we added to the payout contract, per payee, according to our settlements.</summary>
+    public async Task<Dictionary<string, PayeeBooks>> GetPayeeBooksAsync(string contract)
+    {
+        const string line = "$Batches.";
+        var amount = line + nameof(SettlementLine.Amount);
+        var rows = await Settlements.Aggregate()
+            .Match(s => s.Contract == contract && s.AddedAt != null
+                && (s.Status == OnChainSettlementStatus.Mined
+                    || s.Status == OnChainSettlementStatus.Confirmed
+                    || s.Status == OnChainSettlementStatus.CalledOff))
+            .AppendStage<BsonDocument>(new BsonDocument("$unwind", "$Batches"))
+            .AppendStage<BsonDocument>(new BsonDocument("$match",
+                new BsonDocument("Batches." + nameof(SettlementLine.Accepted), true)))
+            .AppendStage<BsonDocument>(new BsonDocument("$group", new BsonDocument
+            {
+                { "_id", line + nameof(SettlementLine.PayeeWallet) },
+                { "added", new BsonDocument("$sum", amount) },
+                { "earned", new BsonDocument("$sum", new BsonDocument("$cond", new BsonArray
+                    {
+                        new BsonDocument("$eq", new BsonArray
+                            { "$" + nameof(OnChainSettlement.Status), (int)OnChainSettlementStatus.CalledOff }),
+                        0,
+                        amount
+                    })) },
+                // What was called off no longer waits.
+                { "last", new BsonDocument("$max", new BsonDocument("$cond", new BsonArray
+                    {
+                        new BsonDocument("$eq", new BsonArray
+                            { "$" + nameof(OnChainSettlement.Status), (int)OnChainSettlementStatus.CalledOff }),
+                        BsonNull.Value,
+                        "$" + nameof(OnChainSettlement.AddedAt)
+                    })) }
+            }))
+            .ToListAsync();
+
+        return rows.Select(r => new PayeeBooks(
+                r["_id"].AsString, r["earned"].ToDecimal(), r["added"].ToDecimal(),
+                r["last"].ToNullableUniversalTime()))
+            .ToDictionary(b => b.PayeeWallet);
+    }
+
+    /// <summary>What payees have earned that is not settled, or only in a settlement still under way.</summary>
+    public async Task<decimal> GetUnsettledShareAsync()
+    {
+        var sum = await Records.Aggregate()
+            .Match(r => !r.SettledOnChain)
+            .Group(new BsonDocument
+            {
+                { "_id", BsonNull.Value },
+                { "total", SumOf(nameof(UsageRecord.NodeShare)) }
+            })
+            .FirstOrDefaultAsync();
+        return sum?["total"].ToDecimal() ?? 0m;
+    }
 
     public Task SetStatusAsync(string txHash, OnChainSettlementStatus status, string? blockHash = null) =>
         Settlements.UpdateOneAsync(

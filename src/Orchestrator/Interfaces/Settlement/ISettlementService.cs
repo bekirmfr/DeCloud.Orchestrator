@@ -80,10 +80,10 @@ public interface ISettlementService
     // ═══════════════════════════════════════════════════════════════════════════
 
     /// <summary>
-    /// What can be settled now: owed charges the user's escrow balance covers,
-    /// oldest first, grouped into one batch per user, payee and VM.
+    /// What is owed now and can be settled: one line per payee who is owed at
+    /// least MinSettlementAmount and may be paid. EarnedBefore is not filled in.
     /// </summary>
-    Task<List<SettlementBatch>> GetPendingSettlementsAsync();
+    Task<List<SettlementLine>> GetPendingSettlementsAsync();
 }
 
 /// <summary>

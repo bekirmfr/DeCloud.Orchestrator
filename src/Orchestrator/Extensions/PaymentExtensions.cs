@@ -1,4 +1,5 @@
 using MongoDB.Driver;
+using Nethereum.Util;
 using Orchestrator.Interfaces.Blockchain;
 using Orchestrator.Models;
 using Orchestrator.Models.Payment;
@@ -69,6 +70,17 @@ public static class PaymentExtensions
                 if (string.IsNullOrWhiteSpace(config.UsdcTokenAddress))
                 {
                     throw new ArgumentException("UsdcTokenAddress is required");
+                }
+
+                if (!string.IsNullOrWhiteSpace(config.PayoutContractAddress) &&
+                    !config.PayoutContractAddress.IsValidEthereumAddressHexFormat())
+                {
+                    throw new ArgumentException("PayoutContractAddress is not an address");
+                }
+
+                if (config.PlatformFeeRatio < 0m || config.PlatformFeeRatio >= 1m)
+                {
+                    throw new ArgumentException("PlatformFeeRatio must be at least 0 and below 1");
                 }
 
                 // Validate orchestrator wallet (critical for settlements)

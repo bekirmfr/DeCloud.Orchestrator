@@ -8,7 +8,7 @@
 #
 #   mongo         empty database on every start (tmpfs, nothing kept on disk)
 #   anvil         throwaway local chain, chain id 80002
-#   deploy        one-shot job: MockUSDC + the real DeCloudEscrow onto anvil;
+#   deploy        one-shot job: MockUSDC + the real contracts onto anvil;
 #                 writes the addresses to dev/.run/deployed.env
 #   orchestrator  this repository, built from source
 #   node-1/node-2 simulated nodes: the real NodeAgent with fake VMs
@@ -121,6 +121,7 @@ services:
         . /run/decloud/deployed.env
         export Payment__ChainId="$$CHAIN_ID"
         export Payment__EscrowContractAddress="$$ESCROW_ADDRESS"
+        export Payment__PayoutContractAddress="$$PAYOUTS_ADDRESS"
         export Payment__UsdcTokenAddress="$$USDC_ADDRESS"
         export Payment__CompanyWalletAddress="$$COMPANY_WALLET_ADDRESS"
         export Payment__OrchestratorWalletAddress="$$ORCHESTRATOR_ADDRESS"
@@ -150,10 +151,10 @@ services:
       # Look for credit purchases every few seconds (production default: every 30 s)
       Billing__PurchaseScanInterval: "00:00:03"
       # Settle every few seconds, however little is owed
-      # (appsettings.json: every minute, at least 1 USDC in total)
+      # (appsettings.json: every minute, at least 1 USDC per payee)
       Payment__SettlementInterval: "00:00:05"
       Payment__SettlementInitialDelay: "00:00:05"
-      Payment__MinSettlementAmount: "0.0001"
+      Payment__MinSettlementAmount: "0.000001"
       # Look for new disk copies every few seconds
       # (production defaults: every 5 min, first time after 2 min)
       Lazysync__AuditInterval: "00:00:10"

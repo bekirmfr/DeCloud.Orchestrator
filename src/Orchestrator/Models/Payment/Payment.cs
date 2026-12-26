@@ -68,7 +68,7 @@ public class UsageRecord
     [BsonRepresentation(BsonType.Decimal128)]
     public decimal NodeShare { get; set; }       // TotalCost - PlatformFee
     [BsonRepresentation(BsonType.Decimal128)]
-    public decimal PlatformFee { get; set; }     // the escrow contract's fee
+    public decimal PlatformFee { get; set; }     // PaymentConfig.PlatformFeeRatio when charged
 
     // What TotalCost is made of. For compute and storage rewards the six parts
     // add up to TotalCost exactly. All null when the split is not known: template fees,
@@ -105,12 +105,23 @@ public class PaymentConfig
     // Blockchain
     public string ChainId { get; set; } = "80002";  // Polygon Amoy
     public string RpcUrl { get; set; } = "https://rpc-amoy.polygon.technology";
+    /// <summary>
+    /// The old escrow contract. Only read: for balances from before credits, and
+    /// by payees who still have earnings to withdraw there.
+    /// </summary>
     public string EscrowContractAddress { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The payout contract (contracts/DeCloudPayouts.sol), where payees' earnings
+    /// are added and withdrawn. While it is empty nothing is settled: earnings
+    /// stay owed and are added once it is set.
+    /// </summary>
+    public string PayoutContractAddress { get; set; } = string.Empty;
     public string UsdcTokenAddress { get; set; } = string.Empty;
 
     /// <summary>
-    /// The company's own wallet. Users buy credits by sending USDC to it, and it
-    /// is the payer of every settlement. The orchestrator needs only the address:
+    /// The company's own wallet. Users buy credits by sending USDC to it, and
+    /// payees are paid from it. The orchestrator needs only the address:
     /// the key stays with the people who run the company.
     /// </summary>
     public string CompanyWalletAddress { get; set; } = string.Empty;
@@ -126,15 +137,19 @@ public class PaymentConfig
     public int PurchaseScanBlocks { get; set; } = 2000;
     
     // Settlement
-    public decimal MinSettlementAmount { get; set; } = 10.0m; // Min for a whole settlement run, not per VM
-    public int MaxSettlementsPerBatch { get; set; } = 10; // // Max 10 per blockchain tx
+    /// <summary>Least a payee must be owed before it is added to the payout contract, in USDC. Less stays owed.</summary>
+    public decimal MinSettlementAmount { get; set; } = 1.0m;
+    public int MaxSettlementsPerBatch { get; set; } = 10; // Payees per blockchain transaction
     public TimeSpan SettlementInterval { get; set; } = TimeSpan.FromHours(24);
     
     /// <summary>Wait after startup before the first settlement run.</summary>
     public TimeSpan SettlementInitialDelay { get; set; } = TimeSpan.FromMinutes(1);
 
-    // The platform fee is not configured here: the escrow contract takes it, so
-    // the contract's platformFeeBps is the only value that counts.
+    /// <summary>
+    /// The part of every charge the platform keeps (0.15 = 15%). It simply stays in
+    /// the company wallet. A change counts for new charges only.
+    /// </summary>
+    public decimal PlatformFeeRatio { get; set; } = 0.15m;
 }
 
 /// <summary>

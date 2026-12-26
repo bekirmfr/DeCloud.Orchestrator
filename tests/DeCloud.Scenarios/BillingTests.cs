@@ -70,12 +70,12 @@ public sealed class BillingTests
         static bool IsSettled(JsonElement charge) => charge.GetProperty("settled").GetBoolean();
         static decimal Cost(JsonElement charge) => charge.GetProperty("cost").GetDecimal();
 
-        await Stack.Eventually("a storage reward to be settled", TimeSpan.FromMinutes(3), async () =>
+        await _stack.EventuallySettled("a storage reward to be settled", TimeSpan.FromMinutes(3), async () =>
             (await tenant.GetUsageAsync(vmId)).Any(u => IsReward(u) && IsSettled(u)));
         await tenant.DeleteVmAsync(vmId);
 
         List<JsonElement> usage = new();
-        await Stack.Eventually("every charge to be settled", TimeSpan.FromMinutes(2), async () =>
+        await _stack.EventuallySettled("every charge to be settled", TimeSpan.FromMinutes(2), async () =>
             (usage = await tenant.GetUsageAsync(vmId)).All(IsSettled));
         var rewards = usage.Where(IsReward).ToList();
         var compute = usage.Where(u => !IsReward(u)).ToList();
@@ -95,18 +95,24 @@ public sealed class BillingTests
             Assert.Equal(Cost(u), Replication(u));
         });
 
-        // On the chain: the host was paid for running the VM, the other node for the copies.
+        // On the chain: the host earned from running the VM, the other node from the copies,
+        // each after the platform fee of 15%. A node's line may hold a little from other VMs too.
         var hostWallet = await tenant.GetNodeWalletAsync(vm.GetProperty("nodeId").GetString()!);
-        var paid = await _stack.GetPaymentsAsync(vmId);
-        Assert.Equal(2, paid.Count);
-        var holder = paid.Keys.Single(w => !w.Equals(hostWallet, StringComparison.OrdinalIgnoreCase));
-        Assert.Equal(CutPerSettlement(compute), paid[paid.Keys.Single(w => w != holder)]);
-        Assert.Equal(CutPerSettlement(rewards), paid[holder]);
+        var transactions = usage.Select(u => u.GetProperty("settlementTxHash").GetString()).ToHashSet();
+        var additions = (await _stack.GetAdditionsAsync()).Where(a => transactions.Contains(a.TxHash)).ToList();
+        Assert.All(additions, a => Assert.Equal(a.Amount, a.Parts.Sum()));
+        var toHost = additions.Where(a => a.Payee.Equals(hostWallet, StringComparison.OrdinalIgnoreCase)).ToList();
+        var toHolder = additions.Except(toHost).ToList();
+        Assert.Single(toHolder.Select(a => a.Payee).Distinct());
+        AssertPaid(compute, toHost.Sum(a => a.Amount - a.Parts[5]));
+        AssertPaid(rewards, toHolder.Sum(a => a.Parts[5]));
 
-        // One line per settlement and payee, cut to USDC's 6 decimals.
-        static decimal CutPerSettlement(IEnumerable<JsonElement> charges) => charges
-            .GroupBy(u => u.GetProperty("settlementTxHash").GetString())
-            .Sum(g => Math.Round(g.Sum(Cost), 6, MidpointRounding.ToZero));
+        // Every part of a line is cut to USDC's 6 decimals.
+        void AssertPaid(IEnumerable<JsonElement> charges, decimal paid)
+        {
+            var earned = charges.Sum(Cost) * 0.85m;
+            Assert.InRange(paid, earned - 0.000009m * transactions.Count, earned + 0.001m);
+        }
     }
 
     [Fact]

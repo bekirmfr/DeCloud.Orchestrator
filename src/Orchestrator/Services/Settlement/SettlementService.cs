@@ -1,6 +1,5 @@
 ﻿using Nethereum.Util;
 using Orchestrator.Interfaces;
-using Orchestrator.Interfaces.Blockchain;
 using Orchestrator.Models;
 using Orchestrator.Models.Payment;
 using Orchestrator.Persistence;
@@ -17,7 +16,6 @@ public class SettlementService : ISettlementService
     private readonly DataStore _dataStore;
     private readonly PaymentConfig _config;
     private readonly IWalletBlocklistService _blocklist;
-    private readonly IBlockchainService _blockchain;
     private readonly UsageLedger _ledger;
 
     public SettlementService(
@@ -25,14 +23,12 @@ public class SettlementService : ISettlementService
         DataStore dataStore,
         PaymentConfig config,
         IWalletBlocklistService blocklist,
-        IBlockchainService blockchain,
         UsageLedger ledger)
     {
         _logger = logger;
         _dataStore = dataStore;
         _config = config;
         _blocklist = blocklist;
-        _blockchain = blockchain;
         _ledger = ledger;
     }
 
@@ -129,8 +125,7 @@ public class SettlementService : ISettlementService
         if (charge.TotalCost < 0)
             throw new ArgumentException("Amount must be non-negative", nameof(charge));
 
-        // What the contract would take today; replaced by what it did take once settled.
-        charge.PlatformFee = charge.TotalCost * await _blockchain.GetPlatformFeeRatioAsync();
+        charge.PlatformFee = charge.TotalCost * _config.PlatformFeeRatio;
         charge.NodeShare = charge.TotalCost - charge.PlatformFee;
 
         await _ledger.AddAsync(charge);
@@ -157,7 +152,7 @@ public class SettlementService : ISettlementService
     // ═══════════════════════════════════════════════════════════════════════════
 
     /// <inheritdoc />
-    public async Task<List<SettlementBatch>> GetPendingSettlementsAsync()
+    public async Task<List<SettlementLine>> GetPendingSettlementsAsync()
     {
         var owed = await _ledger.GetOwedAsync();
 
@@ -172,45 +167,23 @@ public class SettlementService : ISettlementService
         foreach (var wallet in owed.Where(c => !IsOwedToNode(c)).Select(c => c.PayeeWallet ?? "").Distinct())
             authorWallets[wallet] = await PayableWalletAsync(wallet, "template author");
 
-        // The company pays: users paid for their credits before, and payees are
-        // paid from the company's own balance in the contract. A line the balance
-        // does not cover would be skipped by the contract, so ask only for what
-        // is there, oldest first; the rest stays owed.
-        if (!_config.CompanyWalletAddress.IsValidEthereumAddressHexFormat())
-        {
-            _logger.LogError("Payment:CompanyWalletAddress is not set: nobody can be paid out");
-            return [];
-        }
-        var payer = _config.CompanyWalletAddress.ConvertToEthereumChecksumAddress();
-        var available = await _blockchain.GetEscrowBalanceAsync(payer);
-
-        var batches = new List<SettlementBatch>();
-        foreach (var ofUser in owed.GroupBy(c => c.UserId))
-        {
-            var covered = new List<(UsageRecord Charge, string Payee)>();
-            foreach (var charge in ofUser)
+        return owed
+            .Select(c => (Charge: c, Payee: IsOwedToNode(c) ? nodeWallets[c.NodeId] : authorWallets[c.PayeeWallet ?? ""]))
+            .Where(x => x.Payee != null)
+            .GroupBy(x => x.Payee!, x => x.Charge)
+            .Select(g =>
             {
-                var payee = IsOwedToNode(charge) ? nodeWallets[charge.NodeId] : authorWallets[charge.PayeeWallet ?? ""];
-                if (payee == null || charge.TotalCost > available) continue;
-                available -= charge.TotalCost;
-                covered.Add((charge, payee));
-            }
-
-            batches.AddRange(covered
-                .GroupBy(x => (x.Payee, x.Charge.VmId))
-                .Select(g => new SettlementBatch
+                var amount = EarningParts.InUnits(g.Sum(c => c.NodeShare));
+                return new SettlementLine
                 {
-                    UserId = ofUser.Key,
-                    UserWallet = payer,
-                    PayeeWallet = g.Key.Payee,
-                    VmId = g.Key.VmId,
-                    UsageRecordIds = g.Select(x => x.Charge.Id).ToList(),
-                    Amount = Math.Round(g.Sum(x => x.Charge.TotalCost), 6, MidpointRounding.ToZero)
-                })
-                .Where(b => b.Amount > 0m));
-        }
-
-        return batches;
+                    PayeeWallet = g.Key,
+                    UsageRecordIds = g.Select(c => c.Id).ToList(),
+                    Amount = amount,
+                    Parts = EarningParts.Of(g, amount)
+                };
+            })
+            .Where(l => l.Amount >= _config.MinSettlementAmount && l.Amount > 0m)
+            .ToList();
     }
 
     /// <summary>
@@ -220,7 +193,7 @@ public class SettlementService : ISettlementService
     /// </summary>
     private async Task<string?> PayableWalletAsync(string? wallet, string payee)
     {
-        // One bad address would make the contract call for the whole batch fail.
+        // One bad address would make the contract refuse the whole list.
         if (!wallet.IsValidEthereumAddressHexFormat() || wallet.IsAnEmptyAddress())
         {
             _logger.LogWarning("Not settling charges owed to {Payee}: no valid wallet address", payee);
@@ -228,7 +201,7 @@ public class SettlementService : ISettlementService
         }
 
         // Compliance: never settle on-chain to a suspended or denylisted wallet.
-        // This is the only path that pays them, so the gate lives here.
+        // This is the only path that adds earnings, so the gate lives here.
         if (await _blocklist.IsWalletBlockedAsync(wallet!))
         {
             _logger.LogWarning("Withholding settlement for {Payee}: wallet {Wallet} is blocked", payee, wallet);
