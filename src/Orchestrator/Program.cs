@@ -181,6 +181,9 @@ builder.Services.AddSingleton<IRelayNodeService, RelayNodeService>();
 builder.Services.AddSingleton<IDhtNodeService, DhtNodeService>();
 builder.Services.AddSingleton<IBlockStoreService, BlockStoreService>();
 builder.Services.AddSingleton<CopyConfirmations>();
+builder.Services.AddSingleton<VmRebuilder>();
+builder.Services.AddOptions<MoveOptions>().BindConfiguration("Move");
+builder.Services.AddSingleton<VmMover>();
 builder.Services.AddSingleton<IWireGuardManager, WireGuardManager>();
 builder.Services.AddSingleton<HttpClient>();
 builder.Services.AddSingleton<INodeService, NodeService>();
@@ -306,6 +309,7 @@ builder.Services.AddHttpClient("lazysync-audit")
 builder.Services.AddHostedService<NodeHealthMonitorService>();
 builder.Services.AddHostedService<RelayHealthMonitor>();
 builder.Services.AddHostedService<VmSchedulerService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<VmMover>());
 builder.Services.AddHostedService<CleanupService>();
 builder.Services.AddHostedService<StatePruningService>();
 builder.Services.AddHostedService<NodeReputationMaintenanceService>();

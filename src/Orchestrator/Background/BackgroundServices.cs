@@ -139,8 +139,7 @@ public class VmSchedulerService : BackgroundService
         var dataStore = services.GetRequiredService<DataStore>();
         var blockStoreService = services.GetRequiredService<IBlockStoreService>();
         var schedulingService = services.GetRequiredService<IVmSchedulingService>();
-        var commandService = services.GetRequiredService<INodeCommandService>();
-        var notifications = services.GetRequiredService<IVmNotificationService>();
+        var rebuilder = services.GetRequiredService<VmRebuilder>();
         var confirmations = services.GetRequiredService<CopyConfirmations>();
 
         // Query MongoDB directly — the in-memory ActiveVMs dict may not reflect
@@ -231,7 +230,7 @@ public class VmSchedulerService : BackgroundService
                     }
                     continue;
                 }
-                await MigrateVmAsync(vm, dataStore, blockStoreService, schedulingService, commandService, notifications, ct);
+                await MigrateVmAsync(vm, dataStore, blockStoreService, schedulingService, rebuilder, ct);
             }
             catch (Exception ex)
             {
@@ -296,63 +295,6 @@ public class VmSchedulerService : BackgroundService
             }
         }
 
-        // ── Compliance migration ─────────────────────────────────────────────
-        // VMs flagged non-compliant by FlagNonCompliantVmsAsync during
-        // re-registration. These are Running on an online node — the node
-        // itself is fine, but its new locality violates the VM's constraints.
-        //
-        // Transition to Error to enter the existing migration pipeline.
-        // The migration will select a compliant target node via the same
-        // constraint-aware scheduling chain.
-        var complianceCandidates = allVms
-            .Where(v =>
-                v.NonCompliantSince != null &&
-                v.Status == VmStatus.Running &&
-                v.Role == VmRole.General &&
-                // Defense-in-depth: a held VM is force-stopped (so not Running) and must
-                // never be re-created on another node — make the exclusion explicit, to
-                // match the offline-DR and compliance-drain candidate filters.
-                !v.ComplianceHold &&
-                string.IsNullOrEmpty(v.ActiveCommandId))
-            .ToList();
-
-        if (complianceCandidates.Count > 0)
-        {
-            _logger.LogInformation(
-                "VmSchedulerService: {Count} VM(s) non-compliant, transitioning for migration",
-                complianceCandidates.Count);
-
-            var lifecycleManager = services.GetRequiredService<IVmLifecycleManager>();
-
-            foreach (var vm in complianceCandidates)
-            {
-                if (ct.IsCancellationRequested) break;
-
-                try
-                {
-                    _logger.LogInformation(
-                        "VM {VmId} ({VmName}) non-compliant since {Since}: {Reason}. " +
-                        "Transitioning to Error for migration.",
-                        vm.Id, vm.Name, vm.NonCompliantSince, vm.NonComplianceReason);
-
-                    vm.PushMessage(
-                        $"Non-compliant: {vm.NonComplianceReason}. Scheduling migration.",
-                        VmMessageLevel.Warning, "scheduler");
-
-                    await lifecycleManager.TransitionAsync(
-                        vm.Id,
-                        VmStatus.Error,
-                        TransitionContext.Compliance(vm.NonComplianceReason));
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex,
-                        "Failed to transition non-compliant VM {VmId} to Error",
-                        vm.Id);
-                }
-            }
-        }
-
         // ── Compliance hard cutoff (operator-node takedown, slice 3) ──────────
         // A suspended node is cut off once it has nothing left to drain: no
         // confirmed-replica VM still on it, nothing in the migration pipeline for it,
@@ -403,8 +345,7 @@ public class VmSchedulerService : BackgroundService
         DataStore dataStore,
         IBlockStoreService blockStoreService,
         IVmSchedulingService schedulingService,
-        INodeCommandService commandService,
-        IVmNotificationService notifications,
+        VmRebuilder rebuilder,
         CancellationToken ct)
     {
         // ── Step 1: Get manifest from blockstore ─────────────────────────────
@@ -551,113 +492,12 @@ public class VmSchedulerService : BackgroundService
             fresh.NodeId ?? "none", targetNode.Id,
             manifest.ConfirmedVersion, migrationStatus);
 
-        // ── Atomic authority transfer ────────────────────────────────────────
-        // NodeId is advanced to the target optimistically so the target's
-        // success-heartbeat is adopted (orchestrator ownership check) rather than
-        // flagged as a zombie. MigrationSourceNodeId records the origin so the
-        // transfer can be rolled back if the create fails — see the failure
-        // branch in ProcessCommandAcknowledgmentAsync and CleanupExpiredCommands.
-        var sourceNodeId = fresh.NodeId;
-        var commandId = Guid.NewGuid().ToString();
-
-        fresh.MigrationSourceNodeId = sourceNodeId;
-        fresh.NodeId = targetNode.Id;
-        fresh.TargetNodeId = targetNode.Id;
-        fresh.Status = VmStatus.Provisioning;
-        fresh.LazysyncStatus = LazysyncStatus.Migrating;
-        fresh.ActiveCommandId = commandId;
-        fresh.ActiveCommandType = NodeCommandType.CreateVm;
-        fresh.ActiveCommandIssuedAt = DateTime.UtcNow;
-        fresh.UpdatedAt = DateTime.UtcNow;
-        // Clear stale IP/access info from the source node: SetUpTemplateAsync in
-        // VmLifecycleManager takes any PrivateIp for the VM's present address.
-        // The correct IP arrives from the target node's first heartbeat.
-        fresh.NetworkConfig ??= new VmNetworkConfig();
-        fresh.NetworkConfig.PrivateIp = null;
-        fresh.NetworkConfig.IsIpAssigned = false;
-        fresh.AccessInfo = null;
-        fresh.PushMessage(
-            $"Migrating to node {targetNode.Id} " +
-            $"(confirmedV={manifest.ConfirmedVersion}, {migrationStatus}).",
-            VmMessageLevel.Info, "scheduler");
-
-        await dataStore.SaveVmAsync(fresh);
-        await notifications.BroadcastStatusAsync(fresh.Id, fresh.OwnerId, fresh.Status, fresh.StatusMessage);
-
-        dataStore.RegisterCommand(
-            commandId, fresh.Id, targetNode.Id, NodeCommandType.CreateVm);
-
-        // ── SSH key ──────────────────────────────────────────────────────────
-        string? sshPublicKey = fresh.Spec.SshPublicKey;
-        if (string.IsNullOrEmpty(sshPublicKey) &&
-            !string.IsNullOrEmpty(fresh.OwnerId) &&
-            dataStore.Users.TryGetValue(fresh.OwnerId, out var owner) &&
-            owner.SshKeys.Any())
-        {
-            sshPublicKey = string.Join("\n", owner.SshKeys.Select(k => k.PublicKey));
-        }
-
-        // See VmService.TryScheduleVmAsync for rationale.
-        // Two scheduler entry points; both stamp.
-        fresh.Spec.SshPublicKey = sshPublicKey;
-
-        // ── CreateVm command ─────────────────────────────────────────────────
-        // Build through CreateVmPayload — the single source of truth, mirroring
-        // VmService.CreateVmAsync. The migration is signalled implicitly by
-        // ManifestRootCid + ChunkMap; cloud-init is left null so LibvirtVmManager
-        // STEP 6 synthesises the minimal migration config. Enum encoding is owned
-        // by the enum [JsonConverter]s — no hand-casting to int.
-        var createPayload = new CreateVmPayload
-        {
-            VmId = fresh.Id,
-            Name = fresh.Name,
-            Category = fresh.Category,
-            Role = fresh.Role,
-
-            OwnerId = fresh.OwnerId,
-            OwnerWallet = fresh.OwnerWallet,
-
-            VirtualCpuCores = fresh.Spec.VirtualCpuCores,
-            MemoryBytes = fresh.Spec.MemoryBytes,
-            DiskBytes = fresh.Spec.DiskBytes,
-            QualityTier = fresh.Spec.QualityTier,
-            ComputePointCost = fresh.Spec.ComputePointCost,
-
-            GpuMode = fresh.Spec.GpuMode,
-            GpuVramBytes = fresh.Spec.GpuVramBytes,
-
-            DeploymentMode = fresh.Spec.DeploymentMode,
-            ContainerImage = fresh.Spec.ContainerImage,
-            // Forward the base image identity recorded at first deploy. URL is
-            // the fetch hint; hash is the contract the target enforces. Empty
-            // hash means the source's first deploy predated content-addressed
-            // base images — the target will still verify the URL download as
-            // best it can, but cross-node byte identity is not guaranteed.
-            // See BASE_IMAGE_DESIGN.md §4.2.
-            BaseImageUrl = fresh.Spec.BaseImageUrl,
-            BaseImageHash = fresh.Spec.BaseImageHash,
-            SshPublicKey = sshPublicKey ?? "",
-
-            ReplicationFactor = fresh.Spec.ReplicationFactor,
-            TargetNodeId = targetNode.Id,
-
-            ManifestRootCid = manifest.ConfirmedRootCid,
-            ChunkMap = manifest.ChunkMap,
-        };
-
-        var command = new NodeCommand(
-            CommandId: commandId,
-            Type: NodeCommandType.CreateVm,
-            Payload: JsonSerializer.Serialize(createPayload),
-            RequiresAck: true,
-            TargetResourceId: fresh.Id
-        );
-
-        await commandService.DeliverCommandAsync(targetNode.Id, command);
-
-        _logger.LogInformation(
-            "Migration command {CommandId} delivered to node {NodeId} for VM {VmId}",
-            commandId, targetNode.Id, fresh.Id);
+        // Until the target reports what it has, nobody else must get the same room.
+        fresh.Move = null; // whatever move was under way, its source is gone
+        await rebuilder.HoldRoomAsync(fresh, targetNode);
+        await rebuilder.BuildAsync(
+            fresh, targetNode, manifest.ConfirmedRootCid, manifest.ChunkMap,
+            $"Migrating to node {targetNode.Id} (confirmedV={manifest.ConfirmedVersion}, {migrationStatus}).");
     }
 
     /// <summary>
@@ -937,6 +777,8 @@ public class CleanupService : BackgroundService
 
             // Mark associated VM as error if it exists and is in a waiting state
             var vm = await dataStore.GetVmAsync(command.TargetResourceId);
+            if (vm?.Move != null && vm.ActiveCommandId == command.CommandId)
+                continue; // VmMover knows how long each step of a move may take
             if (!string.IsNullOrEmpty(command.TargetResourceId) &&
                 vm != null)
             {

@@ -29,6 +29,12 @@ public class VmDirectAccess
     public List<DirectAccessPortMapping> PortMappings { get; set; } = new();
 
     /// <summary>
+    /// Ports that were open on the VM's last node. They are opened on the new one once the
+    /// VM has an address there.
+    /// </summary>
+    public List<DirectAccessPortMapping>? PortsToReopen { get; set; }
+
+    /// <summary>
     /// Whether DNS record has been created
     /// </summary>
     public bool IsDnsConfigured { get; set; }

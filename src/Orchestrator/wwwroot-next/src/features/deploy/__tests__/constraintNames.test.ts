@@ -1,0 +1,38 @@
+import { describe, it, expect } from "vitest";
+import type { NodeAdvertisement } from "../../nodes/useNodes";
+import { countryName, describeConstraint, operatorChoices, targetGroups, valueChoices } from "../constraintNames";
+import type { ConstraintVocabulary } from "../deploySubmit";
+
+const VOCAB: ConstraintVocabulary = {
+  targets: ["node.brandNew", "node.country", "node.cpu.cores", "node.locality.country"],
+  targetTypes: { "node.brandNew": "String", "node.country": "String", "node.cpu.cores": "Numeric", "node.locality.country": "String" },
+  operators: ["eq", "gt", "gte", "in", "lte", "not_in"],
+  operatorTargetTypes: { eq: ["String", "Numeric"], gt: ["Numeric"], gte: ["Numeric"], lte: ["Numeric"], in: ["String"], not_in: ["String"] },
+};
+const NODES: NodeAdvertisement[] = [
+  { nodeId: "1", country: "TR" }, { nodeId: "2", country: "DE" }, { nodeId: "3", country: "DE" }, { nodeId: "4", country: "ZZ" },
+];
+
+describe("constraint names", () => {
+  it("offers what the server knows, by name, and nothing that it doesn't", () => {
+    expect(targetGroups(VOCAB)).toEqual([
+      ["Location", ["node.locality.country"]],
+      ["Hardware", ["node.cpu.cores"]],
+      ["Other", ["node.brandNew"]],       // no name yet: still offered, under its own
+    ]);
+  });
+  it("offers only countries that have a node, once each", () => {
+    expect(valueChoices("node.locality.country", NODES, [])?.map((c) => c.label)).toEqual(["Germany", "Türkiye"]);
+    expect(countryName("ZZ")).toBeNull();
+  });
+  it("keeps what a stored constraint uses, even if it is no longer offered", () => {
+    expect(valueChoices("node.locality.country", NODES, ["FR"])?.map((c) => c.label)).toContain("France");
+    expect(operatorChoices(VOCAB, "node.cpu.cores", "gt")).toEqual(["gte", "lte", "gt"]);
+    expect(valueChoices("node.brandNew", NODES, "x")).toBeNull();
+  });
+  it("reads as a sentence", () => {
+    expect(describeConstraint({ target: "node.locality.country", operator: "in", value: ["DE", "FR"] })).toBe("Country is one of Germany, France");
+    expect(describeConstraint({ target: "node.gpu.vramBytes", operator: "gte", value: 16 * 1024 ** 3 })).toBe("GPU memory is at least 16 GB");
+    expect(describeConstraint({ target: "node.gpu.present", operator: "eq", value: true })).toBe("Has a GPU is yes");
+  });
+});

@@ -10,6 +10,7 @@ import { DashboardPage } from "../features/dashboard/DashboardPage";
 import { WalletPage } from "../features/billing/WalletPage";
 import { VmsPage } from "../features/vms/VmsPage";
 import { VmDetailPage } from "../features/vms/VmDetailPage";
+import { MigratePage } from "../features/vms/MigratePage";
 import { DirectAccessModal } from "../features/direct-access/DirectAccessModal";
 import { DomainsModal } from "../features/domains/DomainsModal";
 import { TerminalPage } from "../features/vms/TerminalPage";
@@ -89,6 +90,7 @@ export const router = createBrowserRouter(
             { path: "domains", element: <DomainsModal /> },       // custom domains (central ingress)
           ],
         },
+        { path: "vms/:id/migrate", element: <MigratePage /> },     // choose another node
         { path: "vms/:id/terminal", element: <TerminalPage /> },   // full-page terminal (new tab)
         { path: "vms/:id/files", element: <FileBrowserPage /> },    // full-page file browser (new tab)
         { path: "marketplace/:slug", element: <MarketplaceDetailPage /> },   // Phase 5 · detail

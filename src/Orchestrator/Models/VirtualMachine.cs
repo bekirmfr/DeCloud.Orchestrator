@@ -45,6 +45,9 @@ public class VirtualMachine
     /// </summary>
     public string? MigrationSourceNodeId { get; set; }
 
+    /// <summary>Set while the VM is being moved to another node on purpose.</summary>
+    public VmMove? Move { get; set; }
+
     // Specification
     public VmSpec Spec { get; set; } = new();
 
@@ -298,6 +301,9 @@ public class VirtualMachine
 
 public class VmSpec
 {
+    /// <summary>For asking the scheduler about other rules without touching the VM's own.</summary>
+    public VmSpec Copy() => (VmSpec)MemberwiseClone();
+
     public int VirtualCpuCores { get; set; } = 1;
     public long MemoryBytes { get; set; } = 2 * 1024L * 1024L * 1024L; // 2 GB
     //[BsonIgnore]

@@ -615,7 +615,7 @@ public class VmService : IVmService
         };
     }
 
-    public async Task<bool> PerformVmActionAsync(string vmId, VmAction action, string? userId = null)
+    public async Task<bool> PerformVmActionAsync(string vmId, VmAction action, string? userId = null, bool forMove = false)
     {
         var vm = await _dataStore.GetVmAsync(vmId);
         if (vm == null)
@@ -677,8 +677,15 @@ public class VmService : IVmService
         // auto-resume by itself, and once lifted the VM goes back to what it was.
         if (action == VmAction.Start)
             vm.DesiredStatus = VmStatus.Running;
-        else if (action is VmAction.Stop or VmAction.ForceStop && !vm.ComplianceHold)
+        else if (action is VmAction.Stop or VmAction.ForceStop && !vm.ComplianceHold && !forMove)
             vm.DesiredStatus = VmStatus.Stopped;
+
+        // Whoever stops the VM doesn't want it to start on another node.
+        if (action is VmAction.Stop or VmAction.ForceStop && !forMove && vm.Move?.SourceNodeId == vm.NodeId)
+        {
+            vm.Move = null;
+            vm.PushMessage("The move was cancelled, because the VM is being stopped.", VmMessageLevel.Info, "move");
+        }
 
         vm.PushMessage($"{action} command sent to node.", VmMessageLevel.Info, "user");
 

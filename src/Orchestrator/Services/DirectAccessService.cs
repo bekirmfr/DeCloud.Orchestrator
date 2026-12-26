@@ -704,6 +704,62 @@ public class DirectAccessService
     }
 
     /// <summary>
+    /// The VM left a node: its ports there are of no use any more, and
+    /// <see cref="ReopenPortsAsync"/> opens them on the new one. The old node closes its own
+    /// when it deletes the VM; a relay in front of it has to be told. The caller saves the VM.
+    /// </summary>
+    public async Task LeaveNodeAsync(VirtualMachine vm, string oldNodeId, CancellationToken ct = default)
+    {
+        if (vm.DirectAccess is not { } access) return;
+
+        if (await _dataStore.GetNodeAsync(oldNodeId) is { IsBehindCgnat: true, CgnatInfo.AssignedRelayNodeId: { Length: > 0 } relayId })
+        {
+            foreach (var mapping in access.PortMappings.Where(m => m.PublicPort > 0))
+            {
+                // A relay knows a port by its public number only.
+                var command = new NodeCommand(
+                    Guid.NewGuid().ToString(),
+                    NodeCommandType.RemovePort,
+                    JsonSerializer.Serialize(new { VmId = vm.Id, VmPort = 0, mapping.PublicPort, Protocol = (int)mapping.Protocol }),
+                    RequiresAck: true,
+                    TargetResourceId: vm.Id);
+                _dataStore.RegisterCommand(command.CommandId, vm.Id, relayId, NodeCommandType.RemovePort);
+                await _nodeCommandService.DeliverCommandAsync(relayId, command, ct);
+            }
+        }
+
+        access.PortsToReopen = (access.PortsToReopen ?? [])
+            .Concat(access.PortMappings.Where(m => m.VmPort > 0))
+            .DistinctBy(m => m.VmPort).ToList();
+        access.PortMappings = [];
+        access.IsDnsConfigured = false; // the name has to lead to the new node
+    }
+
+    /// <summary>
+    /// Opens the ports the VM had on its last node, with new public numbers. One that can't be
+    /// opened stays on the list for the next time the VM starts.
+    /// </summary>
+    public async Task ReopenPortsAsync(string vmId, CancellationToken ct = default)
+    {
+        foreach (var port in (await _dataStore.GetVmAsync(vmId))?.DirectAccess?.PortsToReopen?.ToList() ?? [])
+        {
+            var opened = await AllocatePortAsync(vmId, port.VmPort, port.Protocol, port.Label, ct);
+            if (await _dataStore.GetVmAsync(vmId) is not { DirectAccess: { PortsToReopen: { } left } access } vm) return;
+            if (!opened.Success && access.PortMappings.All(m => m.VmPort != port.VmPort))
+            {
+                _logger.LogWarning("VM {VmId}: port {VmPort} could not be opened on its new node: {Error}",
+                    vmId, port.VmPort, opened.Error);
+                continue;
+            }
+            if (opened.PublicPort > 0)
+                vm.PushMessage($"Port {port.VmPort} is now reached at port {opened.PublicPort} of the new node.", VmMessageLevel.Info, "ports");
+            left.RemoveAll(m => m.VmPort == port.VmPort);
+            if (left.Count == 0) access.PortsToReopen = null;
+            await _dataStore.SaveVmAsync(vm);
+        }
+    }
+
+    /// <summary>
     /// Ensure DNS is configured for a VM (create if not exists)
     /// </summary>
     private async Task EnsureDnsConfiguredAsync(VirtualMachine vm, CancellationToken ct)

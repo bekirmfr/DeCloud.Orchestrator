@@ -161,6 +161,10 @@ services:
       # The simulated nodes report their copies every few seconds
       # (production: every 5 min, wait up to 12 min)
       Lazysync__ReportPatience: "00:00:30"
+      # Moves go on within a second, and wait less for a VM that is down
+      # (production defaults: 5 s; 10 min for the copy)
+      Move__Interval: "00:00:01"
+      Move__CopyPatience: "00:01:00"
       # No public ingress, no DNS
       CentralIngress__Enabled: "false"
       CentralIngress__AutoRegisterOnStart: "false"

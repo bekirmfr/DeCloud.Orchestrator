@@ -1,22 +1,23 @@
 import type { ReactNode } from "react";
 import type { Api } from "../../api/client";
-import type { Constraint, ConstraintVocabulary } from "./deploySubmit";
+import type { NodeAdvertisement } from "../nodes/useNodes";
+import type { Constraint, ConstraintVocabulary, SchedulingPreview } from "./deploySubmit";
 import { CONSTRAINT_PRESETS, isComplete, sameConstraint, togglePreset } from "./constraintPresets";
 import {
-  operatorsForTarget, valueIsList, scalarKindForType, constraintTargetGroup,
-  useSchedulingPreview,
-} from "./useDeploy";
+  addAnother, describeConstraint, freshConstraint, operatorChoices, operatorName, targetGroups, targetName, valueChoices,
+} from "./constraintNames";
+import { valueIsList, scalarKindForType, useSchedulingPreview } from "./useDeploy";
 
-// Scheduling-constraint builder (Phase 3 Customize parity, replacing the legacy
-// constraint-builder.js). Entirely data-driven from the vocabulary endpoint —
-// targets, their value types, and the operators valid per type all come from the
-// server, so nothing here mirrors the constraint rules. The one-click choices only
-// add ordinary constraints to the same list. Two tiers: template-
-// imposed constraints are shown read-only (they travel in RecommendedSpec and a
-// user can't relax them); the user adds their own below.
+// Scheduling-constraint builder, used wherever rules for a VM's node are chosen (Deploy,
+// Migrate). Which targets and comparisons exist comes from the server's vocabulary;
+// constraintNames.ts gives them names and values to choose from. The one-click choices
+// only add ordinary constraints to the same list. Two tiers: template-imposed constraints
+// are shown read-only (they travel in RecommendedSpec and a user can't relax them); the
+// user adds their own below.
 
 interface Props {
   vocab?: ConstraintVocabulary;
+  nodes?: NodeAdvertisement[];          // online nodes: which countries, GPU models… there are
   locked: Constraint[];                 // template-imposed, read-only
   value: Constraint[];                  // user-added, editable
   onChange: (next: Constraint[]) => void;
@@ -26,17 +27,27 @@ interface Props {
 /** "2 of 3 online nodes match", for the constraints as they stand now. */
 export function MatchingNodes({ api, constraints, qualityTier }: { api: Api; constraints: Constraint[]; qualityTier: number }) {
   const { data, error, isPlaceholderData } = useSchedulingPreview(api, constraints.filter(isComplete), qualityTier);
+  return (
+    <MatchCount data={data} error={error} stale={isPlaceholderData}>
+      these constraints and the performance tier you chose. Free space is checked when you deploy.
+    </MatchCount>
+  );
+}
+
+export function MatchCount({ data, error, stale, children }: {
+  data?: SchedulingPreview; error: Error | null; stale: boolean; children: ReactNode;
+}) {
   const small = { fontSize: "var(--text-sm)", lineHeight: 1.4 } as const;
   if (error) return <span role="status" style={{ ...small, color: "var(--text-secondary)" }}>Couldn't count matching nodes: {error.message}</span>;
   if (!data) return <span role="status" style={{ ...small, color: "var(--text-secondary)" }}>Counting matching nodes…</span>;
   const none = data.eligible === 0;
   return (
-    <div role="status" style={{ ...small, opacity: isPlaceholderData ? 0.6 : 1 }}>
+    <div role="status" style={{ ...small, opacity: stale ? 0.6 : 1 }}>
       <span style={{ color: none ? "var(--warning)" : "var(--text-primary)", fontWeight: "var(--fw-medium)" }}>
         {data.eligible} of {data.totalOnline} online nodes match
       </span>
       <span style={{ color: "var(--text-secondary)" }}>
-        {" "}these constraints and the performance tier you chose. Free space is checked when you deploy.
+        {" "}{children}
       </span>
       {none && data.rejectionReasons.length > 0 && (
         <ul style={{ margin: "var(--space-1) 0 0", paddingLeft: "1.2em", color: "var(--text-secondary)", fontSize: "var(--text-xs)" }}>
@@ -47,15 +58,6 @@ export function MatchingNodes({ api, constraints, qualityTier }: { api: Api; con
       )}
     </div>
   );
-}
-
-function groupTargets(vocab?: ConstraintVocabulary): Record<string, string[]> {
-  const groups: Record<string, string[]> = {};
-  for (const t of vocab?.targets ?? []) {
-    const g = constraintTargetGroup(t);
-    (groups[g] ??= []).push(t);
-  }
-  return groups;
 }
 
 /** Render a stored value as text (locked display + text inputs). */
@@ -78,15 +80,71 @@ export function textToValue(
   return text;
 }
 
-/** Sensible default value when the operator (and thus arity/type) is chosen. */
-export function defaultValueFor(operator: string, targetType?: string): unknown {
-  if (valueIsList(operator)) return [];
-  if (scalarKindForType(targetType) === "boolean") return true;
-  return "";
+const EMPTY: Constraint = { target: "", operator: "", value: "" };
+
+/** What the constraint asks for: picked from a list, or typed where there is none to pick from. */
+function ConstraintValue({ constraint, type, nodes, onChange }: {
+  constraint: Constraint; type?: string; nodes: NodeAdvertisement[]; onChange: (value: unknown) => void;
+}) {
+  const { target, operator, value } = constraint;
+  const choices = valueChoices(target, nodes, value);
+  const isList = valueIsList(operator);
+  const kind = scalarKindForType(type);
+
+  if (!choices) {
+    return (
+      <input
+        aria-label="Value"
+        type={!isList && kind === "number" ? "number" : "text"}
+        placeholder={isList ? "comma, separated" : "value"}
+        value={valueToText(value)}
+        onChange={(e) => onChange(textToValue(e.target.value, isList, kind))}
+      />
+    );
+  }
+
+  if (!isList) {
+    return (
+      <select aria-label="Value" value={String(value)} onChange={(e) => onChange(choices.find((o) => String(o.value) === e.target.value)?.value ?? "")}>
+        {choices.length === 0 && <option value="">None online now</option>}
+        {choices.map((o) => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
+      </select>
+    );
+  }
+
+  const chosen = Array.isArray(value) ? (value as unknown[]) : [];
+  const rest = choices.filter((o) => !chosen.includes(o.value));
+  return (
+    <>
+      {choices.filter((o) => chosen.includes(o.value)).map((o) => (
+        <button
+          key={String(o.value)}
+          type="button"
+          className="btn-ghost toggle"
+          aria-pressed="true"
+          aria-label={`Remove ${o.label}`}
+          onClick={() => onChange(chosen.filter((v) => v !== o.value))}
+        >
+          {o.label} ✕
+        </button>
+      ))}
+      {(rest.length > 0 || chosen.length === 0) && (
+        <select
+          aria-label="Value"
+          value=""
+          disabled={rest.length === 0}
+          onChange={(e) => onChange([...chosen, choices.find((o) => String(o.value) === e.target.value)!.value])}
+        >
+          <option value="">{rest.length > 0 ? addAnother(target) : "None online now"}</option>
+          {rest.map((o) => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
+        </select>
+      )}
+    </>
+  );
 }
 
-export function ConstraintBuilder({ vocab, locked, value, onChange, children }: Props) {
-  const groups = groupTargets(vocab);
+export function ConstraintBuilder({ vocab, nodes = [], locked, value, onChange, children }: Props) {
+  const groups = targetGroups(vocab);
 
   const presets = CONSTRAINT_PRESETS.filter((p) => vocab?.targets.includes(p.constraint.target));
   const isLocked = (c: Constraint) => locked.some((l) => sameConstraint(l, c));
@@ -95,7 +153,7 @@ export function ConstraintBuilder({ vocab, locked, value, onChange, children }: 
   const updateRow = (i: number, patch: Partial<Constraint>) =>
     onChange(value.map((c, idx) => (idx === i ? { ...c, ...patch } : c)));
   const removeRow = (i: number) => onChange(value.filter((_, idx) => idx !== i));
-  const addRow = () => onChange([...value, { target: "", operator: "", value: "" }]);
+  const addRow = () => onChange([...value, EMPTY]);
 
   return (
     <div className="field">
@@ -128,77 +186,56 @@ export function ConstraintBuilder({ vocab, locked, value, onChange, children }: 
         <div style={{ display: "grid", gap: "var(--space-1)", marginBottom: "var(--space-1)" }}>
           {locked.map((c, i) => (
             <div key={`locked-${i}`} style={{ display: "flex", flexWrap: "wrap", gap: "0 8px", alignItems: "baseline", opacity: 0.8 }}>
-              <span style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-sm)", overflowWrap: "anywhere" }}>
-                {c.target} {c.operator} {valueToText(c.value)}
-              </span>
+              <span style={{ fontSize: "var(--text-sm)", overflowWrap: "anywhere" }}>{describeConstraint(c)}</span>
               <span style={{ color: "var(--text-secondary)", fontSize: "var(--text-xs)" }}>· set by template</span>
             </div>
           ))}
         </div>
       )}
 
-      {value.map((c, i) => {
-        const targetType = c.target ? vocab?.targetTypes[c.target] : undefined;
-        const ops = operatorsForTarget(vocab, c.target);
-        const isList = valueIsList(c.operator);
-        const kind = scalarKindForType(targetType);
-        return (
-          <div key={i} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-            <select
-              value={c.target}
-              onChange={(e) => updateRow(i, { target: e.target.value, operator: "", value: "" })}
-            >
-              <option value="">Target…</option>
-              {Object.entries(groups).map(([g, ts]) => (
-                <optgroup key={g} label={g}>
-                  {ts.map((t) => <option key={t} value={t}>{t}</option>)}
-                </optgroup>
-              ))}
-            </select>
+      {value.map((c, i) => (
+        <div key={i} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <select
+            aria-label="Constraint"
+            value={c.target}
+            onChange={(e) => updateRow(i, e.target.value ? freshConstraint(vocab, nodes, e.target.value) : EMPTY)}
+          >
+            <option value="">Choose…</option>
+            {c.target && !groups.some(([, ts]) => ts.includes(c.target)) && <option value={c.target}>{targetName(c.target)}</option>}
+            {groups.map(([group, targets]) => (
+              <optgroup key={group} label={group}>
+                {targets.map((t) => <option key={t} value={t}>{targetName(t)}</option>)}
+              </optgroup>
+            ))}
+          </select>
 
+          {c.target && (
             <select
+              aria-label="Comparison"
               value={c.operator}
-              disabled={!c.target}
-              onChange={(e) => updateRow(i, {
-                operator: e.target.value,
-                value: defaultValueFor(e.target.value, targetType),
-              })}
+              onChange={(e) => updateRow(i, valueIsList(e.target.value) === valueIsList(c.operator)
+                ? { operator: e.target.value }
+                : freshConstraint(vocab, nodes, c.target, e.target.value))}
             >
-              <option value="">op…</option>
-              {ops.map((op) => <option key={op} value={op}>{op}</option>)}
+              {operatorChoices(vocab, c.target, c.operator).map((op) => <option key={op} value={op}>{operatorName(op)}</option>)}
             </select>
+          )}
 
-            {c.operator && (
-              kind === "boolean" && !isList ? (
-                <select
-                  value={c.value === false ? "false" : "true"}
-                  onChange={(e) => updateRow(i, { value: e.target.value === "true" })}
-                >
-                  <option value="true">true</option>
-                  <option value="false">false</option>
-                </select>
-              ) : (
-                <input
-                  type={!isList && kind === "number" ? "number" : "text"}
-                  placeholder={isList ? "comma, separated" : "value"}
-                  value={valueToText(c.value)}
-                  onChange={(e) => updateRow(i, { value: textToValue(e.target.value, isList, kind) })}
-                />
-              )
-            )}
+          {c.operator && (
+            <ConstraintValue constraint={c} type={vocab?.targetTypes[c.target]} nodes={nodes} onChange={(v) => updateRow(i, { value: v })} />
+          )}
 
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => removeRow(i)}
-              aria-label="Remove constraint"
-              style={{ fontSize: "var(--text-sm)" }}
-            >
-              ✕
-            </button>
-          </div>
-        );
-      })}
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={() => removeRow(i)}
+            aria-label="Remove constraint"
+            style={{ fontSize: "var(--text-sm)" }}
+          >
+            ✕
+          </button>
+        </div>
+      ))}
 
       <button
         type="button"

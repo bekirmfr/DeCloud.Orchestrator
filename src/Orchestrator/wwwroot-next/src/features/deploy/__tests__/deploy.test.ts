@@ -8,7 +8,8 @@ describe("REPLICATION_VALUES — grounded against VmService's allowed set", () =
     for (const r of REPLICATION_VALUES) expect(REPLICATION_FACTORS[r]).toBeTruthy();
   });
 });
-import { valueToText, textToValue, defaultValueFor } from "../ConstraintBuilder";
+import { valueToText, textToValue } from "../ConstraintBuilder";
+import { freshConstraint } from "../constraintNames";
 import type { ConstraintVocabulary } from "../deploySubmit";
 
 const VOCAB: ConstraintVocabulary = {
@@ -66,10 +67,9 @@ describe("constraint builder helpers — data-driven from the vocabulary", () =>
     expect(valueToText(8)).toBe("8");
     expect(valueToText(null)).toBe("");
   });
-  it("defaultValueFor yields a typed default when the operator is chosen", () => {
-    expect(defaultValueFor("in", "String")).toEqual([]);
-    expect(defaultValueFor("eq", "Boolean")).toBe(true);
-    expect(defaultValueFor("eq", "String")).toBe("");
+  it("a new row starts with the usual comparison and a value to match", () => {
+    expect(freshConstraint(VOCAB, [], "node.locality.country")).toEqual({ target: "node.locality.country", operator: "in", value: [] });
+    expect(freshConstraint(VOCAB, [], "node.gpu.present")).toEqual({ target: "node.gpu.present", operator: "eq", value: true });
   });
 });
 

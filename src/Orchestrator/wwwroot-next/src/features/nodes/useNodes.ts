@@ -166,6 +166,14 @@ export function useNodeSearch(api: Api, c: NodeSearchCriteria, enabled: boolean)
   });
 }
 
+/** The nodes that are online now, for choosing among what they have (countries, GPU models…). */
+export function useOnlineNodes(api: Api): NodeAdvertisement[] {
+  const { data } = useNodeSearch(api, ONLINE_NODES, true);
+  return data ?? NO_NODES;
+}
+const ONLINE_NODES: NodeSearchCriteria = { region: "", requiresGpu: false, onlineOnly: true, sortBy: "uptime" };
+const NO_NODES: NodeAdvertisement[] = [];
+
 // Per-node earnings from the settlement ledger (NodeShare of usage), for the
 // caller's OWN nodes: { nodeId: { pending, settled, total } }. The node
 // document's PendingPayout/TotalEarned are never written — this is the real

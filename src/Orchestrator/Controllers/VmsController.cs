@@ -359,24 +359,26 @@ public class VmsController : ControllerBase
         var eligible = scored.Count(sn => sn.RejectionReason is null);
         var rejected = totalOnline - eligible;
 
-        // Normalize rejection reasons by stripping the per-node actual value
-        // so that structurally identical rejections collapse into one count.
-        //   raw:        "node.locality.country (BR) not_in [DE, FR]"
-        //   normalized: "node.locality.country not_in [DE, FR]"
-        // Non-constraint reasons (e.g. "Load average too high: 9.5 (max: 8.0)")
-        // are also normalized: "Load average too high: 9.5"
-        var rejectionReasons = scored
-            .Where(sn => sn.RejectionReason is not null)
-            .Select(sn => NormalizeRejectionReason(sn.RejectionReason!))
-            .GroupBy(r => r, StringComparer.Ordinal)
-            .OrderByDescending(g => g.Count())
-            .Take(5)
-            .Select(g => new RejectionReasonCount(g.Count(), g.Key))
-            .ToList();
+        var rejectionReasons = CountRejections(scored.Select(sn => sn.RejectionReason));
 
         return Ok(ApiResponse<SchedulingPreviewResponse>.Ok(
             new SchedulingPreviewResponse(totalOnline, eligible, rejected, rejectionReasons)));
     }
+
+    // Normalize rejection reasons by stripping the per-node actual value
+    // so that structurally identical rejections collapse into one count.
+    //   raw:        "node.locality.country (BR) not_in [DE, FR]"
+    //   normalized: "node.locality.country not_in [DE, FR]"
+    // Non-constraint reasons (e.g. "Load average too high: 9.5 (max: 8.0)")
+    // are also normalized: "Load average too high: 9.5"
+    internal static List<RejectionReasonCount> CountRejections(IEnumerable<string?> reasons) => reasons
+        .Where(r => r is not null)
+        .Select(r => NormalizeRejectionReason(r!))
+        .GroupBy(r => r, StringComparer.Ordinal)
+        .OrderByDescending(g => g.Count())
+        .Take(5)
+        .Select(g => new RejectionReasonCount(g.Count(), g.Key))
+        .ToList();
 
     // Strips " (actual_value)" from the middle of a rejection reason string.
     private static string NormalizeRejectionReason(string reason) =>
