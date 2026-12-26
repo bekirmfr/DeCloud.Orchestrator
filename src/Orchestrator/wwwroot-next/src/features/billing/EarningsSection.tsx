@@ -73,8 +73,10 @@ export function EarningsSection({ info, symbol }: { info: DepositInfoResponse; s
       {earnings && (
         <Details summary="Earnings details" rows={rows}>
           <p style={{ margin: "0 0 var(--space-2)", lineHeight: 1.5 }}>
-            Once at least 1 {symbol} is owed to you, it is added to the payout contract, at most once a day.
-            There it waits 24 hours, so that a mistake can still be stopped. After that it is yours: withdraw all of it or a part, whenever you like.
+            <strong>Not added yet</strong> is what you have earned from recent usage and is so far only in our books.
+            Once it reaches 1 {symbol}, it is added to the payout contract, at most once a day.{" "}
+            <strong>Waiting</strong> means it is in the contract, for 24 hours, so that a mistake can still be stopped.{" "}
+            <strong>Ready to withdraw</strong> is yours: take all of it or a part, whenever you like.
           </p>
         </Details>
       )}
