@@ -1,7 +1,9 @@
 import { useState } from "react";
+import type { ReactNode } from "react";
+import type { UseQueryResult } from "@tanstack/react-query";
 import type { Api } from "../../api/client";
 import {
-  PARTS, axisTicks, byPeriod, bySource, formatUsdc, transactionsText, useStatistics, useTransactions,
+  PARTS, axisTicks, byPeriod, bySource, formatUsdc, purchasesText, transactionsText, usePurchases, useStatistics, useTransactions,
   type Period, type StatsKind, type Total,
 } from "./useStatistics";
 import "./statistics.css";
@@ -73,7 +75,7 @@ export function StatisticsSection({ api, payoutSymbol, explorerTx }: {
             <div className="stats-note">
               {kind === "spending"
                 ? `Charged in the ${range}`
-                : `Earned in the ${range} after the platform fee, ${formatUsdc(settled)} of it settled`}
+                : `Earned in the ${range} after the platform fee, ${formatUsdc(settled)} of it added to the contract`}
             </div>
           </div>
 
@@ -93,91 +95,140 @@ export function StatisticsSection({ api, payoutSymbol, explorerTx }: {
         </>
       )}
 
-      <Transactions api={api} kind={kind} period={period} range={range} symbol={symbol} explorerTx={explorerTx} />
+      {kind === "spending"
+        ? <Purchases api={api} explorerTx={explorerTx} />
+        : <Transactions api={api} period={period} range={range} symbol={symbol} explorerTx={explorerTx} />}
     </section>
   );
 }
 
 type Part = (typeof PARTS)[number];
 
-/** The on-chain transactions behind the numbers above. Closed, and not even fetched, until somebody wants to know. */
-function Transactions({ api, kind, period, range, symbol, explorerTx }: {
-  api: Api; kind: StatsKind; period: Period; range: string; symbol: string;
-  explorerTx: (hash: string) => string | undefined;
+type ExplorerTx = (hash: string) => string | undefined;
+
+function TxLink({ hash, explorerTx }: { hash: string; explorerTx: ExplorerTx }) {
+  const url = explorerTx(hash);
+  const short = `${hash.slice(0, 6)}…${hash.slice(-4)}`;
+  return url ? <a href={url} target="_blank" rel="noreferrer">{short}</a> : <>{short}</>;
+}
+
+/** A list that is closed, and not even fetched, until somebody wants to know. To copy or download as a whole. */
+function ClosedList<T>({ title, query, setOpen, empty, about, file, text, children }: {
+  title: string; query: UseQueryResult<T[]>; setOpen: (open: boolean) => void;
+  empty: string; about: string; file: string;
+  text: (rows: T[], separator: "\t" | ",") => string;
+  children: (rows: T[]) => ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
-  const { data: rows, isLoading, isError } = useTransactions(api, kind, period, open);
-  const parts = PARTS.filter((p) => rows?.some((t) => t.parts[p.key] !== 0));
-  const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  const { data: rows, isLoading, isError } = query;
+  const what = title.toLowerCase();
 
   async function copy() {
     try {
-      await navigator.clipboard.writeText(transactionsText(rows!, kind, symbol, "\t"));
+      await navigator.clipboard.writeText(text(rows!, "\t"));
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch { /* clipboard blocked: the download still works */ }
   }
   function download() {
-    const url = URL.createObjectURL(new Blob([transactionsText(rows!, kind, symbol, ",")], { type: "text/csv" }));
+    const url = URL.createObjectURL(new Blob([text(rows!, ",")], { type: "text/csv" }));
     const a = document.createElement("a");
     a.href = url;
-    a.download = `decloud-${kind}-transactions.csv`;
+    a.download = file;
     a.click();
     URL.revokeObjectURL(url);
   }
 
   return (
     <details className="stats-details" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>On-chain transactions</summary>
+      <summary>{title}</summary>
       {isLoading && <p className="stats-note">Loading…</p>}
-      {isError && <p role="alert" className="stats-error">Couldn't load the transactions.</p>}
-      {rows?.length === 0 && <p className="stats-note">No transactions in the {range}.</p>}
+      {isError && <p role="alert" className="stats-error">Couldn't load the {what}.</p>}
+      {rows?.length === 0 && <p className="stats-note">{empty}</p>}
       {rows && rows.length > 0 && (
         <>
           <div className="stats-details-bar">
-            <p className="stats-note">
-              {kind === "spending" ? "Charged to your credits" : "Paid to you, after the platform fee"}, {range}, in {symbol}.
-            </p>
+            <p className="stats-note">{about}</p>
             <span role="status" className="stats-note">{copied ? "Copied" : ""}</span>
-            <button type="button" title="Copy" aria-label="Copy the transactions" onClick={copy}>
+            <button type="button" title="Copy" aria-label={`Copy the ${what}`} onClick={copy}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15H4V5a1 1 0 0 1 1-1h10v1" /></svg>
             </button>
-            <button type="button" title="Download as CSV" aria-label="Download the transactions as CSV" onClick={download}>
+            <button type="button" title="Download as CSV" aria-label={`Download the ${what} as CSV`} onClick={download}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4-4 4 4 4-4M5 20h14" /></svg>
             </button>
           </div>
-          <div className="stats-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Date</th>
-                  <th scope="col">Transaction</th>
-                  <th scope="col">Total</th>
-                  {parts.map((p) => <th scope="col" key={p.key}>{p.label}</th>)}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((t) => {
-                  const url = explorerTx(t.txHash);
-                  const hash = `${t.txHash.slice(0, 6)}…${t.txHash.slice(-4)}`;
-                  return (
-                    <tr key={t.txHash}>
-                      <td>{t.sentAt ? day(t.sentAt) : `after ${day(t.lastChargeAt)}`}</td>
-                      <td>{url ? <a href={url} target="_blank" rel="noreferrer">{hash}</a> : hash}</td>
-                      <td><strong>{formatUsdc(t.total)}</strong></td>
-                      {parts.map((p) => <td key={p.key}>{t.parts[p.key] === 0 ? "–" : formatUsdc(t.parts[p.key])}</td>)}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <div className="stats-scroll"><table>{children(rows)}</table></div>
         </>
       )}
     </details>
   );
 }
+
+/** Every time credits were bought, whatever the period above: a customer's receipts. */
+function Purchases({ api, explorerTx }: { api: Api; explorerTx: ExplorerTx }) {
+  const [open, setOpen] = useState(false);
+  const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return (
+    <ClosedList title="Credit purchases" query={usePurchases(api, open)} setOpen={setOpen}
+      empty="No purchases yet." about="All credits you bought, newest first."
+      file="decloud-credit-purchases.csv" text={purchasesText}>
+      {(rows) => (
+        <>
+          <thead><tr><th scope="col">Date</th><th scope="col">Payment</th><th scope="col">Credits</th></tr></thead>
+          <tbody>
+            {rows.map((p) => (
+              <tr key={p.txHash ?? p.at}>
+                <td>{day(p.at)}</td>
+                <td>{p.txHash ? <TxLink hash={p.txHash} explorerTx={explorerTx} /> : "Carried over from the old contract"}</td>
+                <td><strong>{formatUsdc(p.credits)}</strong></td>
+              </tr>
+            ))}
+          </tbody>
+        </>
+      )}
+    </ClosedList>
+  );
+}
+
+/** The on-chain transactions that added the earnings above. */
+function Transactions({ api, period, range, symbol, explorerTx }: {
+  api: Api; period: Period; range: string; symbol: string; explorerTx: ExplorerTx;
+}) {
+  const [open, setOpen] = useState(false);
+  const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return (
+    <ClosedList title="On-chain transactions" query={useTransactions(api, period, open)} setOpen={setOpen}
+      empty={`No transactions in the ${range}.`} about={`Added to your earnings, after the platform fee, ${range}, in ${symbol}.`}
+      file="decloud-earnings-transactions.csv" text={(rows, separator) => transactionsText(rows, symbol, separator)}>
+      {(rows) => {
+        const parts = PARTS.filter((p) => rows.some((t) => t.parts[p.key] !== 0));
+        return (
+          <>
+            <thead>
+              <tr>
+                <th scope="col">Date</th>
+                <th scope="col">Transaction</th>
+                <th scope="col">Total</th>
+                {parts.map((p) => <th scope="col" key={p.key}>{p.label}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((t) => (
+                <tr key={t.txHash}>
+                  <td>{t.sentAt ? day(t.sentAt) : `after ${day(t.lastChargeAt)}`}</td>
+                  <td><TxLink hash={t.txHash} explorerTx={explorerTx} /></td>
+                  <td><strong>{formatUsdc(t.total)}</strong></td>
+                  {parts.map((p) => <td key={p.key}>{t.parts[p.key] === 0 ? "–" : formatUsdc(t.parts[p.key])}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </>
+        );
+      }}
+    </ClosedList>
+  );
+}
+
 const CHART_HEIGHT = 200;
 
 function Columns({ columns, parts, symbol }: { columns: Total[]; parts: Part[]; symbol: string }) {
@@ -246,7 +297,7 @@ function Table({ rows, parts, heading, showSettled, symbol }: {
           <tr>
             <th scope="col">{heading}</th>
             <th scope="col">Total ({symbol})</th>
-            {showSettled && <th scope="col">Settled</th>}
+            {showSettled && <th scope="col">Added</th>}
             {parts.map((p) => <th scope="col" key={p.key}>{p.label}</th>)}
           </tr>
         </thead>

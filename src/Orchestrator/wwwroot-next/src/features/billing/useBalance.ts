@@ -84,7 +84,10 @@ export const LOW_RUNWAY_DAYS = 3;
 // Config, so it's cached hard. The Wallet page shows it; the native deposit flow
 // (Slice 2) will use the addresses to build the ethers txs.
 export interface DepositInfoResponse {
+  /** The old contract: only earnings from before the payout contract are left in it. */
   escrowContractAddress: string;
+  /** Where suppliers withdraw their earnings. Empty while there is none. */
+  payoutContractAddress: string;
   /** Where USDC is sent to buy credits. Empty when credits cannot be bought. */
   companyWalletAddress: string;
   usdcTokenAddress: string;

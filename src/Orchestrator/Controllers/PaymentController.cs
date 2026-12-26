@@ -18,6 +18,7 @@ public class PaymentController : ControllerBase
 {
     private readonly DataStore _dataStore;
     private readonly UsageLedger _ledger;
+    private readonly CreditLedger _credits;
     private readonly StatisticsService _statistics;
     private readonly LedgerCheckService _ledgerCheck;
     private readonly BooksCheckService _booksCheck;
@@ -28,6 +29,7 @@ public class PaymentController : ControllerBase
     public PaymentController(
         DataStore dataStore,
         UsageLedger ledger,
+        CreditLedger credits,
         StatisticsService statistics,
         LedgerCheckService ledgerCheck,
         BooksCheckService booksCheck,
@@ -37,6 +39,7 @@ public class PaymentController : ControllerBase
     {
         _dataStore = dataStore;
         _ledger = ledger;
+        _credits = credits;
         _statistics = statistics;
         _ledgerCheck = ledgerCheck;
         _booksCheck = booksCheck;
@@ -198,22 +201,15 @@ public class PaymentController : ControllerBase
             await _statistics.GetEarningsAsync(wallet, period, StartOfRange(period, from, zone), zone)));
     }
 
-    /// <summary>
-    /// The on-chain transactions that took money from the caller's deposit,
-    /// newest first, and what each was for.
-    /// </summary>
-    /// <param name="from">Start of the range. Default: the last 12 months.</param>
-    [HttpGet("spending/transactions")]
-    public async Task<ActionResult<ApiResponse<List<TransactionRow>>>> GetSpendingTransactions(
-        [FromQuery] DateTime? from = null)
-    {
-        return Ok(ApiResponse<List<TransactionRow>>.Ok(
-            await _statistics.GetSpendingTransactionsAsync(GetUserId(), from?.ToUniversalTime() ?? DateTime.UtcNow.AddMonths(-12))));
-    }
+    /// <summary>Every time credits were added to the caller, newest first: purchases, and the balance carried over from the old escrow.</summary>
+    [HttpGet("purchases")]
+    public async Task<ActionResult<ApiResponse<List<CreditRow>>>> GetPurchases() =>
+        Ok(ApiResponse<List<CreditRow>>.Ok(
+            (await _credits.GetEntriesAsync(GetUserId())).Select(CreditRow.From).ToList()));
 
     /// <summary>
-    /// The on-chain transactions that paid the caller's wallet, as a node
-    /// operator or template author, newest first, and what each was for.
+    /// The on-chain transactions that added earnings for the caller's wallet, as a
+    /// node operator or template author, newest first, and what each was for.
     /// </summary>
     [HttpGet("earnings/transactions")]
     public async Task<ActionResult<ApiResponse<List<TransactionRow>>>> GetEarningsTransactions(

@@ -45,6 +45,14 @@ public sealed class TenantJourneyTests
         // Exactly what was paid, once, however often the chain is read again.
         await Task.Delay(TimeSpan.FromSeconds(10));
         Assert.Equal(25m, await tenant.GetBalanceAsync());
+
+        // The buyer, and nobody else, finds the payment in their list.
+        var purchase = Assert.Single(await tenant.GetPurchasesAsync());
+        Assert.Equal(25m, purchase.GetProperty("credits").GetDecimal());
+        Assert.Matches("^0x[0-9a-f]{64}$", purchase.GetProperty("txHash").GetString());
+        var other = new Tenant(_stack);
+        await other.SignInAsync();
+        Assert.Empty(await other.GetPurchasesAsync());
     }
 
     [Fact]

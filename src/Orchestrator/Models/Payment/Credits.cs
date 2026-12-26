@@ -54,6 +54,13 @@ public class CreditEntry
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
+/// <summary>An entry as its owner sees it.</summary>
+/// <param name="TxHash">The payment on the chain; null for a balance carried over.</param>
+public record CreditRow(DateTime At, decimal Credits, string? TxHash)
+{
+    public static CreditRow From(CreditEntry entry) => new(entry.CreatedAt, entry.Amount, entry.TxHash);
+}
+
 /// <summary>A USDC transfer into the company wallet, as the token contract recorded it.</summary>
 public record UsdcTransfer(string TxHash, long LogIndex, long BlockNumber, string From, decimal Amount);
 

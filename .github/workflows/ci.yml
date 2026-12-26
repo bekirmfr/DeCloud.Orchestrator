@@ -28,6 +28,10 @@ jobs:
           persist-credentials: false
       - run: docker build --build-context contracts=contracts -t decloud-devchain:dev dev/chain
       - run: docker run --rm decloud-devchain:dev forge test
+      # tools/deploy-payouts.mjs deploys the committed bytecode: it must be exactly this source.
+      - run: |
+          docker run --rm decloud-devchain:dev cat out/DeCloudPayouts.sol/DeCloudPayouts.json \
+            | jq -r .bytecode.object | cmp - contracts/DeCloudPayouts.bin
 
   stack-tests:
     uses: ./.github/workflows/stack-tests.yml
