@@ -23,19 +23,21 @@ public sealed class VmRebuilder
     private readonly IVmNotificationService _notifications;
     private readonly ISchedulingConfigService _scheduling;
     private readonly DirectAccessService _directAccess;
+    private readonly IBlockStoreService _blockStores;
     private readonly PricingConfig _pricing;
     private readonly ILogger<VmRebuilder> _logger;
 
     public VmRebuilder(
         DataStore dataStore, INodeCommandService commands, IVmNotificationService notifications,
-        ISchedulingConfigService scheduling, DirectAccessService directAccess, IOptions<PricingConfig> pricing,
-        ILogger<VmRebuilder> logger)
+        ISchedulingConfigService scheduling, DirectAccessService directAccess, IBlockStoreService blockStores,
+        IOptions<PricingConfig> pricing, ILogger<VmRebuilder> logger)
     {
         _dataStore = dataStore;
         _commands = commands;
         _notifications = notifications;
         _scheduling = scheduling;
         _directAccess = directAccess;
+        _blockStores = blockStores;
         _pricing = pricing.Value;
         _logger = logger;
     }
@@ -199,7 +201,7 @@ public sealed class VmRebuilder
         if (vm.Move is not { } move) return;
         var copied = vm.Spec.ReplicationFactor > 0;
         if (!copied)
-            await _dataStore.DeleteManifestAsync(vm.Id); // the copy was only for the move
+            await _blockStores.DeleteManifestAsync(vm.Id); // the copy was only for the move
         else if (await _dataStore.GetManifestAsync(vm.Id) is { ConfirmedByStores: true } manifest)
         {
             manifest.ConfirmedByStores = false; // the new host's store has yet to do it

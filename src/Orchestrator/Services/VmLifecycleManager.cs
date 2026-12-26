@@ -526,7 +526,7 @@ public class VmLifecycleManager : IVmLifecycleManager
         // querying DHT for a VM that no longer exists.
         await SafeExecuteAsync(async () =>
         {
-            await _dataStore.DeleteManifestAsync(vm.Id);
+            await _serviceProvider.GetRequiredService<IBlockStoreService>().DeleteManifestAsync(vm.Id);
             _logger.LogInformation("VM {VmId}: manifest record deleted", vm.Id);
         }, "Manifest deletion", vm.Id);
 

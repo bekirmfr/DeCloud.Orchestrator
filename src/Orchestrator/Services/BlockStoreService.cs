@@ -253,6 +253,9 @@ public interface IBlockStoreService
         Dictionary<long, string>? chunkMap = null,
         CancellationToken ct = default);
 
+    /// <summary>Forget a VM's manifest, so that the next one registered is its first.</summary>
+    Task DeleteManifestAsync(string vmId);
+
     // Replication audit (Phase D implementation; interface defined now)
     Task<ReplicationAudit> AuditManifestReplicationAsync(string vmId, CancellationToken ct = default);
 
@@ -533,6 +536,12 @@ public class BlockStoreService : IBlockStoreService
             blockCount, record.BlockSizeKb, record.ManifestType);
 
         return record;
+    }
+
+    public async Task DeleteManifestAsync(string vmId)
+    {
+        await _dataStore.DeleteManifestAsync(vmId);
+        _manifestCache.TryRemove(vmId, out _);
     }
 
     public async Task<ReplicationAudit> AuditManifestReplicationAsync(

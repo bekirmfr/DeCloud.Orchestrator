@@ -52,6 +52,10 @@ public sealed class MoveTests
         using var anyone = _stack.NewClient();
         Assert.Equal(0, (await anyone.GetFromJsonAsync<JsonElement>($"/api/blockstore/audit/{vmId}")).GetProperty("version").GetInt32());
 
+        // So a later move starts from nothing again.
+        await StartMoveAsync(api, vmId, new { constraints = Array.Empty<object>(), nodeId = from });
+        await WaitUntilMovedAsync(tenant, vmId, from);
+
         await tenant.DeleteVmAsync(vmId);
     }
 
