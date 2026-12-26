@@ -873,12 +873,31 @@ public class DataStore
         {
             await RetryMongoOperationAsync(async () =>
             {
-                await VmsCollection!.ReplaceOneAsync(
-                    v => v.Id == vm.Id,
-                    vm,
-                    new ReplaceOptions { IsUpsert = true });
+                try
+                {
+                    await VmsCollection!.ReplaceOneAsync(UnlessDeleted(vm), vm, new ReplaceOptions { IsUpsert = true });
+                }
+                catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+                {
+                    ActiveVMs.TryRemove(vm.Id, out _);
+                    _logger.LogInformation(
+                        "VM {VmId} was deleted meanwhile; a late change ({Status}) is dropped", vm.Id, vm.Status);
+                }
             }, $"persist VM {vm.Id}");
         }
+    }
+
+    /// <summary>
+    /// The stored VM, unless it is Deleted: that is final, so whoever still holds an older copy
+    /// (a heartbeat, say) must not bring the VM back. With upsert, a deleted VM then fails as
+    /// a duplicate key.
+    /// </summary>
+    private static FilterDefinition<VirtualMachine> UnlessDeleted(VirtualMachine vm)
+    {
+        var filter = Builders<VirtualMachine>.Filter;
+        return vm.Status == VmStatus.Deleted
+            ? filter.Eq(v => v.Id, vm.Id)
+            : filter.Eq(v => v.Id, vm.Id) & filter.Ne(v => v.Status, VmStatus.Deleted);
     }
 
     /// <summary>
@@ -972,9 +991,7 @@ public class DataStore
             try
             {
                 var vmUpdates = ActiveVMs.Values.Select(vm =>
-                    new ReplaceOneModel<VirtualMachine>(
-                        Builders<VirtualMachine>.Filter.Eq(v => v.Id, vm.Id),
-                        vm)
+                    new ReplaceOneModel<VirtualMachine>(UnlessDeleted(vm), vm)
                     {
                         IsUpsert = true
                     }).ToList();

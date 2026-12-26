@@ -836,17 +836,16 @@ public class VmService : IVmService
             vm.ActiveCommandId = command.CommandId;
             vm.ActiveCommandType = NodeCommandType.DeleteVm;
             vm.ActiveCommandIssuedAt = DateTime.UtcNow;
+            vm.PushMessage($"Delete command sent to node {vm.NodeId}.", VmMessageLevel.Info, "user");
 
-            // Queue command for node
+            // Saved before the command goes out and not after: the node may confirm at once,
+            // and saving this copy then would turn Deleted back into Deleting for good.
+            await _dataStore.SaveVmAsync(vm);
             await _commandService.DeliverCommandAsync(vm.NodeId, command);
 
             _logger.LogInformation(
                 "DeleteVm command {CommandId} queued for VM {VmId} on node {NodeId}",
                 command.CommandId, vmId, vm.NodeId);
-
-            // Update status message (keep command ID for legacy fallback)
-            vm.PushMessage($"Delete command sent to node {vm.NodeId}.", VmMessageLevel.Info, "user");
-            await _dataStore.SaveVmAsync(vm);
         }
         else
         {
