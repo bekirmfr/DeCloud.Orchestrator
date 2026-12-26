@@ -47,13 +47,29 @@ public interface IVmSchedulingService
     /// <summary>
     /// Validate that a specific node can host the given VM spec.
     /// Returns null when the node is eligible, or a human-readable rejection
-    /// reason when any hard filter fails.
-    ///
-    /// Used for user-targeted deployments (marketplace node selection)
-    /// through the same hard filter chain as normal scheduling.
+    /// reason when any hard filter fails or the VM doesn't fit.
+    /// The same check as normal scheduling, capacity included.
     /// </summary>
     Task<string?> ValidateNodeForVmAsync(
         Node node,
         VmSpec spec,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Choose the node for a VM and hold the VM's resources on it, as one step:
+    /// two VMs placed at the same moment can't both get the same free room.
+    /// With <paramref name="targetNodeId"/>, only that node is considered.
+    ///
+    /// The hold lasts until the next heartbeat, which recomputes the holds from
+    /// the VMs that are in Provisioning. So put the VM in Provisioning on the
+    /// returned node right after this call.
+    /// </summary>
+    /// <param name="bypassChecks">Only for system VMs: they go to their target
+    /// node by design, whatever room it has.</param>
+    /// <returns>The node, or null and the reason why there is none.</returns>
+    Task<(Node? Node, string? Rejection)> ReserveNodeForVmAsync(
+        VmSpec spec,
+        string? targetNodeId = null,
+        bool bypassChecks = false,
         CancellationToken ct = default);
 }

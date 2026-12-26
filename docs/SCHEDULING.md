@@ -84,13 +84,18 @@ POST /api/vms  (no targetNodeId)
       STEP 2: name pipeline, quota check, password gen
       STEP 3: persist VM (status: Pending)
       STEP 4: TryScheduleVmAsync
-                → _schedulingService.SelectBestNodeForVmAsync(spec)
-                    (tier read from spec.QualityTier — the single source)
-                    → GetScoredNodesForVmAsync
-                    → for each Online node: ScoreNodeForVmAsync
-                        → ApplyHardFiltersAsync   ← single filter chain
-                        → score if eligible
-                    → sort by total score, pick highest
+                → _schedulingService.ReserveNodeForVmAsync(spec)
+                    ← one placement at a time: choosing the node and holding
+                      the VM's resources on it is one step
+                    → SelectBestNodeForVmAsync
+                      (tier read from spec.QualityTier — the single source)
+                      → for each Online node: ScoreNodeForVmAsync
+                          → CheckNodeForVmAsync     ← the one check of a node
+                              → ApplyHardFiltersAsync
+                              → capacity: CPU points, memory, storage
+                          → score if eligible
+                      → sort by total score, pick highest
+                    → add the VM to node.ReservedResources
 ```
 
 ### Path B — Marketplace-targeted deployment
@@ -100,10 +105,11 @@ POST /api/vms  (targetNodeId set)
   → VmService.CreateVmAsync
       (same constraint validation and spec steps as Path A)
       STEP 4: TryScheduleVmAsync
-                → dataStore.GetNodeAsync(targetNodeId)
-                → _schedulingService.ValidateNodeForVmAsync(node, spec)
-                    → ApplyHardFiltersAsync   ← same filter chain, single node
-                    → null = eligible, string = rejection reason
+                → _schedulingService.ReserveNodeForVmAsync(spec, targetNodeId)
+                    → ValidateNodeForVmAsync(node, spec)
+                        → CheckNodeForVmAsync   ← same check, single node
+                        → null = eligible, string = rejection reason
+                    → add the VM to node.ReservedResources
 ```
 
 System VMs (Relay, DHT, BlockStore) bypass eligibility checks — they are
@@ -119,7 +125,11 @@ VmSchedulerService (BackgroundService, polls every ~10 s)
           { target: node.architecture, operator: eq, value: sourceNode.Architecture }
         (NOT persisted on the VM — migration-specific, restored in finally)
       → _schedulingService.SelectBestNodeForVmAsync(specCopy)
-          → same filter chain as Path A
+          → same check as Path A
+      → pre-flight: can the copy's blocks be fetched?
+      → _schedulingService.ReserveNodeForVmAsync(spec, chosen node)
+          ← checks again and holds the room, so several VMs of one lost
+            node can't all be sent to the same free space
 ```
 
 A VM that booted on an x86_64 node has its overlay disk filled with
@@ -422,6 +432,14 @@ and under-weights Standard by 20% (2500/1000 → 2), while Guaranteed and
 Burstable divide exactly and look correct. The node agent carried its own copy
 of this expression with that defect until 2026-08-05. Do not re-implement this
 formula anywhere.
+
+**The ratio counts once.** A node's compute points are
+`cores × score / baseline × baselineOvercommitRatio`, so they already include
+the Burstable ratio, and each tier's own ratio is in its points per vCPU above.
+All tiers draw from that one pool. `NodeCapacityCalculator` must not multiply
+the points by a tier ratio again (it did until 2026-12-26, which let a node take
+four times the Burstable vCPUs it was meant to). Storage is different: its
+overcommit is applied there, and only there.
 
 **Who assigns `ComputePointCost`.** The orchestrator, in
 `VmService.TryScheduleVmAsync`, *before* scheduling — admission is checked

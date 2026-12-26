@@ -658,6 +658,11 @@ public class MarketplaceController : ControllerBase
         {
             return BadRequest(ApiResponse<CreateVmResponse>.Fail("INVALID_ARGUMENT", ex.Message));
         }
+        catch (InvalidOperationException ex)
+        {
+            // No node can take it, or the chosen node can't: tell the customer why.
+            return BadRequest(ApiResponse<CreateVmResponse>.Fail("CREATE_ERROR", ex.Message));
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to deploy template: {TemplateId}", templateId);
