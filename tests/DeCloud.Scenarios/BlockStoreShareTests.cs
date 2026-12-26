@@ -17,6 +17,7 @@ namespace DeCloud.Scenarios;
 /// survive that change. Played by a throwaway node, so the simulated ones are untouched.
 /// </summary>
 [Collection(StackCollection.Name)]
+[Trait("Recipe", "copies")]
 public sealed class BlockStoreShareTests
 {
     private const long Gb = 1024L * 1024 * 1024;

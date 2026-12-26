@@ -9,6 +9,7 @@ namespace DeCloud.Scenarios;
 /// start it. Auto-resume must stop asking, and the VM must end up in a clear state.
 /// </summary>
 [Collection(StackCollection.Name)]
+[Trait("Recipe", "ops")]
 public sealed class LostVmTests
 {
     private const string LazysyncLost = "Lost"; // LazysyncStatus, served by name

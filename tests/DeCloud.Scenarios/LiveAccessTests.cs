@@ -14,6 +14,7 @@ namespace DeCloud.Scenarios;
 /// They skip the ordinary API controllers, so who may use them is checked here.
 /// </summary>
 [Collection(StackCollection.Name)]
+[Trait("Recipe", "security")]
 public sealed class LiveAccessTests
 {
     private static readonly TimeSpan VmTimeout = TimeSpan.FromMinutes(3);

@@ -8,6 +8,9 @@
 # A ref left empty means "that repository's default branch", which is what the
 # other repos build against today (Shared is consumed as source at HEAD).
 #
+# Started by hand, it can run one recipe (dev/README.md) instead of every
+# scenario. Pull requests always run them all.
+#
 # The stack is the same one developers run locally: fresh keys, empty database,
 # a local Anvil chain. No secrets are needed or used.
 
@@ -23,6 +26,20 @@ on:
         type: string
         default: ''
       shared_ref:
+        type: string
+        default: ''
+  workflow_dispatch:
+    inputs:
+      recipe:
+        description: Which area to test
+        type: choice
+        options: [all, security, ops, copies, billing, settlement]
+      orchestrator_ref:
+        description: Orchestrator branch, tag or commit (empty = the branch chosen above)
+        type: string
+        default: ''
+      nodeagent_ref:
+        description: NodeAgent branch, tag or commit (empty = default branch)
         type: string
         default: ''
 
@@ -69,7 +86,13 @@ jobs:
         run: DeCloud.Orchestrator/dev/decloud-dev up
 
       - name: Scenario tests
-        run: DeCloud.Orchestrator/dev/decloud-dev test
+        env:
+          RECIPE: ${{ inputs.recipe }}
+        run: |
+          case "$RECIPE" in
+            ''|all) DeCloud.Orchestrator/dev/decloud-dev test ;;
+            *) DeCloud.Orchestrator/dev/decloud-dev test "$RECIPE" ;;
+          esac
 
       - name: Stack logs (on failure)
         if: failure()

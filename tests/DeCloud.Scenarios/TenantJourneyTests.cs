@@ -10,6 +10,7 @@ namespace DeCloud.Scenarios;
 /// new wallet → sign in → accept ToS → buy credits → VM runs on a node → VM deleted.
 /// </summary>
 [Collection(StackCollection.Name)]
+[Trait("Recipe", "ops")]
 public sealed class TenantJourneyTests
 {
     private static readonly TimeSpan VmTimeout = TimeSpan.FromMinutes(3);
