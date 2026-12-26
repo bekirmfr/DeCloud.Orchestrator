@@ -6,8 +6,7 @@ import type { DepositInfoResponse } from "./useBalance";
 //
 //   • Buying credits is a plain USDC transfer to the company wallet.
 //   • Earnings (node and template revenue) are withdrawn from the payout contract,
-//     which takes the USDC from the company wallet. What was earned before that
-//     contract is withdrawn from the old escrow contract.
+//     which takes the USDC from the company wallet.
 //
 // SAFETY:
 //   • minimum amount, USDC balance, real decimals.
@@ -20,10 +19,6 @@ const USDC_ABI = [
   "function transfer(address to, uint256 amount) returns (bool)",
   "function balanceOf(address account) view returns (uint256)",
   "function decimals() view returns (uint8)",
-];
-const ESCROW_ABI = [
-  "function nodePendingPayouts(address) view returns (uint256)",
-  "function nodeWithdraw(uint256 amount)",
 ];
 const PAYOUT_ABI = [
   "function earningsOf(address payee) view returns (uint256 earned, uint256 withdrawn, uint256 available, uint256 waiting, uint256 freeAt)",
@@ -46,10 +41,6 @@ interface UsdcContract {
   balanceOf(account: string): Promise<bigint>;
   decimals(): Promise<bigint>;
 }
-interface EscrowContract {
-  nodePendingPayouts(addr: string): Promise<bigint>;
-  nodeWithdraw(amount: bigint | number, overrides?: Overrides): Promise<ContractTx>;
-}
 interface PayoutContract {
   earningsOf(payee: string): Promise<[bigint, bigint, bigint, bigint, bigint]>;
   leftToday(): Promise<bigint>;
@@ -59,8 +50,6 @@ interface PayoutContract {
 
 const usdcContract = (signer: Signer, config: DepositInfoResponse) =>
   new Contract(config.usdcTokenAddress, USDC_ABI, signer) as unknown as UsdcContract;
-const escrowContract = (signer: Signer, config: DepositInfoResponse) =>
-  new Contract(config.escrowContractAddress, ESCROW_ABI, signer) as unknown as EscrowContract;
 const payoutContract = (signer: Signer, config: DepositInfoResponse) =>
   new Contract(config.payoutContractAddress, PAYOUT_ABI, signer) as unknown as PayoutContract;
 
@@ -149,23 +138,14 @@ export interface PayoutEarnings {
   leftToday: bigint;
   dailyLimit: bigint;
 }
-export interface Earnings {
-  /** Null while the server has no payout contract. */
-  payouts: PayoutEarnings | null;
-  /** Earned before the payout contract, still in the old escrow contract. */
-  inOldContract: bigint;
-  decimals: number;
-}
-
+export type Earnings = PayoutEarnings & { decimals: number };
 export async function readEarnings(signer: Signer, config: DepositInfoResponse): Promise<Earnings> {
   await assertNetwork(signer, config);
-  const me = await signer.getAddress();
-  const [payouts, inOldContract, decimals] = await Promise.all([
-    config.payoutContractAddress ? readPayouts(payoutContract(signer, config), me) : null,
-    config.escrowContractAddress ? escrowContract(signer, config).nodePendingPayouts(me) : 0n,
+  const [payouts, decimals] = await Promise.all([
+    readPayouts(payoutContract(signer, config), await signer.getAddress()),
     usdcContract(signer, config).decimals(),
   ]);
-  return { payouts, inOldContract, decimals: Number(decimals) };
+  return { ...payouts, decimals: Number(decimals) };
 }
 
 async function readPayouts(contract: PayoutContract, payee: string): Promise<PayoutEarnings> {
@@ -210,31 +190,15 @@ export async function withdrawEarnings(
   const gas = await gasOverrides(signer);
   onProgress({ message: "Withdraw earnings: confirm in your wallet." });
   try {
-    return await confirmed(contract.withdraw(amount, gas), onProgress);
+    const tx = await contract.withdraw(amount, gas);
+    onProgress({ message: "Waiting for confirmation…", txHash: tx.hash });
+    await tx.wait();
+    return { txHash: tx.hash };
   } catch (e) {
     // The amount was right a moment ago, so what is left is a company wallet without enough USDC.
     if ((e as { code?: unknown })?.code !== "CALL_EXCEPTION") throw e;
     throw new Error("The payout did not go through, probably because the company wallet has to be refilled. Your earnings are still there. Please try again later.");
   }
-}
-
-/** Withdraw everything that is left in the old escrow contract (0 = all of it). */
-export async function withdrawFromOldContract(
-  signer: Signer,
-  config: DepositInfoResponse,
-  onProgress: (p: TxProgress) => void = () => {},
-): Promise<{ txHash: string }> {
-  await assertNetwork(signer, config);
-  const gas = await gasOverrides(signer);
-  onProgress({ message: "Withdraw earnings: confirm in your wallet." });
-  return confirmed(escrowContract(signer, config).nodeWithdraw(0, gas), onProgress);
-}
-
-async function confirmed(sent: Promise<ContractTx>, onProgress: (p: TxProgress) => void): Promise<{ txHash: string }> {
-  const tx = await sent;
-  onProgress({ message: "Waiting for confirmation…", txHash: tx.hash });
-  await tx.wait();
-  return { txHash: tx.hash };
 }
 
 /** The connected wallet's own USDC, which credits can be bought with. */

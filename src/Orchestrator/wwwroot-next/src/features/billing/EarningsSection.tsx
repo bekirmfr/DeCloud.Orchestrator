@@ -1,12 +1,10 @@
 import { useState } from "react";
 import type { CSSProperties } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../auth/AuthProvider";
 import type { DepositInfoResponse } from "./useBalance";
-import { WrongNetwork, withdrawFromOldContract, withdrawable } from "./paymentClient";
+import { WrongNetwork, withdrawable } from "./paymentClient";
 import { unitsText, useEarnings } from "./useEarnings";
 import { useStatistics } from "./useStatistics";
-import { rejected } from "./DepositModal";
 import { Details, type DetailRow } from "./Details";
 import { WithdrawModal } from "./WithdrawModal";
 
@@ -32,40 +30,22 @@ function Amount({ label, value, hint, quiet }: { label: string; value: string; h
 }
 
 export function EarningsSection({ info, symbol }: { info: DepositInfoResponse; symbol: string }) {
-  const { api, getSigner } = useAuth();
-  const qc = useQueryClient();
+  const { api } = useAuth();
   const { data: earnings, isLoading, error } = useEarnings(info);
-  // What our books owe this wallet beyond what is in a contract, from nodes and templates alike.
+  // What our books owe this wallet beyond what is in the contract, from nodes and templates alike.
   const { data: year } = useStatistics(api, "earnings", "Month");
   const notAdded = Math.max(0, (year?.rows ?? []).reduce((sum, r) => sum + r.total - (r.settled ?? 0), 0));
 
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
 
-  const payouts = earnings?.payouts;
   const money = (units: bigint) => `${unitsText(units, earnings!.decimals)} ${symbol}`;
-  const limited = !!payouts && payouts.available > payouts.leftToday;
+  const limited = !!earnings && earnings.available > earnings.leftToday;
 
-  async function onWithdrawOld() {
-    setBusy(true); setErr(null);
-    try {
-      await withdrawFromOldContract(await getSigner(), info, (p) => setProgress(p.message));
-      qc.invalidateQueries({ queryKey: ["onchain-balances"] });
-    } catch (e) {
-      setErr(rejected(e) ? "Cancelled in wallet." : (e as Error).message || "Withdrawal failed.");
-    } finally {
-      setProgress(null);
-      setBusy(false);
-    }
-  }
-
-  const rows: DetailRow[] = payouts ? [
-    { label: "Added so far", value: money(payouts.earned) },
-    { label: "Withdrawn so far", value: money(payouts.withdrawn) },
-    { label: "Daily limit, all suppliers together", value: money(payouts.dailyLimit) },
-    { label: "Left of it today (UTC)", value: money(payouts.leftToday) },
+  const rows: DetailRow[] = earnings ? [
+    { label: "Added so far", value: money(earnings.earned) },
+    { label: "Withdrawn so far", value: money(earnings.withdrawn) },
+    { label: "Daily limit, all suppliers together", value: money(earnings.dailyLimit) },
+    { label: "Left of it today (UTC)", value: money(earnings.leftToday) },
     {
       label: "Contract", value: info.payoutContractAddress,
       href: info.explorerUrl ? `${info.explorerUrl}/address/${info.payoutContractAddress}` : undefined,
@@ -81,26 +61,16 @@ export function EarningsSection({ info, symbol }: { info: DepositInfoResponse; s
 
       <div style={line}>
         <div style={{ display: "flex", gap: "var(--space-5)", flexWrap: "wrap" }}>
-          {payouts && <Amount label="Ready to withdraw" value={money(payouts.available)} hint={limited ? `${money(payouts.leftToday)} of it today` : undefined} />}
-          {payouts?.freeAt && <Amount quiet label="Waiting" value={money(payouts.waiting)} hint={`ready ${when(payouts.freeAt)}`} />}
+          {earnings && <Amount label="Ready to withdraw" value={money(earnings.available)} hint={limited ? `${money(earnings.leftToday)} of it today` : undefined} />}
+          {earnings?.freeAt && <Amount quiet label="Waiting" value={money(earnings.waiting)} hint={`ready ${when(earnings.freeAt)}`} />}
           <Amount quiet label="Not added yet" value={`${notAdded.toFixed(2)} ${symbol}`} />
         </div>
-        {payouts && (
-          <button className="btn-ghost" disabled={busy || withdrawable(payouts) === 0n} onClick={() => { setErr(null); setOpen(true); }}>Withdraw earnings</button>
+        {earnings && (
+          <button className="btn-ghost" disabled={withdrawable(earnings) === 0n} onClick={() => setOpen(true)}>Withdraw earnings</button>
         )}
       </div>
 
-      {!!earnings?.inOldContract && (
-        <div style={{ ...line, paddingTop: "var(--space-3)", borderTop: "1px solid var(--border-subtle)" }}>
-          <Amount label="Earned earlier, in the old contract" value={money(earnings.inOldContract)} />
-          <button className="btn-ghost" disabled={busy} onClick={onWithdrawOld}>{payouts ? "Withdraw these too" : "Withdraw earnings"}</button>
-        </div>
-      )}
-
-      {progress && <p role="status" style={{ margin: 0, color: "var(--text-accent)", fontSize: "var(--text-sm)" }}>{progress}</p>}
-      {err && <p role="alert" style={{ margin: 0, color: "var(--danger)", fontSize: "var(--text-sm)" }}>{err}</p>}
-
-      {payouts && (
+      {earnings && (
         <Details summary="Earnings details" rows={rows}>
           <p style={{ margin: "0 0 var(--space-2)", lineHeight: 1.5 }}>
             Once at least 1 {symbol} is owed to you, it is added to the payout contract, at most once a day.
@@ -109,7 +79,7 @@ export function EarningsSection({ info, symbol }: { info: DepositInfoResponse; s
         </Details>
       )}
 
-      {open && payouts && <WithdrawModal info={info} earnings={payouts} decimals={earnings.decimals} symbol={symbol} onClose={() => setOpen(false)} />}
+      {open && earnings && <WithdrawModal info={info} earnings={earnings} symbol={symbol} onClose={() => setOpen(false)} />}
     </section>
   );
 }

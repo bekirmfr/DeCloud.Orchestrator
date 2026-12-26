@@ -3,17 +3,18 @@ import { formatUnits } from "ethers";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../auth/AuthProvider";
 import type { DepositInfoResponse } from "./useBalance";
-import { toUnits, withdrawEarnings, withdrawable, type PayoutEarnings } from "./paymentClient";
+import { toUnits, withdrawEarnings, withdrawable, type Earnings } from "./paymentClient";
 import { unitsText } from "./useEarnings";
 import { ModalHeader, StatRow, bigBtn, fieldLabel, infoCard, inputStyle, inputSuffix, modalBody, modalCard, overlay, rejected } from "./DepositModal";
 
 // Withdrawing earnings: all that can be taken now, or a part of it.
 
-export function WithdrawModal({ info, earnings, decimals, symbol, onClose }: {
-  info: DepositInfoResponse; earnings: PayoutEarnings; decimals: number; symbol: string; onClose: () => void;
+export function WithdrawModal({ info, earnings, symbol, onClose }: {
+  info: DepositInfoResponse; earnings: Earnings; symbol: string; onClose: () => void;
 }) {
   const { getSigner } = useAuth();
   const qc = useQueryClient();
+  const { decimals } = earnings;
   const most = withdrawable(earnings);
   const limited = earnings.available > earnings.leftToday;
   const money = (units: bigint) => `${unitsText(units, decimals)} ${symbol}`;

@@ -9,9 +9,9 @@ export function useEarnings(info: DepositInfoResponse | undefined) {
   const { wallet, getSigner } = useAuth();
   const connected = wallet.kind === "connected";
   return useQuery({
-    queryKey: ["onchain-balances", "earnings", info?.payoutContractAddress, info?.escrowContractAddress, connected ? wallet.address : null, connected ? wallet.chainId : null],
+    queryKey: ["onchain-balances", "earnings", info?.payoutContractAddress, connected ? wallet.address : null, connected ? wallet.chainId : null],
     queryFn: async () => readEarnings(await getSigner(), info!),
-    enabled: !!info && connected,
+    enabled: !!info?.payoutContractAddress && connected,
     staleTime: 20_000,
     retry: (failures, error) => failures < 1 && !(error instanceof WrongNetwork),
   });

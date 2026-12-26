@@ -20,9 +20,6 @@ export function BalanceModal({ onClose }: { onClose: () => void }) {
 
   const sym = bal?.tokenSymbol ?? "USDC";
   const days = runwayDays(bal?.balance, bal?.hourlyBurnRate);
-  // Ready now, wherever it is; the Wallet page withdraws it.
-  const ready = earnings && (earnings.payouts?.available ?? 0n) + earnings.inOldContract;
-
   return (
     <>
       <div onClick={onClose} style={overlay}>
@@ -40,13 +37,13 @@ export function BalanceModal({ onClose }: { onClose: () => void }) {
             <div style={infoCard}>
               <StatRow label="Runway" value={days == null ? "No active spend" : formatRunway(days)} />
               {!!bal?.pendingDeposits && <StatRow label="Being confirmed" value={credits(bal.pendingDeposits.toFixed(2))} />}
-              {connected && <StatRow label="Earnings ready to withdraw" value={ready == null ? "—" : `${unitsText(ready, earnings!.decimals)} ${sym}`} />}
+              {connected && <StatRow label="Earnings ready to withdraw" value={earnings ? `${unitsText(earnings.available, earnings.decimals)} ${sym}` : "—"} />}
             </div>
 
             {connected ? (
               <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
                 <button className="btn-primary" style={bigBtn} onClick={() => setDepositOpen(true)}>+ Buy credits</button>
-                {!!ready && <Link className="btn-ghost" to="/wallet" onClick={onClose} style={{ ...bigBtn, justifyContent: "center" }}>Withdraw earnings</Link>}
+                {!!earnings?.available && <Link className="btn-ghost" to="/wallet" onClick={onClose} style={{ ...bigBtn, justifyContent: "center" }}>Withdraw earnings</Link>}
               </div>
             ) : (
               <p style={{ margin: 0, color: "var(--text-tertiary)", fontSize: "var(--text-xs)", textAlign: "center" }}>Connect your wallet to buy credits or withdraw earnings.</p>
