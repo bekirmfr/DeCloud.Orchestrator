@@ -354,7 +354,8 @@ placing a VM. Resource-related filters:
 | Filter | Check |
 |---|---|
 | FILTER 5 | Proxied-GPU VRAM headroom (capacity — see §7.3). GPU *capability* per `GpuMode` is a derived constraint evaluated in FILTER 10 |
-| FILTER 7 | Minimum free memory: `(AllocatedResources.MemoryBytes - UsedResources.MemoryBytes - ReservedResources.MemoryBytes) / MB ≥ MinFreeMemoryMb` |
+| FILTER 7 | Memory really free on the host, as last reported: `LatestMetrics.HostFreeMemoryBytes ≥ spec.MemoryBytes + MinFreeMemoryMb` |
+| Capacity | `spec` fits in `AllocatedResources - UsedResources - ReservedResources` (CPU points, memory, storage) |
 | FILTER 10 | Derived constraints from spec fields — tier eligibility (`node.tier contains <QualityTier>`), GPU capability (`node.gpu.proxiedAvailable` / `node.gpu.passthroughAvailable`), BlockStore for replication (`node.hasActiveBlockStore`). See `SCHEDULING.md` §3/§7 |
 
 ### 6.1 Scheduling holds (`ReservedResources`)

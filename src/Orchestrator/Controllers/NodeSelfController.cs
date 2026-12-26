@@ -537,6 +537,7 @@ public class NodeSelfController : ControllerBase
             BaselineOvercommitRatio = config.Tiers[QualityTier.Burstable].CpuOvercommitRatio,
             MaxPerformanceMultiplier = config.MaxPerformanceMultiplier,
             Tiers = config.Tiers,
+            MinFreeMemoryMb = config.Limits.MinFreeMemoryMb,
             UpdatedAt = config.UpdatedAt
         };
     }
