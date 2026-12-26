@@ -62,7 +62,7 @@ export function EarningsSection({ info, symbol }: { info: DepositInfoResponse; s
       <div style={line}>
         <div style={{ display: "flex", gap: "var(--space-5)", flexWrap: "wrap" }}>
           <Amount quiet label="Unsettled" value={`${unsettled.toFixed(2)} ${symbol}`} />
-          {earnings?.freeAt && <Amount quiet label="Waiting" value={money(earnings.waiting)} hint={`ready ${when(earnings.freeAt)}`} />}
+          {earnings && <Amount quiet label="Waiting" value={money(earnings.waiting)} hint={earnings.freeAt ? `ready ${when(earnings.freeAt)}` : undefined} />}
           {earnings && <Amount label="Ready" value={money(earnings.available)} hint={limited ? `${money(earnings.leftToday)} of it today` : undefined} />}
         </div>
         {earnings && (
