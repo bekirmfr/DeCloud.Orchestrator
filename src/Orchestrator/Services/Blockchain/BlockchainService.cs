@@ -8,6 +8,7 @@ using Nethereum.Web3.Accounts;
 using Orchestrator.Interfaces.Blockchain;
 using Orchestrator.Models;
 using Orchestrator.Models.Payment;
+using Orchestrator.Services.Blockchain;
 using System.Numerics;
 
 /// <summary>
@@ -91,60 +92,37 @@ public class BlockchainService : IBlockchainService
             .ToList();
     }
 
-    // Last fee read from the contract. It changes only when the owner changes it,
-    // and charges carry the fee really taken once they are settled.
-    private static readonly TimeSpan FeeMaxAge = TimeSpan.FromMinutes(10);
-    private sealed record FeeReading(decimal Ratio, DateTime ReadAt);
-    private volatile FeeReading? _fee;
-
-    /// <inheritdoc />
-    public async Task<decimal> GetPlatformFeeRatioAsync()
-    {
-        var known = _fee;
-        if (known != null && DateTime.UtcNow - known.ReadAt < FeeMaxAge) return known.Ratio;
-
-        try
-        {
-            var bps = await Escrow(_web3).GetFunction("platformFeeBps").CallAsync<BigInteger>();
-            _fee = new FeeReading((decimal)bps / 10_000m, DateTime.UtcNow);
-            return _fee.Ratio;
-        }
-        catch (Exception ex) when (known != null)
-        {
-            _logger.LogWarning(ex, "Could not refresh the platform fee; using {Fee:P2} read at {ReadAt:u}",
-                known.Ratio, known.ReadAt);
-            return known.Ratio;
-        }
-    }
-
     // ═══════════════════════════════════════════════════════════════════════════
     // SETTLEMENT TRANSACTIONS
     // ═══════════════════════════════════════════════════════════════════════════
 
     /// <inheritdoc />
-    public async Task<SignedSettlement> SignSettlementAsync(IReadOnlyCollection<SettlementBatch> lines)
+    public async Task<SignedSettlement> SignSettlementAsync(IReadOnlyCollection<SettlementLine> lines)
     {
         var account = new Account(_config.OrchestratorPrivateKey, BigInteger.Parse(_config.ChainId));
         var web3 = new Web3(account, _config.RpcUrl);
 
-        var message = new BatchReportUsageMessage
+        var message = new PayoutContract.AddEarnings
         {
-            Users = lines.Select(l => l.UserWallet).ToList(),
-            Nodes = lines.Select(l => l.PayeeWallet).ToList(),
-            Amounts = lines.Select(l => Web3.Convert.ToWei(l.Amount, 6)).ToList(),
-            VmIds = lines.Select(l => l.VmId).ToList()
+            Lines = lines.Select(l => new PayoutContract.Line
+            {
+                Payee = l.PayeeWallet,
+                EarnedBefore = Web3.Convert.ToWei(l.EarnedBefore, 6),
+                Amount = Web3.Convert.ToWei(l.Amount, 6),
+                Parts = l.Parts.ToArray().Select(p => Web3.Convert.ToWei(p, 6)).ToList()
+            }).ToList()
         };
 
         var nonce = await web3.Eth.Transactions.GetTransactionCount
             .SendRequestAsync(account.Address, BlockParameter.CreatePending());
         message.Nonce = nonce.Value;
 
-        var handler = web3.Eth.GetContractTransactionHandler<BatchReportUsageMessage>();
-        var gas = await handler.EstimateGasAsync(_config.EscrowContractAddress, message);
-        // Room for a line that is skipped now but payable (more work) by the time it is mined.
+        var handler = web3.Eth.GetContractTransactionHandler<PayoutContract.AddEarnings>();
+        var gas = await handler.EstimateGasAsync(_config.PayoutContractAddress, message);
+        // Room for a line that is skipped now but accepted (more work) by the time it is mined.
         message.Gas = gas.Value * 12 / 10;
 
-        var raw = await handler.SignTransactionAsync(_config.EscrowContractAddress, message);
+        var raw = await handler.SignTransactionAsync(_config.PayoutContractAddress, message);
         if (!raw.StartsWith("0x")) raw = "0x" + raw;
 
         return new SignedSettlement(
@@ -175,16 +153,20 @@ public class BlockchainService : IBlockchainService
         if (receipt?.BlockNumber == null) return null;
 
         var currentBlock = await GetCurrentBlockAsync();
-        var payments = receipt.DecodeAllEvents<UsageReportedEventDTO>()
-            .Where(e => string.Equals(e.Log.Address, _config.EscrowContractAddress, StringComparison.OrdinalIgnoreCase))
-            .Select(e => e.Event)
+        var added = receipt.DecodeAllEvents<PayoutContract.EarningsAdded>()
+            .Where(e => string.Equals(e.Log.Address, _config.PayoutContractAddress, StringComparison.OrdinalIgnoreCase))
+            .Select(e => new AddedEarnings(
+                e.Event.Payee,
+                Web3.Convert.FromWei(e.Event.Amount, 6),
+                (long)e.Event.Round,
+                ToTime(e.Event.FreeAt) - PayoutContract.Wait))
             .ToList();
 
         return new SettlementReceipt(
             receipt.Status?.Value == 1,
             receipt.BlockHash,
             currentBlock - (long)receipt.BlockNumber.Value,
-            payments);
+            added);
     }
 
     /// <inheritdoc />
@@ -198,21 +180,62 @@ public class BlockchainService : IBlockchainService
     }
 
     /// <inheritdoc />
-    public async Task<decimal> GetTotalSettledAsync()
+    public async Task<PayoutContractState> GetPayoutContractStateAsync()
     {
-        var total = await Escrow(_web3).GetFunction("totalComputeSettled")
-            .CallAsync<BigInteger>(await FinalBlockAsync());
-        return Web3.Convert.FromWei(total, 6);
+        var number = await FinalBlockAsync();
+        var block = await _web3.Eth.Blocks.GetBlockWithTransactionsHashesByNumber.SendRequestAsync(number)
+            ?? throw new InvalidOperationException($"The RPC server does not have block {number.BlockNumber.Value}.");
+
+        var contract = _web3.Eth.GetContractHandler(_config.PayoutContractAddress);
+        Task<T> Read<TFunction, T>() where TFunction : Nethereum.Contracts.FunctionMessage, new() =>
+            contract.QueryAsync<TFunction, T>(new TFunction(), number);
+
+        var company = await Read<PayoutContract.Owner, string>();
+        var usdc = _web3.Eth.ERC20.GetContractService(_config.UsdcTokenAddress);
+
+        return new PayoutContractState(
+            Block: (ulong)number.BlockNumber.Value,
+            Time: ToTime(block.Timestamp.Value),
+            ServerKey: await Read<PayoutContract.ServerKey, string>(),
+            Round: (long)await Read<PayoutContract.Round, BigInteger>(),
+            TotalAdded: ToUsdc(await Read<PayoutContract.TotalAdded, BigInteger>()),
+            TotalWithdrawn: ToUsdc(await Read<PayoutContract.TotalWithdrawn, BigInteger>()),
+            CompanyBalance: ToUsdc(await usdc.BalanceOfQueryAsync(company, number)),
+            CompanyApproval: ToUsdc(await usdc.AllowanceQueryAsync(company, _config.PayoutContractAddress, number)));
     }
+
+    /// <inheritdoc />
+    public async Task<decimal> GetEarnedAsync(string payeeWallet, ulong block)
+    {
+        var earnings = await _web3.Eth.GetContractHandler(_config.PayoutContractAddress)
+            .QueryDeserializingToObjectAsync<PayoutContract.EarningsOf, PayoutContract.Earnings>(
+                new PayoutContract.EarningsOf { Payee = payeeWallet }, new BlockParameter(block));
+        return ToUsdc(earnings.Earned);
+    }
+
+    /// <inheritdoc />
+    public async Task<DateTime> GetEmergencyStopTimeAsync(long round, ulong block) =>
+        ToTime(await _web3.Eth.GetContractHandler(_config.PayoutContractAddress)
+            .QueryAsync<PayoutContract.StoppedAt, BigInteger>(
+                new PayoutContract.StoppedAt { Round = round }, new BlockParameter(block)));
 
     /// <summary>The newest block that is RequiredConfirmations deep.</summary>
     private async Task<BlockParameter> FinalBlockAsync() =>
         new((ulong)Math.Max(0, await GetCurrentBlockAsync() - _config.RequiredConfirmations));
 
-    private Contract Escrow(Web3 web3) => web3.Eth.GetContract(ESCROW_ABI, _config.EscrowContractAddress);
+    /// <summary>
+    /// USDC as the contract counts it. A stolen key can add numbers, and a wallet can
+    /// approve them, that do not fit a decimal. They become a number that is absurd
+    /// but fits, so that the check which must notice them does not fail on them.
+    /// </summary>
+    private static decimal ToUsdc(BigInteger units) =>
+        Web3.Convert.FromWei(BigInteger.Min(units, BigInteger.Pow(10, 24)), 6);
+
+    private static DateTime ToTime(BigInteger unixSeconds) =>
+        DateTimeOffset.FromUnixTimeSeconds((long)unixSeconds).UtcDateTime;
 
     // ═══════════════════════════════════════════════════════════════════════════
-    // ESCROW CONTRACT ABI (with settlement methods)
+    // ESCROW CONTRACT ABI (the old contract: only its balances are still read)
     // ═══════════════════════════════════════════════════════════════════════════
 
     private static readonly string ESCROW_ABI = LoadAbi();

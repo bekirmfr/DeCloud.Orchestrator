@@ -1,4 +1,3 @@
-using Nethereum.Web3;
 using Orchestrator.Interfaces.Blockchain;
 using Orchestrator.Models.Payment;
 using Orchestrator.Persistence;
@@ -6,16 +5,14 @@ using Orchestrator.Persistence;
 namespace Orchestrator.Services.Settlement;
 
 /// <summary>
-/// Compares the ledger with the escrow contract: everything we call settled must
-/// add up to everything the contract ever settled. It only reports. Correcting a
-/// difference means charging or crediting somebody, which a person must decide.
+/// Compares our books with the payout contract: everything we ever added must be
+/// everything that was ever added there. If it is not, somebody else used the
+/// server key, or our database is not the one that made the payments. It also
+/// compares the company wallet with everything it owes. It only reports:
+/// correcting a difference is for a person.
 /// </summary>
 public class LedgerCheckService
 {
-    // USDC has 6 decimals. Before the settlements collection existed amounts were
-    // rounded slightly differently, so one unit is not a mismatch.
-    private const decimal SmallestUnit = 0.000001m;
-
     private readonly UsageLedger _ledger;
     private readonly IBlockchainService _blockchain;
     private readonly ILogger<LedgerCheckService> _logger;
@@ -34,69 +31,73 @@ public class LedgerCheckService
     /// Run the check. Skipped while a settlement is not final, because the two
     /// sides may then rightly differ. A failure here must not stop settlement.
     /// </summary>
-    public async Task RunAsync()
+    public async Task RunAsync(PayoutContractState state, Dictionary<string, PayeeBooks> books)
     {
         try
         {
-            if ((await _ledger.GetOpenSettlementsAsync()).Count > 0) return;
+            if ((await _ledger.GetOpenSettlementsAsync()).Any(s => s.Contract != null)) return;
 
-            var inLedger = (await _ledger.GetSettledLinesAsync(onlyWithoutSettlement: false)).Sum(l => l.Amount);
-            var check = new LedgerCheck(DateTime.UtcNow, inLedger, await _blockchain.GetTotalSettledAsync(), []);
+            var check = new LedgerCheck(
+                CheckedAt: DateTime.UtcNow,
+                InLedger: books.Values.Sum(b => b.EverAdded),
+                InContract: state.TotalAdded,
+                Mismatches: [],
+                Owed: books.Values.Sum(b => b.Earned) - state.TotalWithdrawn + await _ledger.GetUnsettledShareAsync(),
+                CompanyBalance: state.CompanyBalance,
+                CompanyApproval: state.CompanyApproval);
 
             // Only a new difference is worth looking into and reporting.
             var previous = Last;
             if (check.Difference == (previous?.Difference ?? 0m))
-            {
-                Last = check with { Mismatches = previous?.Mismatches ?? [] };
-                return;
-            }
+                check = check with { Mismatches = previous?.Mismatches ?? [] };
+            else if (check.Difference != 0m)
+                check = check with { Mismatches = await FindMismatchesAsync(state, books) };
 
-            if (check.Difference != 0m)
-                check = check with { Mismatches = await FindMismatchesAsync() };
             Last = check;
-            Report(check);
+            Report(check, previous);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not compare the ledger with the escrow contract; trying again at the next run");
+            _logger.LogWarning(ex, "Could not compare the ledger with the payout contract; trying again at the next run");
         }
     }
 
-    /// <summary>
-    /// Look up what each transaction really paid. Needed only for those without a
-    /// stored settlement: charges of the others were marked from the receipt.
-    /// </summary>
-    private async Task<List<SettlementMismatch>> FindMismatchesAsync()
+    /// <summary>Which of the payees we know have other earnings in the contract. Wallets we don't know can't be listed.</summary>
+    private async Task<List<PayeeMismatch>> FindMismatchesAsync(
+        PayoutContractState state, Dictionary<string, PayeeBooks> books)
     {
-        var mismatches = new List<SettlementMismatch>();
-
-        foreach (var tx in (await _ledger.GetSettledLinesAsync(onlyWithoutSettlement: true)).GroupBy(l => l.TxHash))
+        var mismatches = new List<PayeeMismatch>();
+        foreach (var payee in books.Values)
         {
-            var receipt = tx.Key == "" ? null : await _blockchain.GetSettlementReceiptAsync(tx.Key);
-            foreach (var line in tx)
-            {
-                var paid = receipt?.Payments.Where(p => p.VmId == line.VmId)
-                    .Sum(p => Web3.Convert.FromWei(p.Amount, 6)) ?? 0m;
-                if (Math.Abs(line.Amount - paid) > SmallestUnit)
-                    mismatches.Add(new SettlementMismatch(line.TxHash, line.VmId, line.Amount, paid));
-            }
+            var inContract = await _blockchain.GetEarnedAsync(payee.PayeeWallet, state.Block);
+            if (inContract != payee.Earned)
+                mismatches.Add(new PayeeMismatch(payee.PayeeWallet, payee.Earned, inContract));
         }
         return mismatches;
     }
 
-    private void Report(LedgerCheck check)
+    private void Report(LedgerCheck check, LedgerCheck? previous)
     {
-        if (check.Difference == 0m)
+        if (check.Difference != (previous?.Difference ?? 0m))
         {
-            _logger.LogInformation("Ledger and escrow contract agree again: {Total} USDC settled", check.InLedger);
-            return;
+            if (check.Difference == 0m)
+                _logger.LogInformation("Ledger and payout contract agree again: {Total} USDC added", check.InLedger);
+            else
+                _logger.LogError(
+                    "Ledger and payout contract disagree: we added {InLedger} USDC, the contract says {InContract}, difference {Difference}. "
+                    + "If the server key may be stolen, the company wallet must call emergencyStop within 24 hours",
+                    check.InLedger, check.InContract, check.Difference);
+            foreach (var m in check.Mismatches)
+                _logger.LogError("Payee {Payee} earned {InLedger} USDC according to our books, {InContract} according to the contract",
+                    m.PayeeWallet, m.InLedger, m.InContract);
         }
 
-        _logger.LogError(
-            "Ledger and escrow contract disagree: {InLedger} USDC marked settled, {InContract} USDC settled by the contract, difference {Difference}",
-            check.InLedger, check.InContract, check.Difference);
-        foreach (var m in check.Mismatches)
-            _logger.LogError("Transaction {TxHash}, VM {VmId}: {InLedger} USDC marked settled, {InContract} USDC paid",
-                m.TxHash, m.VmId, m.InLedger, m.InContract);
+        var wasShort = previous?.Shortfall > 0m;
+        if (check.Shortfall > 0m && !wasShort)
+            _logger.LogWarning(
+                "The company wallet can not pay everybody: {Owed} USDC owed, {Balance} in the wallet, {Approval} approved for the payout contract",
+                check.Owed, check.CompanyBalance, check.CompanyApproval);
+        else if (check.Shortfall == 0m && wasShort)
+            _logger.LogInformation("The company wallet can pay everybody again: {Owed} USDC owed", check.Owed);
     }
 }

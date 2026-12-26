@@ -45,7 +45,7 @@ The first run builds three images and takes a few minutes; later runs take about
 
 Real: the Orchestrator, the NodeAgent code (registration with a signed declaration,
 heartbeats, login, obligations, system templates, artifact downloads), MongoDB, and the
-real `DeCloudEscrow` contract on a local chain. The system templates and DHT binary come
+real `DeCloudPayouts` contract on a local chain. The system templates and DHT binary come
 from DeCloud.Builds on GitHub, verified as in production, so `up` needs internet access.
 
 Simulated: VMs (they "boot" in a few seconds and report ready), node hardware, and all
@@ -64,11 +64,28 @@ own fresh wallet, so tests don't depend on each other or on order.
 
 The stack bills and settles every few seconds, however little is owed (production settings
 are in `appsettings.json`). The settlement tests compare what the orchestrator calls settled
-with what the escrow contract paid, for a running VM, a paid template, and a float that is
-taken out before the settlement is mined. Payees are paid from the company wallet's float in
-the escrow, which `chain/deploy.sh` puts there; the deployer's throwaway wallet plays the company.
+with what the payout contract added, for a running VM, a paid template (its author also
+withdraws), a server key that is taken away before the settlement is mined, and an emergency
+stop. New earnings wait 24 hours, so the tests move the chain's clock. The deployer's
+throwaway wallet plays the company wallet, which owns the contract and pays the withdrawals.
 
-They refuse to run unless the orchestrator is on this machine and the chain is Anvil.
+The contract has its own tests (`chain/test`): every rule, random series of calls checked
+against simple books, and attacks. They run without the stack:
+
+```bash
+docker build --build-context contracts=contracts -t decloud-devchain:dev dev/chain
+docker run --rm decloud-devchain:dev forge test
+```
+
+The contract is also checked with [Slither](https://github.com/crytic/slither), which must
+report nothing. With solc 0.8.24 on the PATH and the libraries fetched:
+
+```bash
+cd contracts && slither DeCloudPayouts.sol --filter-paths lib/ --solc-args "--allow-paths .." \
+  --solc-remaps "@openzeppelin/contracts/=../dev/chain/lib/openzeppelin-contracts/contracts/"
+```
+
+The scenario tests refuse to run unless the orchestrator is on this machine and the chain is Anvil.
 They are not in `Orchestrator.sln` on purpose: they need the stack running. Pass a
 filter like any `dotnet test`: `dev/decloud-dev test --filter credits`.
 
@@ -88,7 +105,7 @@ filter like any `dotnet test`: `dev/decloud-dev test --filter credits`.
 |---|---|
 | `decloud-dev` | the script above |
 | `compose.yml` | the stack; start it through `decloud-dev`, which supplies the keys |
-| `chain/` | Foundry project that deploys a test-only `MockUSDC` and the real `contracts/DeCloudEscrow.sol` to a local Anvil chain. `chain/deploy.sh` refuses any RPC endpoint that is not Anvil. |
+| `chain/` | Foundry project that deploys a test-only `MockUSDC` and the real `contracts/DeCloudPayouts.sol` to a local Anvil chain (and the old `DeCloudEscrow.sol`, whose balances the orchestrator still reads). `chain/deploy.sh` refuses any RPC endpoint that is not Anvil. |
 | `chain/Dockerfile` | the `anvil` and `deploy` image: Foundry, solc and OpenZeppelin pinned by SHA-256, nothing downloaded at run time (amd64 only) |
 | `../tests/DeCloud.Scenarios` | the scenario tests |
 
@@ -106,7 +123,7 @@ ORCHESTRATOR_ADDRESS=<the orchestrator wallet address> \
 ./deploy.sh                                       # writes dev/chain/deployed.env
 ```
 
-`deployed.env` holds `CHAIN_ID`, `USDC_ADDRESS` and `ESCROW_ADDRESS`. It is ignored by git
+`deployed.env` holds `CHAIN_ID` and the addresses of the contracts and the company wallet. It is ignored by git
 (`*.env` in the repository's `.gitignore`).
 
 ## Building the Orchestrator image

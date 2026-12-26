@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using System.Numerics;
 using System.Text.Json;
 using Nethereum.ABI.FunctionEncoding.Attributes;
 using Nethereum.RPC.Eth.DTOs;
@@ -21,8 +22,9 @@ public sealed class Stack : IAsyncLifetime
 
     public long ChainId { get; private set; }
     public string UsdcAddress { get; private set; } = "";
-    public string EscrowAddress { get; private set; } = "";
-    /// <summary>Where customers send USDC to buy credits; it also pays every settlement out of its escrow balance.</summary>
+    /// <summary>The payout contract: what payees earned, and where they withdraw it.</summary>
+    public string PayoutsAddress { get; private set; } = "";
+    /// <summary>Where customers send USDC to buy credits; payees are paid from it when they withdraw.</summary>
     public string CompanyWallet { get; private set; } = "";
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -56,7 +58,7 @@ public sealed class Stack : IAsyncLifetime
         var data = info.GetProperty("data");
         ChainId = long.Parse(data.GetProperty("chainId").ToString()); // served as a string
         UsdcAddress = data.GetProperty("usdcTokenAddress").GetString()!;
-        EscrowAddress = data.GetProperty("escrowContractAddress").GetString()!;
+        PayoutsAddress = data.GetProperty("payoutContractAddress").GetString()!;
         CompanyWallet = data.GetProperty("companyWalletAddress").GetString()!;
         if (CompanyWallet.Length == 0)
             throw new InvalidOperationException("The orchestrator has no company wallet (Payment__CompanyWalletAddress).");
@@ -77,41 +79,78 @@ public sealed class Stack : IAsyncLifetime
         return http;
     }
 
-    /// <summary>USDC a wallet has in the escrow, or (as a payee) has earned there, straight from the chain.</summary>
-    public Task<decimal> GetEscrowBalanceAsync(string wallet) => ReadEscrowAsync("userBalances", wallet);
-    public Task<decimal> GetEarnedAsync(string wallet) => ReadEscrowAsync("nodePendingPayouts", wallet);
-
-    private async Task<decimal> ReadEscrowAsync(string mapping, string wallet)
+    /// <summary>What a payee has earned in the payout contract, in USDC, straight from the chain.</summary>
+    public async Task<Earnings> GetEarningsAsync(string wallet)
     {
-        var abi = $$"""[{"type":"function","name":"{{mapping}}","stateMutability":"view","inputs":[{"name":"","type":"address"}],"outputs":[{"type":"uint256"}]}]""";
-        var raw = await new Web3(RpcUrl).Eth.GetContract(abi, EscrowAddress).GetFunction(mapping)
-            .CallAsync<System.Numerics.BigInteger>(wallet);
-        return Web3.Convert.FromWei(raw, 6);
+        const string abi = """[{"type":"function","name":"earningsOf","stateMutability":"view","inputs":[{"name":"payee","type":"address"}],"outputs":[{"name":"earned","type":"uint256"},{"name":"withdrawn","type":"uint256"},{"name":"available","type":"uint256"},{"name":"waiting","type":"uint256"},{"name":"freeAt","type":"uint256"}]}]""";
+        var raw = await new Web3(RpcUrl).Eth.GetContract(abi, PayoutsAddress).GetFunction("earningsOf")
+            .CallDeserializingToObjectAsync<EarningsOutput>(wallet);
+        static decimal Usdc(BigInteger units) => Web3.Convert.FromWei(units, 6);
+        return new Earnings(Usdc(raw.Earned), Usdc(raw.Withdrawn), Usdc(raw.Available), Usdc(raw.Waiting));
+    }
+
+    public sealed record Earnings(decimal Earned, decimal Withdrawn, decimal Available, decimal Waiting);
+
+    /// <summary>USDC in a wallet.</summary>
+    public async Task<decimal> GetUsdcAsync(string wallet) => Web3.Convert.FromWei(
+        await new Web3(RpcUrl).Eth.ERC20.GetContractService(UsdcAddress).BalanceOfQueryAsync(wallet), 6);
+
+    /// <summary>Everything ever added to the payout contract, from its own receipts (events).</summary>
+    public async Task<List<Addition>> GetAdditionsAsync()
+    {
+        var added = new Web3(RpcUrl).Eth.GetEvent<EarningsAddedEvent>(PayoutsAddress);
+        var events = await added.GetAllChangesAsync(added.CreateFilterInput(
+            BlockParameter.CreateEarliest(), BlockParameter.CreateLatest()));
+        return events.Select(e => new Addition(
+            e.Log.TransactionHash, e.Event.Payee, Web3.Convert.FromWei(e.Event.Amount, 6),
+            e.Event.Parts.Select(p => Web3.Convert.FromWei(p, 6)).ToList())).ToList();
+    }
+
+    /// <summary>One line the contract added. Parts: CPU, memory, disk, bandwidth, GPU, storage copies, template fee, relay, not recorded.</summary>
+    public sealed record Addition(string TxHash, string Payee, decimal Amount, List<decimal> Parts);
+
+    [Event("EarningsAdded")]
+    private sealed class EarningsAddedEvent : IEventDTO
+    {
+        [Parameter("address", "payee", 1, true)] public string Payee { get; set; } = "";
+        [Parameter("uint64", "round", 2, true)] public BigInteger Round { get; set; }
+        [Parameter("uint256", "amount", 3)] public BigInteger Amount { get; set; }
+        [Parameter("uint128[9]", "parts", 4)] public List<BigInteger> Parts { get; set; } = [];
+        [Parameter("uint256", "freeAt", 5)] public BigInteger FreeAt { get; set; }
+    }
+
+    [FunctionOutput]
+    private sealed class EarningsOutput : IFunctionOutputDTO
+    {
+        [Parameter("uint256", "earned", 1)] public BigInteger Earned { get; set; }
+        [Parameter("uint256", "withdrawn", 2)] public BigInteger Withdrawn { get; set; }
+        [Parameter("uint256", "available", 3)] public BigInteger Available { get; set; }
+        [Parameter("uint256", "waiting", 4)] public BigInteger Waiting { get; set; }
     }
 
     /// <summary>
-    /// What the escrow took from the company wallet for a VM, per payee, fee included,
-    /// from the contract's own events.
+    /// Move the chain's clock 24 hours ahead: everything added to the payout contract so
+    /// far can be withdrawn, and new earnings can be added for every payee.
     /// </summary>
-    public async Task<Dictionary<string, decimal>> GetPaymentsAsync(string vmId)
+    public async Task NextDayAsync()
     {
-        var usage = new Web3(RpcUrl).Eth.GetEvent<UsageReportedEvent>(EscrowAddress);
-        var events = await usage.GetAllChangesAsync(usage.CreateFilterInput<string>(
-            CompanyWallet, BlockParameter.CreateEarliest(), BlockParameter.CreateLatest()));
-        return events.Where(e => e.Event.VmId == vmId).GroupBy(e => e.Event.Node)
-            .ToDictionary(g => g.Key, g => g.Sum(e => Web3.Convert.FromWei(e.Event.Amount, 6)));
+        await AnvilAsync("evm_increaseTime", 24 * 60 * 60);
+        await AnvilAsync("evm_mine");
     }
 
-    [Event("UsageReported")]
-    private sealed class UsageReportedEvent : IEventDTO
-    {
-        [Parameter("address", "user", 1, true)] public string User { get; set; } = "";
-        [Parameter("address", "node", 2, true)] public string Node { get; set; } = "";
-        [Parameter("uint256", "amount", 3)] public System.Numerics.BigInteger Amount { get; set; }
-        [Parameter("uint256", "nodeShare", 4)] public System.Numerics.BigInteger NodeShare { get; set; }
-        [Parameter("uint256", "platformFee", 5)] public System.Numerics.BigInteger PlatformFee { get; set; }
-        [Parameter("string", "vmId", 6)] public string VmId { get; set; } = "";
-    }
+    /// <summary>
+    /// <see cref="Eventually"/> for charges that must be settled. A payee gets new earnings at
+    /// most once per 24 hours, so a day passes on the chain before every look.
+    /// </summary>
+    public Task EventuallySettled(string what, TimeSpan timeout, Func<Task<bool>> condition) =>
+        Eventually(what, timeout, async () =>
+        {
+            if (await condition()) return true;
+            await NextDayAsync();
+            // Time for a settlement run (every 5 s) before the next day.
+            await Task.Delay(TimeSpan.FromSeconds(5));
+            return false;
+        });
 
     /// <summary>Send an Anvil-only request, such as pausing block production; returns the result as JSON text.</summary>
     public async Task<string> AnvilAsync(string method, params object[] args) =>

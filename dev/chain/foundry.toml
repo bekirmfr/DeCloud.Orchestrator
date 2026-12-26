@@ -1,10 +1,23 @@
 # Foundry project for the local dev chain only (see dev/README.md).
-# Compiles the real escrow contract from ../../contracts plus the test-only MockUSDC.
+# Compiles and tests the real contracts from ../../contracts, plus the test-only MockUSDC.
 [profile.default]
 src = "src"
 libs = ["lib"]
 out = "out"
 cache_path = "cache"
 solc_version = "0.8.24"
-remappings = ["@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"]
+remappings = [
+    "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+    "forge-std/=lib/forge-std/src/",
+    "contracts/=../../contracts/",
+]
 allow_paths = ["../../contracts"]
+
+[fuzz]
+runs = 1000
+
+# Random series of calls against DeCloudPayouts (test/DeCloudPayouts.invariants.t.sol).
+[invariant]
+runs = 200
+depth = 100
+fail_on_revert = true
