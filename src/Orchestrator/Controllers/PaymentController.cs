@@ -68,6 +68,7 @@ public class PaymentController : ControllerBase
         var response = new DepositInfoResponse
         {
             EscrowContractAddress = _paymentConfig.EscrowContractAddress,
+            PayoutContractAddress = _paymentConfig.PayoutContractAddress,
             CompanyWalletAddress = _paymentConfig.CompanyWalletAddress,
             UsdcTokenAddress = _paymentConfig.UsdcTokenAddress,
             ChainId = _paymentConfig.ChainId,
@@ -227,8 +228,9 @@ public class PaymentController : ControllerBase
     }
 
     /// <summary>
-    /// The last comparison of our settled charges with the escrow contract. It is
-    /// made before every settlement run; null when none has completed yet.
+    /// The last comparison of our books with the payout contract, and of the company
+    /// wallet with everything it owes. It is made before every settlement run; null
+    /// when none has completed yet.
     /// </summary>
     [HttpGet("ledger-check")]
     [Authorize(Roles = "Admin")]
@@ -296,6 +298,8 @@ public class PaymentController : ControllerBase
 public record DepositInfoResponse
 {
     public string EscrowContractAddress { get; init; } = string.Empty;
+    /// <summary>Where payees withdraw their earnings. Empty while there is none.</summary>
+    public string PayoutContractAddress { get; init; } = string.Empty;
     /// <summary>Where USDC is sent to buy credits. Empty when credits cannot be bought.</summary>
     public string CompanyWalletAddress { get; init; } = string.Empty;
     public string UsdcTokenAddress { get; init; } = string.Empty;
