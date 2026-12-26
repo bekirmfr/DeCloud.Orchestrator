@@ -12,6 +12,8 @@
 #
 #   dev/decloud-dev up        first, the usual stack
 #   dev/lab/lab.sh            then this; needs /dev/kvm and WireGuard in the kernel
+#   dev/lab/lab.sh migration  or this: only the set-up (checks 1 to 4), then a
+#                             running VM migrated between nodes A and B
 #   dev/lab/lab.sh logs       nodes, VMs, tunnels
 #   dev/lab/lab.sh down       remove the lab (then dev/decloud-dev down)
 #
@@ -157,13 +159,10 @@ api() { # api <method> <path> [json]: the tenant's call, prints the "data" field
     jq '.data' <<<"$out"
 }
 
-new_tenant() {
-    local info chain_id nonce message signature tos version hash ts
-    TENANT_KEY="0x$(openssl rand -hex 32)"
-    (umask 077; echo "TENANT_PRIVATE_KEY=$TENANT_KEY" >> "$LAB_ENV")
-    TENANT="$(cast wallet address --private-key "$TENANT_KEY")"
-    info="$(curl -fsS "$ORCH_URL/api/payment/deposit-info" | jq '.data')"
-    chain_id="$(jq -r '.chainId' <<<"$info")"
+# Signs in with the tenant's key. It lasts an hour.
+sign_in() {
+    local chain_id nonce message signature
+    chain_id="$(curl -fsS "$ORCH_URL/api/payment/deposit-info" | jq -r '.data.chainId')"
     nonce="$(curl -fsS "$ORCH_URL/api/auth/nonce" | jq -r '.data.nonce')"
     message="${ORCH_URL#http://} wants you to sign in with your Ethereum account:
 $TENANT
@@ -181,6 +180,15 @@ Issued At: $(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
         | curl -fsS -X POST "$ORCH_URL/api/auth/wallet" -H 'Content-Type: application/json' -d @- \
         | jq -r '.data.accessToken')"
     [ -n "$TENANT_TOKEN" ] && [ "$TENANT_TOKEN" != null ] || die "tenant sign-in failed"
+}
+
+new_tenant() {
+    local info signature tos version hash ts
+    TENANT_KEY="0x$(openssl rand -hex 32)"
+    (umask 077; echo "TENANT_PRIVATE_KEY=$TENANT_KEY" >> "$LAB_ENV")
+    TENANT="$(cast wallet address --private-key "$TENANT_KEY")"
+    info="$(curl -fsS "$ORCH_URL/api/payment/deposit-info" | jq '.data')"
+    sign_in
 
     tos="$(api GET /api/tos)"; version="$(jq -r .version <<<"$tos")"; hash="$(jq -r .hash <<<"$tos")"; ts="$(date +%s)"
     signature="$(cast wallet sign --private-key "$TENANT_KEY" "DeCloud Terms of Service Acceptance
@@ -275,6 +283,67 @@ blockstore_vm() {
         | jq -er '[.[] | select(.spec.role == "BlockStore") | .spec.ipAddress][0]'
 }
 
+# --- Migration: a VM of node B moves to node A, by the calls of the website.
+move_step() { api GET "/api/vms/$1" | jq -r '.vm.move.step // "none"'; }
+move_at() { [[ "$(move_step "$1")" == $2 ]]; } # move_at <vm id> <pattern of steps>
+migrate() { # migrate <vm id> <node id> <when I say so: true|false>
+    api POST "/api/vms/$1/migration" "$(jq -n --arg n "$2" --argjson w "$3" \
+        '{constraints:[], nodeId:$n, whenISaySo:$w}')" >/dev/null || die "the migration of VM $1 didn't start"
+}
+runs_on() { [ "$(vm_node "$1")" = "$2" ] && vm_is "$1" 3 && move_at "$1" none; }
+port_of() { api GET "/api/vms/$1/direct-access" | jq -er '.portMappings[] | select(.vmPort == 22) | .publicPort'; }
+port_answers() { local port; port="$(port_of "$1")" && custom_port_answers "$port"; }
+
+check_migration() {
+    local a_id b_id vm files boot
+    a_id="$(node_id lab-node-a)"; b_id="$(node_id lab-node-b)"
+    say "Migration: a VM without copies on node B, behind the NAT box"
+    new_tenant
+    vm="$(api POST /api/vms "$(jq -n --arg n "$b_id" '{name:"lab-moving-vm", nodeId:$n,
+        spec:{virtualCpuCores:1, memoryBytes:1073741824, diskBytes:10737418240, replicationFactor:0}}')" | jq -r .vmId)"
+    [ -n "$vm" ] && [ "$vm" != null ] || die "the VM was not created"
+    wait_for 1500 "VM $vm to run" vm_is "$vm" 3
+    wait_for 900 "VM $vm to finish its first boot" vm_settled "$NODE_B" "$vm"
+    files="$(in_vm "$NODE_B" "$vm" "$NOTE_FILES")" || die "noting the files of VM $vm failed"
+    [ "$(head -n 1 <<<"$files")" -gt 1000 ] || die "too few files to compare in VM $vm: $files"
+    boot="$(in_vm "$NODE_B" "$vm" 'cat /proc/sys/kernel/random/boot_id')"
+    wait_for 300 "the orchestrator to know the VM's address" vm_has_address "$vm"
+    api POST "/api/vms/$vm/direct-access/ports" '{"vmPort":22,"label":"ssh"}' >/dev/null || die "no custom port was opened"
+    wait_for 600 "the VM's SSH server on its custom port" port_answers "$vm"
+
+    say "Migration: cancelled once the copy is there; the VM never stopped"
+    sign_in; migrate "$vm" "$a_id" true
+    wait_for 2400 "node A to have a copy" move_at "$vm" Ready
+    api DELETE "/api/vms/$vm/migration" >/dev/null || die "the migration was not cancelled"
+    runs_on "$vm" "$b_id" || die "after the cancelled migration, VM $vm is not simply running on node B"
+    [ "$(in_vm "$NODE_B" "$vm" 'cat /proc/sys/kernel/random/boot_id')" = "$boot" ] || die "the cancelled migration restarted VM $vm"
+
+    # Written when the copy is already there, so only the last copy can hold it.
+    say "Migration: to node A, with a change made after the copy"
+    sign_in; migrate "$vm" "$a_id" true
+    wait_for 2400 "node A to have a copy again" move_at "$vm" Ready
+    in_vm "$NODE_B" "$vm" 'echo late >/root/late' || die "writing into VM $vm failed"
+    api POST "/api/vms/$vm/migration/switch" >/dev/null || die "the switch-over was refused"
+    wait_for 2400 "VM $vm to run on node A" runs_on "$vm" "$a_id"
+    say "$(api GET "/api/vms/$vm" | jq -r '.vm.statusMessage')"
+    wait_for 600 "the VM to boot on node A" vm_answers "$NODE_A" "$vm"
+    [ "$(in_vm "$NODE_A" "$vm" "$SAME_FILES")" = "$files" ] || die "files of VM $vm changed in the migration"
+    [ "$(in_vm "$NODE_A" "$vm" 'cat /root/late')" = late ] || die "VM $vm lost the change made before it was shut down"
+    wait_for 600 "the custom port to answer on node A" port_answers "$vm"
+    wait_for 600 "node B to delete its own" vm_gone_from "$NODE_B" "$vm"
+
+    say "Migration: back to node B, which is lost while the VM is off"
+    sign_in; migrate "$vm" "$b_id" false
+    wait_for 2400 "the VM to be shut down for the last copy" move_at "$vm" "@(LastCopy|Starting)"
+    docker kill "$NODE_B" >/dev/null
+    wait_for 1500 "VM $vm to run on node A again" runs_on "$vm" "$a_id"
+    wait_for 600 "the VM to boot again" vm_answers "$NODE_A" "$vm"
+    [ "$(in_vm "$NODE_A" "$vm" "$SAME_FILES")" = "$files" ] || die "files of VM $vm changed in the failed migration"
+
+    say "GO: a VM without copies was migrated from behind CGNAT to a public node; $(head -n 1 <<<"$files") files and its last change were the same, its custom port was opened again; a cancelled migration left it running, and one whose new node was lost brought it back"
+}
+vm_gone_from() { ! docker exec "$1" virsh list --all --name | grep -q "$2"; }
+
 cmd_logs() {
     for c in "$NODE_A" "$NODE_B" "$NODE_C"; do
         echo "=================== $c"
@@ -365,7 +434,7 @@ cmd_up() {
     if agent_answers 100.64.1.21; then die "the orchestrator reached node B's carrier address directly"; fi
     say "Node B becomes ready (its system VMs, over the tunnel)"
     wait_for 3000 "lab-node-b to become ready" ready lab-node-b
-
+    if [ "${1:-}" = migration ]; then check_migration; return; fi
 
     say "Check 5: a tenant VM runs on node B, created through the tunnel"
     new_tenant
@@ -482,7 +551,8 @@ cmd_up() {
 
 case "${1:-up}" in
     up) cmd_up ;;
+    migration) cmd_up migration ;;
     logs) cmd_logs ;;
     down) cmd_down ;;
-    *) die "usage: dev/lab/lab.sh [up|logs|down]" ;;
+    *) die "usage: dev/lab/lab.sh [up|migration|logs|down]" ;;
 esac

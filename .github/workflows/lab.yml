@@ -14,6 +14,15 @@ on:
         description: NodeAgent branch, tag or commit (empty = default branch)
         type: string
         default: ''
+      shared_ref:
+        description: Shared branch, tag or commit (empty = default branch)
+        type: string
+        default: ''
+      checks:
+        description: What to check
+        type: choice
+        options: [up, migration]
+        default: up
   push:
     branches: [claude/network-lab]
     paths: [dev/lab/**, .github/workflows/lab.yml]
@@ -39,6 +48,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bekirmfr/DeCloud.Shared
+          ref: ${{ inputs.shared_ref }}
           path: Decloud.Shared
           persist-credentials: false
 
@@ -59,7 +69,9 @@ jobs:
         run: DeCloud.Orchestrator/dev/decloud-dev up
 
       - name: Network lab
-        run: DeCloud.Orchestrator/dev/lab/lab.sh
+        env:
+          CHECKS: ${{ inputs.checks }}
+        run: DeCloud.Orchestrator/dev/lab/lab.sh "${CHECKS:-up}"
 
       - name: Lab logs
         if: always()

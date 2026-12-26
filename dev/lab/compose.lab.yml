@@ -16,6 +16,8 @@ services:
         ipv4_address: 198.51.100.10
     environment:
       OrchestratorClient__BaseUrl: http://198.51.100.10:5000
+      # The simulated nodes' minute is too short for real disks: the usual 10.
+      Move__CopyPatience: "00:10:00"
 
 networks:
   # Created by lab.sh (a range reserved for examples, outside 10.20.0.0/16,
