@@ -60,6 +60,7 @@ function MigrateForm({ id, vm }: { id: string; vm: VmDetail }) {
               data={options.data && { ...options.data, eligible: options.data.nodes.length }}
               error={options.error}
               stale={options.isPlaceholderData}
+              constraints={complete}
             >
               and have room for this VM. The node it is on now is not counted.
             </MatchCount>

@@ -4,7 +4,7 @@ import type { NodeAdvertisement } from "../nodes/useNodes";
 import type { Constraint, ConstraintVocabulary, SchedulingPreview } from "./deploySubmit";
 import { CONSTRAINT_PRESETS, isComplete, sameConstraint, togglePreset } from "./constraintPresets";
 import {
-  addAnother, describeConstraint, freshConstraint, operatorChoices, operatorName, targetGroups, targetName, valueChoices,
+  addAnother, describeConstraint, describeRejection, freshConstraint, operatorChoices, operatorName, targetGroups, targetName, valueChoices,
 } from "./constraintNames";
 import { valueIsList, scalarKindForType, useSchedulingPreview } from "./useDeploy";
 
@@ -26,16 +26,17 @@ interface Props {
 
 /** "2 of 3 online nodes match", for the constraints as they stand now. */
 export function MatchingNodes({ api, constraints, qualityTier }: { api: Api; constraints: Constraint[]; qualityTier: number }) {
-  const { data, error, isPlaceholderData } = useSchedulingPreview(api, constraints.filter(isComplete), qualityTier);
+  const complete = constraints.filter(isComplete);
+  const { data, error, isPlaceholderData } = useSchedulingPreview(api, complete, qualityTier);
   return (
-    <MatchCount data={data} error={error} stale={isPlaceholderData}>
+    <MatchCount data={data} error={error} stale={isPlaceholderData} constraints={complete}>
       these constraints and the performance tier you chose. Free space is checked when you deploy.
     </MatchCount>
   );
 }
 
-export function MatchCount({ data, error, stale, children }: {
-  data?: SchedulingPreview; error: Error | null; stale: boolean; children: ReactNode;
+export function MatchCount({ data, error, stale, constraints, children }: {
+  data?: SchedulingPreview; error: Error | null; stale: boolean; constraints: Constraint[]; children: ReactNode;
 }) {
   const small = { fontSize: "var(--text-sm)", lineHeight: 1.4 } as const;
   if (error) return <span role="status" style={{ ...small, color: "var(--text-secondary)" }}>Couldn't count matching nodes: {error.message}</span>;
@@ -49,10 +50,10 @@ export function MatchCount({ data, error, stale, children }: {
       <span style={{ color: "var(--text-secondary)" }}>
         {" "}{children}
       </span>
-      {none && data.rejectionReasons.length > 0 && (
+      {none && !stale && data.rejectionReasons.length > 0 && (
         <ul style={{ margin: "var(--space-1) 0 0", paddingLeft: "1.2em", color: "var(--text-secondary)", fontSize: "var(--text-xs)" }}>
           {data.rejectionReasons.map((r) => (
-            <li key={r.reason}>{r.count} {r.count === 1 ? "node" : "nodes"} left out by: {r.reason}</li>
+            <li key={r.reason}>{r.count} {r.count === 1 ? "node" : "nodes"} left out by: {describeRejection(r.reason, constraints)}</li>
           ))}
         </ul>
       )}
@@ -241,7 +242,7 @@ export function ConstraintBuilder({ vocab, nodes = [], locked, value, onChange, 
         type="button"
         className="btn-ghost"
         onClick={addRow}
-        style={{ justifySelf: "start", fontSize: "var(--text-sm)" }}
+        style={{ alignSelf: "start", fontSize: "var(--text-sm)" }}
       >
         + Add constraint
       </button>

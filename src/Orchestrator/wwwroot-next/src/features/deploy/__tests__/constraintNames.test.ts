@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { NodeAdvertisement } from "../../nodes/useNodes";
-import { countryName, describeConstraint, operatorChoices, targetGroups, valueChoices } from "../constraintNames";
+import { countryName, describeConstraint, describeRejection, operatorChoices, targetGroups, valueChoices } from "../constraintNames";
 import type { ConstraintVocabulary } from "../deploySubmit";
 
 const VOCAB: ConstraintVocabulary = {
@@ -29,6 +29,12 @@ describe("constraint names", () => {
     expect(valueChoices("node.locality.country", NODES, ["FR"])?.map((c) => c.label)).toContain("France");
     expect(operatorChoices(VOCAB, "node.cpu.cores", "gt")).toEqual(["gte", "lte", "gt"]);
     expect(valueChoices("node.brandNew", NODES, "x")).toBeNull();
+  });
+  it("says which constraint left a node out", () => {
+    const sent = [{ target: "node.locality.country", operator: "in", value: ["DE"] }];
+    expect(describeRejection("Constraint #0 failed: node.locality.country in [DE]", sent)).toBe("Country is one of Germany");
+    expect(describeRejection("Constraint #1 failed: node.cpu.architecture eq x86_64", sent)).toBe("another processor type");
+    expect(describeRejection("Load average too high: 9.5", sent)).toBe("Load average too high: 9.5");
   });
   it("reads as a sentence", () => {
     expect(describeConstraint({ target: "node.locality.country", operator: "in", value: ["DE", "FR"] })).toBe("Country is one of Germany, France");

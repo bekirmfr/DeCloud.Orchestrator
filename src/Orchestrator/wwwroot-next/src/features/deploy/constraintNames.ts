@@ -144,6 +144,17 @@ export function freshConstraint(vocab: ConstraintVocabulary | undefined, nodes: 
   return { target, operator: op, value: valueChoices(target, nodes, "")?.[0]?.value ?? "" };
 }
 
+/**
+ * Why the server left a node out, for the constraints that it was sent. It names one of
+ * them by its place in the list; any other reason is already in words.
+ */
+export function describeRejection(reason: string, sent: Constraint[]): string {
+  const place = /^Constraint #(\d+) failed/.exec(reason)?.[1];
+  if (place === undefined) return reason;
+  const constraint = sent[Number(place)];
+  return constraint ? describeConstraint(constraint) : "another processor type"; // added by a migration
+}
+
 /** "Country is one of Germany, France". */
 export function describeConstraint({ target, operator, value }: Constraint): string {
   const values = (Array.isArray(value) ? value : [value]).map((v) => valueName(target, v)).join(", ");
