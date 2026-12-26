@@ -11,8 +11,8 @@
 #   node C        198.51.100.22  public, a second relay; only for the network recipe
 #
 #   dev/decloud-dev up        first, the usual stack
-#   dev/lab/lab.sh            then this; needs /dev/kvm and WireGuard in the kernel
-#   dev/lab/lab.sh up <recipe...>   only these: isolation, network, lost-node
+#   dev/lab/lab.sh up <recipe>   then this: isolation, network or lost-node;
+#                             needs /dev/kvm and WireGuard in the kernel
 #   dev/lab/lab.sh logs       nodes, VMs, tunnels
 #   dev/lab/lab.sh down       remove the lab (then dev/decloud-dev down)
 #
@@ -276,9 +276,8 @@ blockstore_vm() {
         | jq -er '[.[] | select(.spec.role == "BlockStore") | .spec.ipAddress][0]'
 }
 
-# --- The recipes. Each starts from the ready lab (cmd_up), signs in its own
-# tenant (a sign-in lasts an hour) and leans on no other recipe. Run together,
-# they go in this order: the last one loses node B for good.
+# --- The recipes. Each starts from a fresh, ready lab (cmd_up) and may leave it
+# broken: a recipe is free to lose a node for good.
 RECIPES=(isolation network lost-node)
 
 # customer_vm <name> <copies>: a VM on node B, running; its id in VM.
@@ -471,13 +470,10 @@ cmd_down() {
     say "Lab removed (the dev stack itself: dev/decloud-dev down)"
 }
 
-# cmd_up [recipe...]: the lab, then the recipes (all of them if none is named).
+# cmd_up <recipe>: a fresh lab, then the recipe.
 cmd_up() {
-    [ $# -gt 0 ] || set -- "${RECIPES[@]}"
-    local recipe
-    for recipe in "$@"; do
-        [[ " ${RECIPES[*]} " == *" $recipe "* ]] || die "no recipe '$recipe'; there are: ${RECIPES[*]}"
-    done
+    local recipe="${1:-}"
+    [ -n "$recipe" ] && [[ " ${RECIPES[*]} " == *" $recipe "* ]] || die "name one recipe: ${RECIPES[*]}"
     [ -e /dev/kvm ] || die "no /dev/kvm on this machine: the lab nodes run real VMs"
     [ -f "$RUN_DIR/stack.env" ] || die "no stack (run: dev/decloud-dev up)"
     cmd_down >/dev/null
@@ -539,13 +535,13 @@ cmd_up() {
     wait_for 3000 "lab-node-b to become ready" ready lab-node-b
 
     A_ID="$(node_id lab-node-a)"; B_ID="$(node_id lab-node-b)"
-    for recipe in "$@"; do "recipe_${recipe//-/_}"; done
-    say "GO: $*"
+    "recipe_${recipe//-/_}"
+    say "GO: $recipe"
 }
 
-case "${1:-up}" in
-    up) shift || true; cmd_up "$@" ;;
+case "${1:-}" in
+    up) cmd_up "${2:-}" ;;
     logs) cmd_logs ;;
     down) cmd_down ;;
-    *) die "usage: dev/lab/lab.sh [up [recipe...]|logs|down]" ;;
+    *) die "usage: dev/lab/lab.sh [up <recipe>|logs|down]" ;;
 esac

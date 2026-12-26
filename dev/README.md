@@ -108,7 +108,7 @@ filter like any `dotnet test`: `dev/decloud-dev test --filter credits`.
 `lab/lab.sh` adds real nodes with real VMs (libvirt, KVM), a real relay and a NAT box like a
 carrier's. It covers only essential security and operations that the simulated stack can't
 prove. On GitHub: Actions, *network-lab*, Run workflow, before a node release. On your own
-machine (needs `/dev/kvm`): `dev/decloud-dev up`, then `dev/lab/lab.sh up [recipe...]`.
+machine (needs `/dev/kvm`): `dev/decloud-dev up`, then `dev/lab/lab.sh up <recipe>`, one recipe for each fresh stack.
 
 | Recipe | What it proves |
 |---|---|
