@@ -359,17 +359,10 @@ placing a VM. Resource-related filters:
 
 ### 6.1 Scheduling holds (`ReservedResources`)
 
-When a VM is scheduled (`VmService.TryScheduleVmAsync` STEP 3), resources are
-immediately added to `node.ReservedResources` before the CreateVm command is
-dispatched:
-
-```csharp
-selectedNode.ReservedResources.ComputePoints += pointCost;
-selectedNode.ReservedResources.MemoryBytes   += vm.Spec.MemoryBytes;
-selectedNode.ReservedResources.StorageBytes  += vm.Spec.DiskBytes;
-// For Proxied GPU VMs:
-selectedNode.ReservedResources.AllocatedGpuVramBytes += vm.Spec.GpuVramBytes.Value;
-```
+When a VM is placed, `VmSchedulingService.ReserveNodeForVmAsync` chooses the node
+and adds the VM's compute points, memory, storage and proxied VRAM to
+`node.ReservedResources` in one step, before the CreateVm command is dispatched.
+New VMs and VMs rebuilt from their copies both go through it.
 
 Holds are released in two ways:
 1. `ReleaseSchedulingHoldAsync()` — called when VM exits Provisioning state
@@ -713,7 +706,7 @@ Submitted as `gpuMode` and `gpuVramBytes` in `POST /api/vms`.
 | `VmLifecycleManager.cs` | Hold release on state transitions |
 | `VmSchedulingService.cs` | Hard filters (FILTER 5 VRAM headroom, FILTER 7 memory, FILTER 10 unified constraints) |
 | `DerivedConstraint.cs` | Spec-field → derived-constraint reduction (tier, GPU mode, replication) |
-| `NodeCapacityCalculator.cs` | Tier-aware capacity with overcommit ratios |
+| `NodeCapacityCalculator.cs` | Node capacity; storage overcommit per tier (CPU overcommit is in the points) |
 | `PricingConfig.cs` | Floor and default rates including `GpuVramPerGbPerHour` |
 | `Node.cs` | `ResourceSnapshot` (orchestrator), `HardwareInventory`, `HeartbeatVmInfo` |
 | `NodeMarketplace.cs` | `NodeCapabilities`, `NodeSearchCriteria` |

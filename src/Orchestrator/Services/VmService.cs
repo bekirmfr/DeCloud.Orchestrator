@@ -908,77 +908,28 @@ public class VmService : IVmService
             vm.Id, vm.Name, vm.Spec.QualityTier, vm.Spec.VirtualCpuCores, pointCost);
 
         // ========================================
-        // STEP 2: Select node
+        // STEP 2: Select node and hold the VM's resources on it
         // ========================================
 
-        Node? selectedNode = null;
-        if (!string.IsNullOrEmpty(targetNodeId))
-        {
-            selectedNode = await _dataStore.GetNodeAsync(targetNodeId);
-
-            // System VMs (Relay, DHT, BlockStore) are orchestrator-controlled:
-            // they target a specific node by design and bypass eligibility checks.
-            // User VMs must pass all hard filters even when the user picked a node
-            // directly from the marketplace — blockstore readiness, KVM, tier
-            // eligibility, architecture, and resource headroom all apply.
-            var isSystemVm = vm.Role is VmRole.Relay or VmRole.Dht or VmRole.BlockStore;
-            if (!isSystemVm && selectedNode != null)
-            {
-                var rejectionReason = await _schedulingService.ValidateNodeForVmAsync(
-                    selectedNode,
-                    vm.Spec);
-
-                if (rejectionReason != null)
-                {
-                    _logger.LogWarning(
-                        "Targeted node {NodeId} rejected for VM {VmId}: {Reason}",
-                        targetNodeId, vm.Id, rejectionReason);
-                    vm.Status = VmStatus.Pending;
-                    vm.StatusMessage = $"Target node does not meet requirements: {rejectionReason}";
-                    throw new InvalidOperationException(vm.StatusMessage);
-                }
-            }
-
-            _logger.LogInformation(
-                "Using target node {NodeId} for VM {VmId} ({VmType} deployment)",
-                targetNodeId, vm.Id, vm.Role);
-        }
-        else
-        {
-            // Scheduling via constraint engine — all requirements are in spec.Constraints.
-            selectedNode = await _schedulingService.SelectBestNodeForVmAsync(
-                vm.Spec);
-
-            _logger.LogInformation(
-                "Scheduling VM {VmId} via constraint engine (tier: {Tier}, constraints: {Count})",
-                vm.Id, vm.Spec.QualityTier, vm.Spec.Constraints?.Count ?? 0);
-        }
+        // System VMs (Relay, DHT, BlockStore) are orchestrator-controlled:
+        // they target a specific node by design and bypass eligibility checks.
+        // User VMs must pass every check even when the user picked a node directly
+        // from the marketplace: blockstore readiness, KVM, tier eligibility,
+        // architecture and capacity all apply.
+        var isSystemVm = vm.Role is VmRole.Relay or VmRole.Dht or VmRole.BlockStore;
+        var (selectedNode, rejection) = await _schedulingService.ReserveNodeForVmAsync(
+            vm.Spec, targetNodeId, bypassChecks: isSystemVm);
 
         if (selectedNode == null)
         {
             _logger.LogWarning(
-                "No suitable node found for VM {VmId} - Tier: {Tier}, Points: {Points}, Constraints: {Count}",
-                vm.Id, vm.Spec.QualityTier, pointCost, vm.Spec.Constraints?.Count ?? 0);
+                "No node for VM {VmId} (target: {TargetNodeId}, tier: {Tier}, points: {Points}, constraints: {Count}): {Reason}",
+                vm.Id, targetNodeId ?? "any", vm.Spec.QualityTier, pointCost, vm.Spec.Constraints?.Count ?? 0, rejection);
 
             vm.Status = VmStatus.Pending;
-            vm.StatusMessage = "No suitable node available for the specified requirements.";
-            throw new InvalidOperationException(vm.StatusMessage);
+            vm.StatusMessage = rejection;
+            throw new InvalidOperationException(rejection);
         }
-
-        await _dataStore.SaveVmAsync(vm);
-
-        // ========================================
-        // STEP 3: Reserve resources on node
-        // ========================================
-        selectedNode.ReservedResources.ComputePoints += pointCost;
-        selectedNode.ReservedResources.MemoryBytes += vm.Spec.MemoryBytes;
-        selectedNode.ReservedResources.StorageBytes += vm.Spec.DiskBytes;
-        // Reserve VRAM for Proxied GPU VMs so FILTER 5 sees the hold before the
-        // heartbeat confirms the VM as running.
-        if (vm.Spec.GpuMode == GpuMode.Proxied && vm.Spec.GpuVramBytes > 0)
-            selectedNode.ReservedResources.GpuVramBytes += vm.Spec.GpuVramBytes.Value;
-
-        await _dataStore.SaveNodeAsync(selectedNode);
 
         _logger.LogInformation(
             "Reserved resources for VM {VmId} on node {NodeId}: {Cpu}c, {Mem}MB, {Storage}GB, {Points} points ({Tier}). " +
@@ -990,7 +941,7 @@ public class VmService : IVmService
             Math.Max(1, selectedNode.AllocatedResources.ComputePoints) * 100);
 
         // ========================================
-        // STEP 4: Update VM assignment
+        // STEP 3: Update VM assignment
         // ========================================
         vm.NodeId = selectedNode.Id;
         vm.TargetNodeId = selectedNode.Id;
@@ -1040,7 +991,7 @@ public class VmService : IVmService
         }
 
         // ========================================
-        // STEP 5: Get SSH public key
+        // STEP 4: Get SSH public key
         // ========================================
         string? sshPublicKey = vm.Spec.SshPublicKey;
         if (string.IsNullOrEmpty(sshPublicKey)
@@ -1060,7 +1011,7 @@ public class VmService : IVmService
         vm.Spec.SshPublicKey = sshPublicKey;
 
         // ========================================
-        // STEP 6: Resolve base image (URL + SHA256)
+        // STEP 5: Resolve base image (URL + SHA256)
         // ========================================
         // Both URL and hash travel together so the target node can verify the
         // bytes it downloads. Empty hash is permissive: node downloads, hashes,
@@ -1072,7 +1023,7 @@ public class VmService : IVmService
         string imageHash = imageDescriptor?.Sha256 ?? string.Empty;
 
         // ════════════════════════════════════════════════════════════════════════
-        // STEP 6.5: Render cloud-init (unified pipeline)
+        // STEP 6: Render cloud-init (unified pipeline)
         // ════════════════════════════════════════════════════════════════════════
         // Single pipeline for all templates. The renderer handles:
         //   Pass 1:  declared __VARNAME__ statics via resolver registry

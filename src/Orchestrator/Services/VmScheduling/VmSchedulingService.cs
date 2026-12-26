@@ -23,6 +23,9 @@ public class VmSchedulingService : IVmSchedulingService
     private readonly NodeCapacityCalculator _capacityCalculator;
     private readonly ILogger<VmSchedulingService> _logger;
 
+    /// <summary>One placement at a time, see <see cref="ReserveNodeForVmAsync"/>.</summary>
+    private readonly SemaphoreSlim _placement = new(1, 1);
+
     public VmSchedulingService(
         DataStore dataStore,
         ISchedulingConfigService configService,
@@ -160,16 +163,14 @@ public class VmSchedulingService : IVmSchedulingService
         {
             var scored = new ScoredNode { Node = node };
 
-            // Load configuration
             var config = await _configService.GetConfigAsync(ct);
-            var tierConfig = config.Tiers[spec.QualityTier];
 
             // =====================================================
-            // STEP 1: HARD FILTERS (Must pass or node rejected)
+            // STEP 1: CAN THE NODE HOST IT? (filters and capacity)
             // =====================================================
 
-            var rejectionReason = await ApplyHardFiltersAsync(
-                node, spec, tierConfig, config, ct);
+            var (rejectionReason, availability) = await CheckNodeForVmAsync(node, spec, config, ct);
+            scored.Availability = availability;
 
             if (rejectionReason != null)
             {
@@ -180,57 +181,10 @@ public class VmSchedulingService : IVmSchedulingService
             }
 
             // =====================================================
-            // STEP 2: CALCULATE RESOURCE AVAILABILITY
+            // STEP 2: CALCULATE WEIGHTED SCORES
             // =====================================================
 
-            var availability = await CalculateResourceAvailabilityAsync(node, spec.QualityTier, ct);
-            scored.Availability = availability;
-
-            // Calculate compute point cost for VM
-            var pointCost = spec.VirtualCpuCores *
-                (int)tierConfig.GetPointsPerVCpu(config.BaselineBenchmark, config.BaselineOvercommitRatio);
-
-            availability.RequiredComputePoints = pointCost;
-
-            // =====================================================
-            // STEP 3: VERIFY VM FITS AFTER OVERCOMMIT
-            // =====================================================
-
-            if (!availability.CanFit(spec))
-            {
-                var memoryMb = spec.MemoryBytes / (1024 * 1024);
-                var diskGb = spec.DiskBytes / (1024 * 1024 * 1024);
-
-                scored.RejectionReason = $"Insufficient resources after overcommit " +
-                    $"(Points: {availability.RemainingComputePoints}/{pointCost}, " +
-                    $"MEM: {availability.RemainingMemoryBytes / (1024 * 1024):F2}/{memoryMb}MB, " +
-                    $"DISK: {availability.RemainingStorageBytes / (1024 * 1024 * 1024):F2}/{diskGb}GB)";
-                scored.TotalScore = 0;
-                return scored;
-            }
-
-            // =====================================================
-            // STEP 4: CHECK UTILIZATION SAFETY THRESHOLDS
-            // =====================================================
-
-            var projectedCpuUtil = availability.ProjectedCpuUtilization(spec);
-            var projectedMemUtil = availability.ProjectedMemoryUtilization(spec);
-
-            if (projectedCpuUtil > config.Limits.MaxUtilizationPercent ||
-                projectedMemUtil > config.Limits.MaxUtilizationPercent)
-            {
-                scored.RejectionReason = $"Would exceed max utilization " +
-                    $"(CPU: {projectedCpuUtil:F1}%, MEM: {projectedMemUtil:F1}%, " +
-                    $"Limit: {config.Limits.MaxUtilizationPercent}%)";
-                scored.TotalScore = 0;
-                return scored;
-            }
-
-            // =====================================================
-            // STEP 5: CALCULATE WEIGHTED SCORES
-            // =====================================================
-
-            scored.Scores = CalculateNodeScores(node, availability, spec, config.Weights);
+            scored.Scores = CalculateNodeScores(node, availability!, spec, config.Weights);
             scored.TotalScore = CalculateTotalScore(scored.Scores, config.Weights);
 
             return scored;
@@ -254,11 +208,98 @@ public class VmSchedulingService : IVmSchedulingService
             CancellationToken ct = default)
     {
         var config = await _configService.GetConfigAsync(ct);
+        return (await CheckNodeForVmAsync(node, spec, config, ct)).Rejection;
+    }
 
+    /// <inheritdoc />
+    public async Task<(Node? Node, string? Rejection)> ReserveNodeForVmAsync(
+            VmSpec spec,
+            string? targetNodeId = null,
+            bool bypassChecks = false,
+            CancellationToken ct = default)
+    {
+        await _placement.WaitAsync(ct);
+        try
+        {
+            Node? node;
+            if (string.IsNullOrEmpty(targetNodeId))
+            {
+                node = await SelectBestNodeForVmAsync(spec, ct);
+                if (node == null)
+                    return (null, "No suitable node available for the specified requirements.");
+            }
+            else
+            {
+                node = await _dataStore.GetNodeAsync(targetNodeId);
+                if (node == null)
+                    return (null, "Target node not found.");
+
+                if (!bypassChecks &&
+                    await ValidateNodeForVmAsync(node, spec, ct) is { } rejection)
+                    return (null, $"Target node does not meet requirements: {rejection}");
+            }
+
+            node.ReservedResources.ComputePoints += spec.ComputePointCost;
+            node.ReservedResources.MemoryBytes += spec.MemoryBytes;
+            node.ReservedResources.StorageBytes += spec.DiskBytes;
+            // Reserve VRAM for Proxied GPU VMs so FILTER 5 sees the hold before the
+            // heartbeat confirms the VM as running.
+            if (spec.GpuMode == GpuMode.Proxied && spec.GpuVramBytes > 0)
+                node.ReservedResources.GpuVramBytes += spec.GpuVramBytes.Value;
+
+            await _dataStore.SaveNodeAsync(node);
+            return (node, null);
+        }
+        finally
+        {
+            _placement.Release();
+        }
+    }
+
+    // ============================================================================
+    // PRIVATE - The one check of a node for a VM
+    // ============================================================================
+
+    /// <summary>
+    /// Can this node host this VM: hard filters first, then capacity. Automatic
+    /// placement, hand-picked nodes and rebuilds from copies all go through here.
+    /// </summary>
+    private async Task<(string? Rejection, NodeResourceAvailability? Availability)> CheckNodeForVmAsync(
+            Node node,
+            VmSpec spec,
+            SchedulingConfig config,
+            CancellationToken ct)
+    {
         if (!config.Tiers.TryGetValue(spec.QualityTier, out var tierConfig))
-            return $"No tier configuration found for tier {spec.QualityTier}";
+            return ($"No tier configuration found for tier {spec.QualityTier}", null);
 
-        return await ApplyHardFiltersAsync(node, spec, tierConfig, config, ct);
+        var rejection = await ApplyHardFiltersAsync(node, spec, tierConfig, config, ct);
+        if (rejection != null)
+            return (rejection, null);
+
+        var availability = await CalculateResourceAvailabilityAsync(node, spec.QualityTier, ct);
+        availability.RequiredComputePoints = spec.ComputePointCost;
+
+        if (!availability.CanFit(spec))
+        {
+            const double gb = 1024.0 * 1024 * 1024;
+            var reason = FormattableString.Invariant(
+                $"Not enough room on the node (free / needed: CPU points {Math.Max(0, availability.RemainingComputePoints)} / {spec.ComputePointCost}, memory {Math.Max(0, availability.RemainingMemoryBytes) / gb:F1} / {spec.MemoryBytes / gb:F1} GB, disk {Math.Max(0, availability.RemainingStorageBytes) / gb:F0} / {spec.DiskBytes / gb:F0} GB)");
+            return (reason, availability);
+        }
+
+        var projectedCpuUtil = availability.ProjectedCpuUtilization(spec);
+        var projectedMemUtil = availability.ProjectedMemoryUtilization(spec);
+
+        if (projectedCpuUtil > config.Limits.MaxUtilizationPercent ||
+            projectedMemUtil > config.Limits.MaxUtilizationPercent)
+        {
+            return ($"Would exceed max utilization " +
+                $"(CPU: {projectedCpuUtil:F1}%, MEM: {projectedMemUtil:F1}%, " +
+                $"Limit: {config.Limits.MaxUtilizationPercent}%)", availability);
+        }
+
+        return (null, availability);
     }
 
     // ============================================================================
