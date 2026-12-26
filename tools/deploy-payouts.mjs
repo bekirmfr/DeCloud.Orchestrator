@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 // Puts the payout contract (contracts/DeCloudPayouts.sol) on the test network and
-// makes it ready to pay. Run it once, on the Orchestrator server, after install.sh
-// has built the site (it uses the site's ethers library):
+// makes it ready to pay. install.sh runs it, and it does nothing when the server
+// already has a payout contract. By hand, on the server, after an install:
 //
 //   sudo node tools/deploy-payouts.mjs
 //
 // It shows what it will do and asks before it sends anything:
-//   1. deploy the contract, at most 1,000 USDC of withdrawals a day;
-//   2. let the contract take up to 5,000 USDC from the company wallet, in total;
-//   3. move the platform fees out of the old escrow contract into the company
-//      wallet, because suppliers are now paid from there.
-//
-// Interrupted after step 1? Give it the address it printed and it does the rest:
-//   sudo node tools/deploy-payouts.mjs 0x...
+//   1. move the platform fees out of the old escrow contract into the company
+//      wallet, because suppliers are now paid from there;
+//   2. deploy the contract, at most 1,000 USDC of withdrawals a day;
+//   3. let the contract take up to 5,000 USDC from the company wallet, in total;
+//   4. write the contract's address into the server's settings file.
+// The address is written last. If it stops before that, run it again: the
+// unfinished contract is never used, and no money or earnings are in it.
 //
 // The key comes from the server's own settings file and is never printed. For the
 // test network only: with real money the company wallet is a shared one, whose key
@@ -21,7 +21,7 @@
 // contracts/DeCloudPayouts.bin is the compiled contract; CI fails when it is not
 // exactly what the source compiles to.
 
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createInterface } from "node:readline/promises";
 
@@ -46,10 +46,11 @@ for (const line of lines) {
   if (name) settings[name] = value;
 }
 
+if (settings.PayoutContractAddress) {
+  console.log(`Payout contract: ${settings.PayoutContractAddress}`);
+  process.exit(0);
+}
 if (settings.ChainId !== AMOY) stop(`this is for the test network (chain ${AMOY}) only, and the server uses chain ${settings.ChainId}.`);
-if (settings.PayoutContractAddress) stop(`the server already has a payout contract: ${settings.PayoutContractAddress}`);
-const given = process.argv[2];
-if (given && !ethers.isAddress(given)) stop(`${given} is not an address.`);
 
 const provider = new ethers.JsonRpcProvider(settings.RpcUrl, undefined, { batchMaxCount: 1 });
 let wallet;
@@ -59,7 +60,7 @@ if (!same(wallet.address, settings.CompanyWalletAddress || wallet.address)) stop
 
 const usdc = new ethers.Contract(settings.UsdcTokenAddress, [
   "function decimals() view returns (uint8)", "function balanceOf(address) view returns (uint256)",
-  "function allowance(address, address) view returns (uint256)", "function approve(address, uint256) returns (bool)",
+  "function approve(address, uint256) returns (bool)",
 ], wallet);
 const escrow = new ethers.Contract(settings.EscrowContractAddress, [
   "function owner() view returns (address)", "function platformFees() view returns (uint256)", "function withdrawPlatformFees(address, uint256)",
@@ -80,7 +81,6 @@ async function check(address) {
 }
 
 if (Number(await usdc.decimals()) !== 6) stop("the USDC token does not have 6 decimals.");
-if (given) await check(given);
 const fees = same(await escrow.owner(), wallet.address) ? await escrow.platformFees() : 0n;
 const [gas, held] = await Promise.all([provider.getBalance(wallet.address), usdc.balanceOf(wallet.address)]);
 
@@ -90,10 +90,15 @@ Test network (Polygon Amoy)
   It holds                       ${usdcText(held)} and ${Number(ethers.formatEther(gas)).toFixed(3)} POL for network fees
 
 This will
-  1. ${given ? `use the payout contract at ${given}` : `deploy the payout contract, daily limit ${usdcText(DAILY_LIMIT)}`}
-  2. let it take up to ${usdcText(APPROVED)} from the company wallet
-  3. ${fees > 0n ? `move ${usdcText(fees)} of platform fees from the old contract to the company wallet` : "leave the old contract alone (no platform fees in it)"}
+  1. ${fees > 0n ? `move ${usdcText(fees)} of platform fees from the old contract to the company wallet` : "leave the old contract alone (no platform fees in it)"}
+  2. deploy the payout contract, daily limit ${usdcText(DAILY_LIMIT)}
+  3. let it take up to ${usdcText(APPROVED)} from the company wallet
+  4. write its address into ${ENV_FILE}
+
+Say yes only if DeCloud has no payout contract yet. If it has one, answer no and add
+its address to that file: a second contract would start without anyone's earnings.
 `);
+if (!process.stdin.isTTY) stop("this needs someone at the terminal to type yes.");
 const prompt = createInterface({ input: process.stdin, output: process.stdout });
 const answer = await prompt.question("Type yes to go on: ");
 prompt.close();
@@ -111,22 +116,19 @@ async function done(what, tx) {
   if (receipt.status !== 1) stop(`"${what}" failed on the chain.`);
 }
 
-let address = given;
-if (!address) {
-  const code = readFileSync(new URL("contracts/DeCloudPayouts.bin", repo), "utf8").trim();
-  const factory = new ethers.ContractFactory(["constructor(address usdc, address companyWallet, address serverKey, uint256 dailyLimit)"], code, wallet);
-  const contract = await factory.deploy(settings.UsdcTokenAddress, wallet.address, wallet.address, DAILY_LIMIT, await fee());
-  address = await contract.getAddress();
-  console.log(`\n  Payout contract: ${address}`);
-  await done("deploy", contract.deploymentTransaction());
-  await check(address);
-}
-if ((await usdc.allowance(wallet.address, address)) < APPROVED) await done("approve", await usdc.approve(address, APPROVED, await fee()));
+console.log();
 if (fees > 0n) await done("platform fees", await escrow.withdrawPlatformFees(wallet.address, fees, await fee()));
+const code = readFileSync(new URL("contracts/DeCloudPayouts.bin", repo), "utf8").trim();
+const factory = new ethers.ContractFactory(["constructor(address usdc, address companyWallet, address serverKey, uint256 dailyLimit)"], code, wallet);
+const contract = await factory.deploy(settings.UsdcTokenAddress, wallet.address, wallet.address, DAILY_LIMIT, await fee());
+const address = await contract.getAddress();
+await done("deploy", contract.deploymentTransaction());
+await check(address);
+await done("approve", await usdc.approve(address, APPROVED, await fee()));
+appendFileSync(ENV_FILE, `\n# Where suppliers withdraw their earnings (tools/deploy-payouts.mjs)\nPayment__PayoutContractAddress=${address}\n`);
 
 console.log(`
-Done. The company wallet now holds ${usdcText(await usdc.balanceOf(wallet.address))}.
-The server uses the contract once its address is in src/Orchestrator/appsettings.json:
-
-  "PayoutContractAddress": "${address}"
+Payout contract: ${address}
+The company wallet now holds ${usdcText(await usdc.balanceOf(wallet.address))}.
+The server uses the contract from its next start.
 `);
