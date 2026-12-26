@@ -1,9 +1,9 @@
 // src/Orchestrator/Services/NodeCapacityCalculator.cs
 //
-// Calculates node capacity with tier-specific overcommit ratios.
+// Calculates node capacity.
 // Allocation is resolved into concrete values at allocate time and stored
-// on node.AllocatedResources (ResourceSnapshot). The calculator applies
-// tier-specific overcommit ratios on top.
+// on node.AllocatedResources (ResourceSnapshot). The calculator applies the
+// tier-specific storage overcommit on top; CPU overcommit is in the points.
 
 using DeCloud.Shared.Enums;
 using DeCloud.Shared.Models;
@@ -13,12 +13,13 @@ using Orchestrator.Services.VmScheduling;
 namespace Orchestrator.Services;
 
 /// <summary>
-/// Calculates node capacity with tier-specific overcommit ratios.
+/// Calculates node capacity.
 /// Uses database-backed configuration from SchedulingConfigService.
 ///
 /// <para>Allocation is resolved into concrete values at allocate time
 /// and stored on <c>node.AllocatedResources</c> (ResourceSnapshot).
-/// The calculator applies tier-specific overcommit ratios on top.</para>
+/// The calculator applies the tier-specific storage overcommit on top. CPU
+/// overcommit is already in the compute points; memory is never overcommitted.</para>
 ///
 /// <para>Resource model:</para>
 /// <list type="bullet">
@@ -64,12 +65,13 @@ public class NodeCapacityCalculator
 
         // AllocatedResources already holds concrete values resolved at
         // allocate time (percentages × TotalResources). The calculator
-        // only applies overcommit ratios on top.
+        // only applies the storage overcommit on top.
         var alloc = node.AllocatedResources;
         var burstableTier = config.Tiers[QualityTier.Burstable];
 
-        // CPU: allocated points × overcommit
-        var totalComputePoints = (int)(alloc.ComputePoints * burstableTier.CpuOvercommitRatio);
+        // CPU: the points already include the overcommit (NodePerformanceEvaluator),
+        // and each tier's own ratio is in its points per vCPU. Don't apply it again.
+        var totalComputePoints = alloc.ComputePoints;
 
         // Memory: no overcommit — always physical
         var totalMemoryBytes = alloc.MemoryBytes;
@@ -146,11 +148,12 @@ public class NodeCapacityCalculator
         }
 
         // AllocatedResources already holds concrete values resolved at
-        // allocate time. Apply tier-specific overcommit ratios.
+        // allocate time. Only storage gets a tier-specific overcommit.
         var alloc = node.AllocatedResources;
 
-        // CPU: allocated × tier overcommit
-        var tierComputePoints = (int)(alloc.ComputePoints * tierConfig.CpuOvercommitRatio);
+        // CPU: one pool of points for all tiers. A tier's ratio is already in what
+        // a vCPU costs (GetPointsPerVCpu), so applying it here would count it twice.
+        var tierComputePoints = alloc.ComputePoints;
 
         // Memory: no overcommit
         var tierMemoryBytes = alloc.MemoryBytes;
