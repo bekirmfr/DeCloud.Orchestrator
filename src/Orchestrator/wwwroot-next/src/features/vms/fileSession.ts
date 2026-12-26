@@ -28,6 +28,11 @@ export const CHUNK_SIZE = 64 * 1024;
 /** Pieces of an upload the node hasn't confirmed yet: 1 MB. */
 export const MAX_UNCONFIRMED = 16;
 
+/** A refusal by the node, with its code, such as PATH_NOT_FOUND. */
+export class Refused extends Error {
+  constructor(message: string, readonly code?: string) { super(message); }
+}
+
 export class FileSession {
   private waiting: Waiting[] = [];
   private closed: Error | null = null;
@@ -51,7 +56,7 @@ export class FileSession {
     }
     const command = this.waiting.shift();
     if (reply.type === "error" || reply.success === false) {
-      command?.reject(new Error(reply.message || "The VM refused this."));
+      command?.reject(new Refused(reply.message || "The VM refused this.", reply.errorCode));
     } else {
       command?.resolve(reply);
     }

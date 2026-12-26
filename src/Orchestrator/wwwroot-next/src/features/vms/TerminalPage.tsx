@@ -4,6 +4,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { useAuth } from "../../auth/AuthProvider";
 import { ConnectForm, Disconnected, type Login } from "./ConnectForm";
+import { WRONG_LOGIN } from "./fileConnection";
 import { proxyUrl } from "./proxyUrl";
 import "@xterm/xterm/css/xterm.css";
 
@@ -14,6 +15,9 @@ import "@xterm/xterm/css/xterm.css";
 // param (a WebSocket can't send an auth header). Keystrokes are raw frames,
 // resize is a {type:"resize",cols,rows} JSON frame. Output is raw bytes, cut
 // anywhere: the terminal joins characters that were split over two frames.
+
+// What the node (SshProxyController) writes after "Connecting to …" when the login is refused.
+const REFUSED = "\x1b[31mAuthentication failed";
 
 export function TerminalPage() {
   const { id = "" } = useParams();
@@ -41,6 +45,8 @@ export function TerminalPage() {
     let ws: WebSocket | null = null;
     let left = false;
     let opened = false;
+    let messages = 0;
+    let refused = false;
 
     const send = (data: string) => { if (ws?.readyState === WebSocket.OPEN) ws.send(data); };
     const sendResize = () => send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
@@ -53,9 +59,23 @@ export function TerminalPage() {
       ws = new WebSocket(proxyUrl("terminal-proxy", id, login, token));
       ws.binaryType = "arraybuffer";
       ws.onopen = () => { opened = true; setStatus("connected"); fit.fit(); sendResize(); term.focus(); };
-      ws.onmessage = (e) => term.write(typeof e.data === "string" ? e.data : new Uint8Array(e.data as ArrayBuffer));
-      // The node writes its own reason, such as a wrong password, into the terminal.
-      ws.onclose = () => ended(opened ? "The connection to the VM has ended." : "Couldn't connect to the VM. Check that it is running.");
+      ws.onmessage = (e) => {
+        const output = typeof e.data === "string" ? e.data : new Uint8Array(e.data as ArrayBuffer);
+        if (++messages === 2) {
+          refused = (typeof output === "string" ? output : new TextDecoder().decode(output)).startsWith(REFUSED);
+        }
+        if (!refused) term.write(output);
+      };
+      ws.onclose = () => {
+        if (left) return;
+        if (refused) { // back to the form, without the wrong password
+          setStatus("disconnected"); setLost(WRONG_LOGIN); setLive(false);
+          setLogin({ ...login, password: "" });
+          return;
+        }
+        // The node writes any other reason into the terminal.
+        ended(opened ? "The connection to the VM has ended." : "Couldn't connect to the VM. Check that it is running.");
+      };
     });
 
     const dataSub = term.onData(send);
@@ -78,10 +98,10 @@ export function TerminalPage() {
         <span style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)", fontFamily: "var(--font-mono)" }}>{status}</span>
       </div>
 
-      {lost && <Disconnected reason={lost} onReconnect={() => { setLost(null); setStatus(""); setLive(false); }} />}
+      {lost && <Disconnected reason={lost} onReconnect={live ? () => { setLost(null); setStatus(""); setLive(false); } : undefined} />}
       {live
         ? <div ref={containerRef} style={{ flex: 1, minHeight: 0, background: "#0b0f14", borderRadius: "var(--radius-sm)", padding: 8 }} />
-        : <ConnectForm via="SSH" last={login} onConnect={(l) => { setLogin(l); setLive(true); }} />}
+        : <ConnectForm via="SSH" last={login} onConnect={(l) => { setLost(null); setLogin(l); setLive(true); }} />}
     </div>
   );
 }
