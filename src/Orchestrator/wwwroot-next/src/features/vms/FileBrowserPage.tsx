@@ -59,6 +59,7 @@ export function FileBrowserPage() {
   const loginRef = useRef<Login | null>(null);
   const queueRef = useRef<TransferQueue | null>(null);
   const refreshTimer = useRef<number>();
+  const laterTimer = useRef<number>();
 
   const setPath = (p: string) => { pathRef.current = p; setPathState(p); };
 
@@ -122,9 +123,14 @@ export function FileBrowserPage() {
       timer ??= window.setTimeout(() => { timer = undefined; setTransfers(latest); }, 200);
     };
     const queue = new TransferQueue(() => openFileConnection(id, loginRef.current!, getFreshToken), show,
-      (t) => { if (t.type === "upload") refreshSoon(); });
+      (t) => {
+        if (t.type !== "upload") return;
+        refreshSoon();
+        // The node removes an unfinished upload once it notices, a few seconds later on a slow connection.
+        if (t.state !== "done") { window.clearTimeout(laterTimer.current); laterTimer.current = window.setTimeout(refreshSoon, 8000); }
+      });
     queueRef.current = queue;
-    return () => { queue.cancelAll(); window.clearTimeout(timer); window.clearTimeout(refreshTimer.current); };
+    return () => { queue.cancelAll(); window.clearTimeout(timer); window.clearTimeout(refreshTimer.current); window.clearTimeout(laterTimer.current); };
   }, [id, getFreshToken]);
 
   const running = transfers.some(isOpen);

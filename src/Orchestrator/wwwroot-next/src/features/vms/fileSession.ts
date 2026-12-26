@@ -24,9 +24,14 @@ interface Waiting {
   onPart?: (r: Reply) => void;
 }
 
-export const CHUNK_SIZE = 64 * 1024;
-/** Pieces of an upload the node hasn't confirmed yet: 1 MB. */
-export const MAX_UNCONFIRMED = 16;
+export const CHUNK_SIZE = 16 * 1024;
+/** Pieces of an upload the node hasn't confirmed yet: at most 1 MB. */
+export const MAX_UNCONFIRMED = 64;
+// What the browser has been handed can't be taken back: after a cancel it is still
+// sent, before the node hears that the connection is closed. So only about this
+// much time's worth is under way, which is little on a slow connection.
+const QUICK_MS = 1000;
+const SLOW_MS = 2000;
 
 /** A refusal by the node, with its code, such as PATH_NOT_FOUND. */
 export class Refused extends Error {
@@ -72,14 +77,21 @@ export class FileSession {
     const { sessionId } = await this.request({ type: "upload_start", path, fileSize: file.size });
 
     const unconfirmed = new Set<Promise<void>>();
+    let allowed = 2;
     // An empty file has no pieces: the node refuses empty ones.
     for (let offset = 0; offset < file.size; offset += CHUNK_SIZE) {
       const bytes = new Uint8Array(await file.slice(offset, offset + CHUNK_SIZE).arrayBuffer());
-      const sent = this.request({ type: "upload_chunk", sessionId, chunkData: toBase64(bytes) })
-        .then((r) => { onProgress(r.bytesReceived ?? 0); unconfirmed.delete(sent); });
+      const sentAt = Date.now();
+      const sent = this.request({ type: "upload_chunk", sessionId, chunkData: toBase64(bytes) }).then((r) => {
+        unconfirmed.delete(sent);
+        const took = Date.now() - sentAt;
+        if (took < QUICK_MS) allowed = Math.min(MAX_UNCONFIRMED, allowed + 1);
+        else if (took > SLOW_MS) allowed = Math.max(1, allowed - 1);
+        onProgress(r.bytesReceived ?? 0);
+      });
       sent.catch(() => { /* awaited below; this keeps the browser from reporting it twice */ });
       unconfirmed.add(sent);
-      if (unconfirmed.size >= MAX_UNCONFIRMED) await Promise.race(unconfirmed);
+      while (unconfirmed.size >= allowed) await Promise.race(unconfirmed);
     }
     await Promise.all(unconfirmed);
 

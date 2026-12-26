@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { CHUNK_SIZE, FileSession, MAX_UNCONFIRMED, fromBase64, toBase64, type Reply } from "../fileSession";
 
 type Command = Record<string, unknown>;
@@ -53,9 +53,30 @@ describe("FileSession", () => {
     const upload = session.upload(new Blob([new Uint8Array(CHUNK_SIZE * 100)]), "/root/a", () => {});
     session.receive({ type: "upload_ready", success: true, sessionId: "s1" });
     await settle();
-    expect(sent.filter((c) => c.type === "upload_chunk")).toHaveLength(MAX_UNCONFIRMED);
+    expect(sent.filter((c) => c.type === "upload_chunk")).toHaveLength(2);
     session.close("The connection to the VM was lost.");
     await expect(upload).rejects.toThrow("lost");
+  });
+
+  it.each([
+    ["a quick", 100, MAX_UNCONFIRMED],
+    ["a slow", 3000, 1],
+  ])("on %s connection the right amount is under way", async (_, delay, expected) => {
+    vi.useFakeTimers();
+    try {
+      let open = 0;
+      const counts: number[] = [];
+      const received = { bytes: 0 };
+      const session: FileSession = new FileSession((c) => {
+        if (c.type === "upload_chunk") counts.push(++open);
+        setTimeout(() => { if (c.type === "upload_chunk") open--; session.receive(node(c, received)); }, delay);
+      });
+      const upload = session.upload(new Blob([new Uint8Array(CHUNK_SIZE * 300)]), "/root/a", () => {});
+      await vi.advanceTimersByTimeAsync(300 * delay + 10_000);
+      await upload;
+      expect(Math.max(...counts.slice(200))).toBe(expected);
+      expect(Math.max(...counts)).toBeLessThanOrEqual(MAX_UNCONFIRMED);
+    } finally { vi.useRealTimers(); }
   });
 
   it("an empty file is sent without a piece", async () => {
