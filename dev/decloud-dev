@@ -7,6 +7,9 @@
 #                            and ready for VMs
 #   dev/decloud-dev test     run the scenario tests (tests/DeCloud.Scenarios)
 #                            against the running stack; extra args go to dotnet test
+#   dev/decloud-dev test <recipe>
+#                            only that area: security, ops, copies, migration, billing
+#                            or settlement (which also runs the contract's own tests)
 #   dev/decloud-dev status   containers and nodes as the orchestrator sees them
 #   dev/decloud-dev logs [service...]
 #   dev/decloud-dev down     stop and delete everything, including the keys
@@ -113,6 +116,17 @@ EOF
 cmd_test() {
     [ -f "$ENV_FILE" ] || die "no stack (run: dev/decloud-dev up)"
     command -v dotnet >/dev/null || die "the .NET 8 SDK is required for the scenario tests"
+    # A recipe is the tests labelled [Trait("Recipe", "<name>")]. An unknown name
+    # must stop here: dotnet test calls a run in which nothing matched a success.
+    if [ $# -gt 0 ] && [[ "$1" != -* ]]; then
+        local recipe="$1" known; shift
+        known="$(sed -n 's/^\[Trait("Recipe", "\(.*\)")\].*/\1/p' "$HERE"/../tests/DeCloud.Scenarios/*.cs | sort -u)"
+        grep -qxF -- "$recipe" <<<"$known" || die "no recipe '$recipe'; there are: ${known//$'\n'/, }"
+        if [ "$recipe" = settlement ]; then
+            docker run --rm decloud-devchain:dev forge test
+        fi
+        set -- --filter "Recipe=$recipe" "$@"
+    fi
     # The orchestrator's throwaway wallet is also the stack's admin (compose.yml).
     # The deployer's throwaway wallet plays the company wallet (chain/deploy.sh).
     DECLOUD_ADMIN_KEY="$(. "$ENV_FILE"; echo "$ORCHESTRATOR_PRIVATE_KEY")" \
@@ -148,5 +162,5 @@ case "${1:-}" in
     status) cmd_status ;;
     logs)   shift; cmd_logs "$@" ;;
     down)   cmd_down ;;
-    *)      sed -n '3,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+    *)      sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

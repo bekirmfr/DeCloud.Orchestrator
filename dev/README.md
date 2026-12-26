@@ -85,9 +85,38 @@ cd contracts && slither DeCloudPayouts.sol --filter-paths lib/ --solc-args "--al
   --solc-remaps "@openzeppelin/contracts/=../dev/chain/lib/openzeppelin-contracts/contracts/"
 ```
 
+### Recipes: testing one area
+
+A recipe is the tests of one area plus the smallest environment that can prove them. A
+label on the test class (`[Trait("Recipe", "billing")]`) puts it in one. Pull requests always
+run everything; recipes are for working on one area. On GitHub: Actions, *stack-tests*, Run workflow.
+
+| `dev/decloud-dev test ...` | What it covers | Tests take about |
+|---|---|---|
+| `security` | sign-in, node tokens, who may open a VM's terminal and files | 1 min |
+| `ops` | buying credits, creating and deleting a VM, templates, a VM its node lost | 3 min |
+| `copies` | confirmed copies, rebuilding a lost VM | 12 min |
+| `migration` | moving a VM to another node: by itself, on its owner's word, cancelled, with the new node lost | 9 min |
+| `billing` | running time, copies, low credit, stop at zero | 5 min |
+| `settlement` | payouts on the local chain, and the payout contract's own tests | 4 min |
+
 The scenario tests refuse to run unless the orchestrator is on this machine and the chain is Anvil.
 They are not in `Orchestrator.sln` on purpose: they need the stack running. Pass a
 filter like any `dotnet test`: `dev/decloud-dev test --filter credits`.
+
+## Network lab
+
+`lab/lab.sh` adds real nodes with real VMs (libvirt, KVM), a real relay and a NAT box like a
+carrier's. It covers only essential security and operations that the simulated stack can't
+prove. On GitHub: Actions, *network-lab*, Run workflow, before a node release. On your own
+machine (needs `/dev/kvm`): `dev/decloud-dev up`, then `dev/lab/lab.sh up <recipe>`, one recipe for each fresh stack.
+
+| Recipe | What it proves |
+|---|---|
+| `isolation` | no way to a node around its tunnel; the relay's API closed to the internet; a customer's VM can't use the node program, read the store's key or blocks, or borrow another address |
+| `network` | a VM behind the tunnel; the relay is lost, replaced, and silent for good (the node moves to another) |
+| `lost-node` | a node dies; its VM is rebuilt from its copy with every file the same |
+| `migration` | a VM moves to another node with every file and its last change the same; a cancelled move leaves it running; it comes back when the new node dies on the way |
 
 ## Safety
 
@@ -107,9 +136,8 @@ filter like any `dotnet test`: `dev/decloud-dev test --filter credits`.
 | `compose.yml` | the stack; start it through `decloud-dev`, which supplies the keys |
 | `chain/` | Foundry project that deploys a test-only `MockUSDC` and the real `contracts/DeCloudPayouts.sol` to a local Anvil chain (and the old `DeCloudEscrow.sol`, whose balances the orchestrator still reads). `chain/deploy.sh` refuses any RPC endpoint that is not Anvil. |
 | `chain/Dockerfile` | the `anvil` and `deploy` image: Foundry, solc and OpenZeppelin pinned by SHA-256, nothing downloaded at run time (amd64 only) |
+| `lab/` | the network lab |
 | `../tests/DeCloud.Scenarios` | the scenario tests |
-
-CI follows in a later change.
 
 ## Deploying the contracts by hand
 

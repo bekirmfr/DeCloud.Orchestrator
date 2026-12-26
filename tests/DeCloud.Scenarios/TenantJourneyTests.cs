@@ -10,6 +10,7 @@ namespace DeCloud.Scenarios;
 /// new wallet → sign in → accept ToS → buy credits → VM runs on a node → VM deleted.
 /// </summary>
 [Collection(StackCollection.Name)]
+[Trait("Recipe", "ops")]
 public sealed class TenantJourneyTests
 {
     private static readonly TimeSpan VmTimeout = TimeSpan.FromMinutes(3);
@@ -74,6 +75,32 @@ public sealed class TenantJourneyTests
         using var api = tenant.Api();
         await Tenant.ReadAsync(await api.DeleteAsync($"/api/vms/{vmId}"), "delete VM");
         await tenant.WaitForVmAsync(vmId, VmStatus.Deleted, VmTimeout);
+    }
+
+    /// <summary>
+    /// A node the tenant picks by hand gets the same size check as an automatic
+    /// placement, and the tenant is told what doesn't fit.
+    /// </summary>
+    [Fact]
+    public async Task A_vm_that_does_not_fit_on_the_chosen_node_is_refused_with_the_reason()
+    {
+        // The balance must cover an hour of it: a lack of credit is refused earlier.
+        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 500m);
+        var vmId = await tenant.CreateSmallVmAsync();
+        var vm = await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
+        var nodeId = vm.GetProperty("nodeId").GetString();
+
+        using var api = tenant.Api();
+        var refused = await api.PostAsJsonAsync("/api/vms", new
+        {
+            name = "scenario-too-big",
+            nodeId,
+            spec = new { virtualCpuCores = 1, memoryBytes = 16L << 30, diskBytes = 10L << 30 }, // the node has 8 GB
+        });
+        Assert.False(refused.IsSuccessStatusCode, "a 16 GB VM was accepted by a node with 8 GB");
+        Assert.Contains("Not enough room on the node", await refused.Content.ReadAsStringAsync());
+
+        await tenant.DeleteVmAsync(vmId);
     }
 
     private static string? Address(JsonElement network) =>

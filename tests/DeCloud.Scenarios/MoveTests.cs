@@ -11,6 +11,7 @@ namespace DeCloud.Scenarios;
 /// are the same afterwards is for the network lab (dev/lab).
 /// </summary>
 [Collection(StackCollection.Name)]
+[Trait("Recipe", "migration")]
 public sealed class MoveTests
 {
     private static readonly TimeSpan MoveTimeout = TimeSpan.FromMinutes(3);

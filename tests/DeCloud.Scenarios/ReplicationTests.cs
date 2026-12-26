@@ -10,6 +10,7 @@ namespace DeCloud.Scenarios;
 
 /// <summary>Copies of a VM's disk on other nodes, which a lost VM is rebuilt from.</summary>
 [Collection(StackCollection.Name)]
+[Trait("Recipe", "copies")]
 public sealed class ReplicationTests
 {
     private readonly Stack _stack;

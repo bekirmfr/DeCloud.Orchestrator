@@ -9,6 +9,7 @@ namespace DeCloud.Scenarios;
 /// field changed, the way a phishing site or a replayed message would.
 /// </summary>
 [Collection(StackCollection.Name)]
+[Trait("Recipe", "security")]
 public sealed class SignInTests
 {
     private readonly Stack _stack;

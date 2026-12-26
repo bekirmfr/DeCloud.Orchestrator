@@ -1,7 +1,8 @@
 # Network lab: start the local stack, then the lab (dev/lab/lab.sh): a public
 # node running a real relay VM, a NAT box imitating a carrier's CGNAT, and a
 # node behind it. Real NodeAgent, libvirt and KVM in privileged containers.
-# Manual only (about 1 to 2 hours): a check before a node release, not per PR.
+# Manual only: a check before a node release, not per PR. Each recipe runs on
+# its own runner, so all of them take as long as the longest (about an hour).
 #
 # Like the stack tests, it uses only throwaway keys. No secrets.
 
@@ -10,6 +11,10 @@ name: network-lab
 on:
   workflow_dispatch:
     inputs:
+      recipe:
+        description: What to check (dev/README.md)
+        type: choice
+        options: [all, isolation, network, lost-node, migration]
       nodeagent_ref:
         description: NodeAgent branch, tag or commit (empty = default branch)
         type: string
@@ -18,11 +23,6 @@ on:
         description: Shared branch, tag or commit (empty = default branch)
         type: string
         default: ''
-      checks:
-        description: What to check
-        type: choice
-        options: [up, migration]
-        default: up
   push:
     branches: [claude/network-lab]
     paths: [dev/lab/**, .github/workflows/lab.yml]
@@ -32,6 +32,11 @@ permissions:
 
 jobs:
   lab:
+    name: ${{ matrix.recipe }}
+    strategy:
+      fail-fast: false
+      matrix:
+        recipe: ${{ fromJSON((inputs.recipe || 'all') == 'all' && '["isolation", "network", "lost-node", "migration"]' || format('["{0}"]', inputs.recipe)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
@@ -69,9 +74,7 @@ jobs:
         run: DeCloud.Orchestrator/dev/decloud-dev up
 
       - name: Network lab
-        env:
-          CHECKS: ${{ inputs.checks }}
-        run: DeCloud.Orchestrator/dev/lab/lab.sh "${CHECKS:-up}"
+        run: DeCloud.Orchestrator/dev/lab/lab.sh up ${{ matrix.recipe }}
 
       - name: Lab logs
         if: always()

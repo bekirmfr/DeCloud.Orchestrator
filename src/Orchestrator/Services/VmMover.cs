@@ -92,7 +92,18 @@ public sealed class VmMover : BackgroundService
     /// </summary>
     public async Task<List<MoveTarget>> TargetsAsync(VirtualMachine vm, List<Constraint>? constraints, CancellationToken ct)
     {
-        var source = await _dataStore.GetNodeAsync(vm.NodeId);
+        var spec = SpecForMove(vm, constraints, await _dataStore.GetNodeAsync(vm.NodeId));
+        var targets = new List<MoveTarget>();
+        foreach (var scored in await _scheduling.GetScoredNodesForVmAsync(spec, ct))
+            if (scored.Node.Id != vm.NodeId)
+                targets.Add(new MoveTarget(
+                    scored.Node, (await _rebuilder.RateAsync(vm, scored.Node)).Total, scored.RejectionReason));
+        return targets.OrderBy(t => t.RejectionReason != null).ToList();
+    }
+
+    /// <summary>What a node must offer to take the VM in.</summary>
+    private static VmSpec SpecForMove(VirtualMachine vm, List<Constraint>? constraints, Node? source)
+    {
         var spec = vm.Spec.Copy();
         spec.ReplicationFactor = Math.Max(1, spec.ReplicationFactor); // it needs a block store there
         spec.Constraints =
@@ -105,13 +116,7 @@ public sealed class VmMover : BackgroundService
                 Value = source?.Architecture ?? "x86_64"
             }
         ];
-
-        var targets = new List<MoveTarget>();
-        foreach (var scored in await _scheduling.GetScoredNodesForVmAsync(spec, ct))
-            if (scored.Node.Id != vm.NodeId)
-                targets.Add(new MoveTarget(
-                    scored.Node, (await _rebuilder.RateAsync(vm, scored.Node)).Total, scored.RejectionReason));
-        return targets.OrderBy(t => t.RejectionReason != null).ToList();
+        return spec;
     }
 
     /// <param name="nodeId">Null: the best node that the rules allow.</param>
@@ -147,6 +152,10 @@ public sealed class VmMover : BackgroundService
             if (available < chosen.HourlyRate)
                 throw new MoveRefusedException("INSUFFICIENT_BALANCE",
                     $"Your credit must cover at least one hour of this VM on the new node ({chosen.HourlyRate:0.####} credits).");
+            var (reserved, rejection) = await _scheduling.ReserveNodeForVmAsync(
+                SpecForMove(vm, constraints, source), chosen.Node.Id, ct: ct);
+            if (reserved == null)
+                throw new MoveRefusedException("NODE_REJECTED", $"This node can't take the VM: {rejection}");
 
             vm.Move = new VmMove
             {
@@ -156,7 +165,6 @@ public sealed class VmMover : BackgroundService
                 Constraints = constraints is { Count: > 0 } ? constraints : null,
                 WaitForOwner = waitForOwner,
             };
-            await _rebuilder.HoldRoomAsync(vm, chosen.Node);
             await SaveAsync(vm, $"Moving to node {chosen.Node.Name}. The VM keeps running while its disk is copied.");
             _logger.LogInformation("VM {VmId} moves from node {Source} to {Target}", vm.Id, source.Id, chosen.Node.Id);
         }

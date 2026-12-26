@@ -12,6 +12,7 @@ namespace DeCloud.Scenarios;
 /// way `decloud register` and the agent do, so the simulated nodes are untouched.
 /// </summary>
 [Collection(StackCollection.Name)]
+[Trait("Recipe", "security")]
 public sealed class NodeTokenTests
 {
     private readonly Stack _stack;

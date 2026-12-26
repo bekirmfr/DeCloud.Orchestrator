@@ -7,6 +7,7 @@ namespace DeCloud.Scenarios;
 
 /// <summary>Rules a template and its one-time fee must follow, asked of the API directly.</summary>
 [Collection(StackCollection.Name)]
+[Trait("Recipe", "ops")]
 public sealed class TemplateRulesTests
 {
     private readonly Stack _stack;

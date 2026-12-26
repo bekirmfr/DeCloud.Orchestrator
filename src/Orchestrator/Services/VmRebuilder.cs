@@ -55,20 +55,6 @@ public sealed class VmRebuilder
     }
 
     /// <summary>
-    /// Keeps room for a VM free on a node. Every heartbeat of the node counts again what is
-    /// held there; until then nobody else must get the same room.
-    /// </summary>
-    public async Task HoldRoomAsync(VirtualMachine vm, Node node)
-    {
-        node.ReservedResources.ComputePoints += vm.Spec.ComputePointCost;
-        node.ReservedResources.MemoryBytes += vm.Spec.MemoryBytes;
-        node.ReservedResources.StorageBytes += vm.Spec.DiskBytes;
-        if (vm.Spec.GpuMode == GpuMode.Proxied && vm.Spec.GpuVramBytes > 0)
-            node.ReservedResources.GpuVramBytes += vm.Spec.GpuVramBytes.Value;
-        await _dataStore.SaveNodeAsync(node);
-    }
-
-    /// <summary>
     /// Hands the VM over to <paramref name="target"/> and has it built there from the given
     /// blocks. MigrationSourceNodeId says where it goes back to if that fails.
     /// </summary>

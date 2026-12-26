@@ -9,6 +9,7 @@ namespace DeCloud.Scenarios;
 /// (Billing__* settings in dev/compose.yml).
 /// </summary>
 [Collection(StackCollection.Name)]
+[Trait("Recipe", "billing")]
 public sealed class BillingTests
 {
     private static readonly TimeSpan VmTimeout = TimeSpan.FromMinutes(3);

@@ -485,6 +485,20 @@ public class VmSchedulerService : BackgroundService
             return;
         }
 
+        // ── Hold the room on the target ──────────────────────────────────────
+        // Several VMs of a lost node move in the same scan; each must see the
+        // room the ones before it took. Checked again here because the pre-flight
+        // above takes time.
+        var (reservedNode, rejection) = await schedulingService.ReserveNodeForVmAsync(
+            fresh.Spec, targetNode.Id, ct: ct);
+        if (reservedNode == null)
+        {
+            _logger.LogInformation(
+                "VM {VmId}: node {TargetNode} can no longer take it — retrying next cycle ({Reason})",
+                vm.Id, targetNode.Id, rejection);
+            return;
+        }
+
         _logger.LogInformation(
             "VM {VmId} ({LazysyncStatus}): {SourceNode} → {TargetNode} " +
             "confirmedV={CV} ({MigrationStatus})",
@@ -492,9 +506,7 @@ public class VmSchedulerService : BackgroundService
             fresh.NodeId ?? "none", targetNode.Id,
             manifest.ConfirmedVersion, migrationStatus);
 
-        // Until the target reports what it has, nobody else must get the same room.
         fresh.Move = null; // whatever move was under way, its source is gone
-        await rebuilder.HoldRoomAsync(fresh, targetNode);
         await rebuilder.BuildAsync(
             fresh, targetNode, manifest.ConfirmedRootCid, manifest.ChunkMap,
             $"Migrating to node {targetNode.Id} (confirmedV={manifest.ConfirmedVersion}, {migrationStatus}).");
