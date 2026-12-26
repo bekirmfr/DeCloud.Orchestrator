@@ -17,6 +17,7 @@ namespace DeCloud.Scenarios;
 /// What the orchestrator says is settled is always checked against the contract.
 /// </summary>
 [Collection(StackCollection.Name)]
+[Trait("Recipe", "settlement")]
 public sealed class SettlementTests
 {
     private static readonly TimeSpan VmTimeout = TimeSpan.FromMinutes(3);

@@ -8,10 +8,11 @@
 #   NAT box       198.51.100.30 / 100.64.1.2  masquerades the carrier network
 #                 and drops new inbound connections, like a carrier's CGNAT
 #   node B        100.64.1.21  behind the NAT box: real NodeAgent, libvirt, KVM
-#   node C        198.51.100.22  public, from check 8 on: a second relay
+#   node C        198.51.100.22  public, a second relay; only for the network recipe
 #
 #   dev/decloud-dev up        first, the usual stack
 #   dev/lab/lab.sh            then this; needs /dev/kvm and WireGuard in the kernel
+#   dev/lab/lab.sh up <recipe...>   only these: isolation, network, lost-node
 #   dev/lab/lab.sh logs       nodes, VMs, tunnels
 #   dev/lab/lab.sh down       remove the lab (then dev/decloud-dev down)
 #
@@ -234,7 +235,7 @@ relay_of_b() { docker exec "$NODE_B" wg show wg-relay endpoints 2>/dev/null | aw
 b_uses() { [ "$(relay_of_b)" = "$1" ] && handshake "$NODE_B" wg-relay; }
 orchestrator_reaches_b() { local ip; ip="$(tunnel_ip_b)"; [ -n "$ip" ] && agent_answers "$ip"; }
 
-# --- Check 9: what the orchestrator's database holds about a VM's copies.
+# --- Lost node: what the orchestrator's database holds about a VM's copies.
 manifest() { # manifest <vm id> <mongosh expression on m>
     docker exec "$MONGO" mongosh --quiet decloud_dev --eval \
         "const m = db.blockstore_manifests.findOne({VmId: '$1'}); if (m) print($2)"
@@ -275,6 +276,173 @@ blockstore_vm() {
         | jq -er '[.[] | select(.spec.role == "BlockStore") | .spec.ipAddress][0]'
 }
 
+# --- The recipes. Each starts from the ready lab (cmd_up), signs in its own
+# tenant (a sign-in lasts an hour) and leans on no other recipe. Run together,
+# they go in this order: the last one loses node B for good.
+RECIPES=(isolation network lost-node)
+
+# customer_vm <name> <copies>: a VM on node B, running; its id in VM.
+customer_vm() {
+    VM="$(api POST /api/vms "$(jq -n --arg n "$B_ID" --arg name "$1" --argjson copies "$2" '{name:$name, nodeId:$n,
+        spec:{virtualCpuCores:1, memoryBytes:1073741824, diskBytes:10737418240, replicationFactor:$copies}}')" | jq -r .vmId)"
+    [ -n "$VM" ] && [ "$VM" != null ] || die "VM $1 was not created"
+    wait_for 1500 "VM $VM to run" vm_is "$VM" 3
+    [ "$(vm_node "$VM")" = "$B_ID" ] || die "VM $VM runs on $(vm_node "$VM"), not node B"
+}
+delete_vm() {
+    api DELETE "/api/vms/$1" >/dev/null || die "deleting VM $1 failed"
+    wait_for 600 "VM $1 to be deleted" vm_is "$1" 9
+}
+
+# Who can reach what they must not. Next to every refusal stands something that
+# does answer, so that a dead network can't pass for a closed door.
+recipe_isolation() {
+    say "Isolation: there is no way to node B around the tunnel"
+    agent_answers "$TIP" || die "node B does not answer through the tunnel"
+    if agent_answers 100.64.1.21; then die "the orchestrator reached node B's carrier address directly"; fi
+
+    say "Isolation: the relay's API is closed to the internet"
+    from_internet 5443 true || die "node A does not answer on its public address"
+    if from_internet 8080 true; then die "the relay's API (port 8080) is open to the internet"; fi
+
+    # Someone rents a VM and turns against its node: the node program, the key of
+    # the block store, the blocks of other customers, and another VM's address
+    # (the store and the node know the system VMs by their address). The address
+    # it takes is a free one: the filter treats it like any other, and no real
+    # owner answers in its place.
+    say "Isolation: a customer's VM gets nowhere on its own node"
+    new_tenant
+    customer_vm lab-attacker 0
+    wait_for 900 "VM $VM to finish its first boot" vm_settled "$NODE_B" "$VM"
+    local store leases i free got
+    store="$(blockstore_vm "$NODE_B")" || die "node B reports no BlockStore VM"
+    leases="$(docker exec "$NODE_B" virsh net-dhcp-leases default)"
+    for i in $(seq 240 254); do
+        free="192.168.122.$i"
+        grep -qF "$free/" <<<"$leases" || break
+    done
+    got="$(in_vm "$NODE_B" "$VM" "
+        code() { curl -s -o /dev/null -m 10 -w '%{http_code} ' \"\$@\"; }
+        host=http://192.168.122.1:5100
+        dev=\$(ip -o route show default | sed 's/.* dev \([^ ]*\).*/\1/')
+        code \$host/api/vms
+        code \$host/api/obligations/blockstore/state
+        code http://$store:5090/blocks
+        ip addr add $free/24 dev \$dev || exit 1
+        code --interface $free \$host/api/vms
+        ip addr del $free/24 dev \$dev
+        code \$host/api/vms")" || true
+    # 403: reached and refused. 000: no answer at all.
+    [ "$got" = "403 403 403 000 403 " ] || die "expected 403 403 403 000 403 for: the node program, the store's key, other customers' blocks, a borrowed address, the own address again; got: $got"
+
+    delete_vm "$VM"
+}
+
+# The tunnel, and what a customer's VM behind it keeps when relays fail.
+recipe_network() {
+    say "Network: a customer's VM runs on node B, created through the tunnel"
+    new_tenant
+    local vm before
+    before="$(pushed_commands)"
+    customer_vm lab-tenant-vm 0; vm="$VM"
+    pushed_more_than "$before" || die "node B got no command pushed through the tunnel"
+    docker exec "$NODE_B" virsh domstate "$vm" | grep -q running || die "node B's libvirt does not run VM $vm"
+
+    say "Network: a custom port of that VM answers on node A's public address"
+    local port
+    wait_for 300 "the orchestrator to know the tenant VM's address" vm_has_address "$vm"
+    port="$(api POST "/api/vms/$vm/direct-access/ports" '{"vmPort":22,"label":"ssh"}' | jq -er .publicPort)" \
+        || die "no custom port was opened"
+    wait_for 600 "the tenant VM's SSH server on 198.51.100.21:$port" custom_port_answers "$port"
+
+    say "Network: losing the relay (node A cut off from the lab internet)"
+    docker network disconnect "$NET_INTERNET" "$NODE_A"
+    wait_for 600 "node B's tunnel to lose its relay" no_handshake "$NODE_B" wg-relay
+    wait_for 60 "the orchestrator to lose node B's tunnel address" unreachable "$TIP"
+    wait_for 900 "the orchestrator to see node A offline" node_offline "$A_ID"
+    # Node B itself still reaches the orchestrator through the NAT box, so it
+    # stays online, and its VM stays where it is.
+    [ "$(node_status "$B_ID")" = 1 ] || die "node B is not online during the relay outage"
+    vm_is "$vm" 3 || die "the tenant VM is not running during the relay outage"
+    [ "$(vm_node "$vm")" = "$B_ID" ] || die "the tenant VM was moved during the relay outage"
+
+    say "Network: the relay comes back by itself"
+    docker network connect --ip 198.51.100.21 "$NET_INTERNET" "$NODE_A"
+    wait_for 900 "node B's tunnel to handshake again" handshake "$NODE_B" wg-relay
+    wait_for 300 "the orchestrator to reach node B at $TIP again" agent_answers "$TIP"
+    wait_for 120 "the custom port to answer again" custom_port_answers "$port"
+
+    # A new relay VM: another address, and nothing known of the old one. Port
+    # 5443 is the way of web addresses and custom domains (Caddy goes there).
+    say "Network: the relay VM is replaced"
+    local old_relay; old_relay="$(relay_vm)" || die "node A reports no relay VM"
+    docker exec "$NODE_A" virsh destroy "$old_relay" >/dev/null
+    wait_for 1800 "a new relay VM on node A" relay_replaced "$old_relay"
+    wait_for 600 "the orchestrator to reach node B at $TIP through the new relay" agent_answers "$TIP"
+    wait_for 120 "the custom port to answer through the new relay" custom_port_answers "$port"
+    if from_internet 8080 true; then die "the new relay's API (port 8080) is open to the internet"; fi
+
+    before="$(pushed_commands)"
+    delete_vm "$vm"
+    pushed_more_than "$before" || die "after the outage, node B got no command pushed through the tunnel"
+
+    # Node A freezes as a whole: nothing answers any more and nothing refuses a
+    # connection either, as when a server loses its power.
+    say "Network: node C at 198.51.100.22 (public), a second relay"
+    start_node "$NODE_C" lab-node-c "$NET_INTERNET" 198.51.100.22 198.51.100.22
+    start_agent "$NODE_C" lab-node-c
+    wait_for 3000 "lab-node-c to become ready" ready lab-node-c
+    b_uses 198.51.100.21 || die "node B is not on node A's relay"
+
+    say "Network: node A's relay goes silent; node B moves to node C's"
+    docker pause "$NODE_A" >/dev/null
+    wait_for 900 "node B's tunnel to go to node C" b_uses 198.51.100.22
+    wait_for 300 "the orchestrator to reach node B through node C" orchestrator_reaches_b
+    wait_for 900 "lab-node-b to be ready again" ready lab-node-b
+
+    say "Network: node A comes back; node B stays where it is"
+    docker unpause "$NODE_A" >/dev/null
+    wait_for 900 "lab-node-a to be ready again" ready lab-node-a
+    sleep 120 # eight heartbeats of node B: time enough to move it back by mistake
+    b_uses 198.51.100.22 || die "node B left node C's relay when node A came back"
+    orchestrator_reaches_b || die "the orchestrator lost node B when node A came back"
+}
+
+# The purpose of the BlockStore: a node dies for good, and its VM comes back
+# on another node from the blocks that node's store already holds.
+recipe_lost_node() {
+    say "Lost node: a VM on node B with one copy"
+    new_tenant
+    local vm; customer_vm lab-copied-vm 1; vm="$VM"
+    wait_for 900 "VM $vm to finish its first boot" vm_settled "$NODE_B" "$vm"
+    local files; files="$(in_vm "$NODE_B" "$vm" "$NOTE_FILES")" || die "noting the files of VM $vm failed"
+    [ "$(head -n 1 <<<"$files")" -gt 1000 ] || die "too few files to compare in VM $vm: $files"
+
+    # A round under way may have read the disk before the file was written, so
+    # only the second new version surely holds it.
+    wait_for 1200 "the first version of the copy" manifest_exists "$vm"
+    local version; version="$(( $(manifest "$vm" m.Version) + 2 ))"
+    wait_for 3600 "a full copy of version $version or later" confirmed_from "$vm" "$version"
+    # Counted and signed by the block store on the VM's node, not by the orchestrator's own count.
+    wait_for 900 "that copy being confirmed by the node's own block store" by_the_stores "$vm"
+
+    say "Lost node: node B is lost for good; the VM is rebuilt on another node"
+    docker kill "$NODE_B" >/dev/null
+    wait_for 900 "the orchestrator to see node B offline" node_offline "$B_ID"
+    local blocks; blocks="$(manifest "$vm" 'm.ConfirmedChunkMap.map(c => c[1]).join("\n")' | sort -u)"
+    wait_for 1800 "VM $vm to run on another node" moved_from "$vm" "$B_ID"
+    local new="$NODE_A"
+    [ "$(vm_node "$vm")" = "$A_ID" ] || new="$NODE_C"
+    wait_for 600 "the rebuilt VM to boot" vm_answers "$new" "$vm"
+
+    say "Lost node: every block and every file is the same"
+    docker exec -i "$new" python3 -c "$(cat "$HERE/check-blocks.py")" "$(blockstore_vm "$new")" <<<"$blocks" \
+        || die "blocks of VM $vm are missing or different"
+    local after; after="$(in_vm "$new" "$vm" "$SAME_FILES")" || true
+    [ "$after" = "$files" ] || die "files of VM $vm changed in the rebuild: $after"
+    say "$(head -n 1 <<<"$files") files are the same"
+}
+
 cmd_logs() {
     for c in "$NODE_A" "$NODE_B" "$NODE_C"; do
         echo "=================== $c"
@@ -303,7 +471,13 @@ cmd_down() {
     say "Lab removed (the dev stack itself: dev/decloud-dev down)"
 }
 
+# cmd_up [recipe...]: the lab, then the recipes (all of them if none is named).
 cmd_up() {
+    [ $# -gt 0 ] || set -- "${RECIPES[@]}"
+    local recipe
+    for recipe in "$@"; do
+        [[ " ${RECIPES[*]} " == *" $recipe "* ]] || die "no recipe '$recipe'; there are: ${RECIPES[*]}"
+    done
     [ -e /dev/kvm ] || die "no /dev/kvm on this machine: the lab nodes run real VMs"
     [ -f "$RUN_DIR/stack.env" ] || die "no stack (run: dev/decloud-dev up)"
     cmd_down >/dev/null
@@ -349,140 +523,29 @@ cmd_up() {
     start_agent "$NODE_A" lab-node-a
     start_agent "$NODE_B" lab-node-b
 
-    say "Check 1: node A runs the relay and becomes ready"
+    say "Start: node A runs the relay and becomes ready"
     wait_for 3000 "lab-node-a to become ready (relay, DHT and BlockStore VMs)" ready lab-node-a
     wait_for 600 "the relay to take in node A's own system VMs" \
         docker exec "$NODE_A" grep -q 'WG mesh enrollment proxied successfully' /var/log/decloud/agent.log
 
-    say "Check 2: node B, behind the NAT box, gets a relay and tunnels to it"
+    say "Start: node B, behind the NAT box, gets a relay and tunnels to it"
     wait_for 900 "node B's wg-relay tunnel to handshake with node A" handshake "$NODE_B" wg-relay
-    say "Check 3: the orchestrator reaches node B's agent through the tunnel"
+    say "Start: the orchestrator reaches node B's agent through the tunnel"
     wait_for 300 "the orchestrator's tunnel to handshake with the relay" handshake "$ORCH" wg-relay-client
-    local tip; tip="$(tunnel_ip_b)"
-    [ -n "$tip" ] || die "node B has no wg-relay address"
-    wait_for 120 "the orchestrator to reach node B at $tip:5443" agent_answers "$tip"
-    say "Check 4: there is no way to node B around the tunnel"
-    if agent_answers 100.64.1.21; then die "the orchestrator reached node B's carrier address directly"; fi
-    say "Node B becomes ready (its system VMs, over the tunnel)"
+    TIP="$(tunnel_ip_b)"
+    [ -n "$TIP" ] || die "node B has no wg-relay address"
+    wait_for 120 "the orchestrator to reach node B at $TIP:5443" agent_answers "$TIP"
+    say "Start: node B becomes ready (its system VMs, over the tunnel)"
     wait_for 3000 "lab-node-b to become ready" ready lab-node-b
 
-
-    say "Check 5: a tenant VM runs on node B, created through the tunnel"
-    new_tenant
-    local b_id a_id vm before
-    b_id="$(node_id lab-node-b)"; a_id="$(node_id lab-node-a)"
-    before="$(pushed_commands)"
-    vm="$(api POST /api/vms "$(jq -n --arg n "$b_id" '{name:"lab-tenant-vm", nodeId:$n,
-        spec:{virtualCpuCores:1, memoryBytes:1073741824, diskBytes:10737418240, replicationFactor:0}}')" | jq -r .vmId)"
-    [ -n "$vm" ] && [ "$vm" != null ] || die "the tenant VM was not created"
-    wait_for 1500 "tenant VM $vm to run" vm_is "$vm" 3
-    [ "$(vm_node "$vm")" = "$b_id" ] || die "tenant VM $vm runs on $(vm_node "$vm"), not node B"
-    pushed_more_than "$before" || die "node B got no command pushed through the tunnel"
-    docker exec "$NODE_B" virsh domstate "$vm" | grep -q running || die "node B's libvirt does not run VM $vm"
-
-    say "Check 5: a custom port of that VM answers on node A's public address"
-    local port
-    wait_for 300 "the orchestrator to know the tenant VM's address" vm_has_address "$vm"
-    port="$(api POST "/api/vms/$vm/direct-access/ports" '{"vmPort":22,"label":"ssh"}' | jq -er .publicPort)" \
-        || die "no custom port was opened"
-    wait_for 600 "the tenant VM's SSH server on 198.51.100.21:$port" custom_port_answers "$port"
-    if from_internet 8080 true; then die "the relay's API (port 8080) is open to the internet"; fi
-
-    say "Check 6: losing the relay (node A cut off from the lab internet)"
-    docker network disconnect "$NET_INTERNET" "$NODE_A"
-    wait_for 600 "node B's tunnel to lose its relay" no_handshake "$NODE_B" wg-relay
-    wait_for 60 "the orchestrator to lose node B's tunnel address" unreachable "$tip"
-    wait_for 900 "the orchestrator to see node A offline" node_offline "$a_id"
-    # Node B itself still reaches the orchestrator through the NAT box, so it
-    # stays online, and its VM stays where it is.
-    [ "$(node_status "$b_id")" = 1 ] || die "node B is not online during the relay outage"
-    vm_is "$vm" 3 || die "the tenant VM is not running during the relay outage"
-    [ "$(vm_node "$vm")" = "$b_id" ] || die "the tenant VM was moved during the relay outage"
-
-    say "Check 6: the relay comes back by itself"
-    docker network connect --ip 198.51.100.21 "$NET_INTERNET" "$NODE_A"
-    wait_for 900 "node B's tunnel to handshake again" handshake "$NODE_B" wg-relay
-    wait_for 300 "the orchestrator to reach node B at $tip again" agent_answers "$tip"
-    wait_for 120 "the custom port to answer again" custom_port_answers "$port"
-
-    # A new relay VM: another address, and nothing known of the old one. Port
-    # 5443 is the way of web addresses and custom domains (Caddy goes there).
-    say "Check 7: the relay VM is replaced"
-    local old_relay; old_relay="$(relay_vm)" || die "node A reports no relay VM"
-    docker exec "$NODE_A" virsh destroy "$old_relay" >/dev/null
-    wait_for 1800 "a new relay VM on node A" relay_replaced "$old_relay"
-    wait_for 600 "the orchestrator to reach node B at $tip through the new relay" agent_answers "$tip"
-    wait_for 120 "the custom port to answer through the new relay" custom_port_answers "$port"
-    if from_internet 8080 true; then die "the new relay's API (port 8080) is open to the internet"; fi
-
-    before="$(pushed_commands)"
-    api DELETE "/api/vms/$vm" >/dev/null || die "deleting the tenant VM failed"
-    wait_for 600 "tenant VM $vm to be deleted" vm_is "$vm" 9
-    pushed_more_than "$before" || die "after the outage, node B got no command pushed through the tunnel"
-
-    # Node A freezes as a whole: nothing answers any more and nothing refuses a
-    # connection either, as when a server loses its power.
-    say "Check 8: node C at 198.51.100.22 (public), a second relay"
-    start_node "$NODE_C" lab-node-c "$NET_INTERNET" 198.51.100.22 198.51.100.22
-    start_agent "$NODE_C" lab-node-c
-    wait_for 3000 "lab-node-c to become ready" ready lab-node-c
-    b_uses 198.51.100.21 || die "node B is not on node A's relay"
-
-    say "Check 8: node A's relay goes silent; node B moves to node C's"
-    docker pause "$NODE_A" >/dev/null
-    wait_for 900 "node B's tunnel to go to node C" b_uses 198.51.100.22
-    wait_for 300 "the orchestrator to reach node B through node C" orchestrator_reaches_b
-    wait_for 900 "lab-node-b to be ready again" ready lab-node-b
-
-    say "Check 8: node A comes back; node B stays where it is"
-    docker unpause "$NODE_A" >/dev/null
-    wait_for 900 "lab-node-a to be ready again" ready lab-node-a
-    sleep 120 # eight heartbeats of node B: time enough to move it back by mistake
-    b_uses 198.51.100.22 || die "node B left node C's relay when node A came back"
-    orchestrator_reaches_b || die "the orchestrator lost node B when node A came back"
-
-    # The purpose of the BlockStore: a node dies for good, and its VM comes back
-    # on another node from the blocks that node's store already holds.
-    say "Check 9: a VM on node B with one copy"
-    new_tenant # a fresh sign-in: the first one ends after an hour
-    vm="$(api POST /api/vms "$(jq -n --arg n "$b_id" '{name:"lab-copied-vm", nodeId:$n,
-        spec:{virtualCpuCores:1, memoryBytes:1073741824, diskBytes:10737418240, replicationFactor:1}}')" | jq -r .vmId)"
-    [ -n "$vm" ] && [ "$vm" != null ] || die "the VM with a copy was not created"
-    wait_for 1500 "VM $vm to run" vm_is "$vm" 3
-    wait_for 900 "VM $vm to finish its first boot" vm_settled "$NODE_B" "$vm"
-    local files; files="$(in_vm "$NODE_B" "$vm" "$NOTE_FILES")" || die "noting the files of VM $vm failed"
-    [ "$(head -n 1 <<<"$files")" -gt 1000 ] || die "too few files to compare in VM $vm: $files"
-
-    # A round under way may have read the disk before the file was written, so
-    # only the second new version surely holds it.
-    wait_for 1200 "the first version of the copy" manifest_exists "$vm"
-    local version; version="$(( $(manifest "$vm" m.Version) + 2 ))"
-    wait_for 3600 "a full copy of version $version or later" confirmed_from "$vm" "$version"
-    # Counted and signed by the block store on the VM's node, not by the orchestrator's own count.
-    wait_for 900 "that copy being confirmed by the node's own block store" by_the_stores "$vm"
-
-    say "Check 9: node B is lost for good; the VM is rebuilt on another node"
-    docker kill "$NODE_B" >/dev/null
-    wait_for 900 "the orchestrator to see node B offline" node_offline "$b_id"
-    local blocks; blocks="$(manifest "$vm" 'm.ConfirmedChunkMap.map(c => c[1]).join("\n")' | sort -u)"
-    wait_for 1800 "VM $vm to run on another node" moved_from "$vm" "$b_id"
-    local new="$NODE_A"
-    [ "$(vm_node "$vm")" = "$a_id" ] || new="$NODE_C"
-    wait_for 600 "the rebuilt VM to boot" vm_answers "$new" "$vm"
-
-    say "Check 9: every block and every file is the same"
-    docker exec -i "$new" python3 -c "$(cat "$HERE/check-blocks.py")" "$(blockstore_vm "$new")" <<<"$blocks" \
-        || die "blocks of VM $vm are missing or different"
-    local after; after="$(in_vm "$new" "$vm" "$SAME_FILES")" || true
-    [ "$after" = "$files" ] || die "files of VM $vm changed in the rebuild: $after"
-    say "$(head -n 1 <<<"$files") files are the same"
-
-    say "GO: relay on node A; node B behind CGNAT reachable only through it (tunnel IP $tip); a tenant VM ran there; the tunnel and its custom port survived losing and replacing the relay; when the relay went silent, node B moved to another; a VM of a lost node was rebuilt from its copy, unchanged"
+    A_ID="$(node_id lab-node-a)"; B_ID="$(node_id lab-node-b)"
+    for recipe in "$@"; do "recipe_${recipe//-/_}"; done
+    say "GO: $*"
 }
 
 case "${1:-up}" in
-    up) cmd_up ;;
+    up) shift || true; cmd_up "$@" ;;
     logs) cmd_logs ;;
     down) cmd_down ;;
-    *) die "usage: dev/lab/lab.sh [up|logs|down]" ;;
+    *) die "usage: dev/lab/lab.sh [up [recipe...]|logs|down]" ;;
 esac
