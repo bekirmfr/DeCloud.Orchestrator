@@ -34,7 +34,7 @@ export function EarningsSection({ info, symbol }: { info: DepositInfoResponse; s
   const { data: earnings, isLoading, error } = useEarnings(info);
   // What our books owe this wallet beyond what is in the contract, from nodes and templates alike.
   const { data: year } = useStatistics(api, "earnings", "Month");
-  const notAdded = Math.max(0, (year?.rows ?? []).reduce((sum, r) => sum + r.total - (r.settled ?? 0), 0));
+  const unsettled = Math.max(0, (year?.rows ?? []).reduce((sum, r) => sum + r.total - (r.settled ?? 0), 0));
 
   const [open, setOpen] = useState(false);
 
@@ -61,9 +61,9 @@ export function EarningsSection({ info, symbol }: { info: DepositInfoResponse; s
 
       <div style={line}>
         <div style={{ display: "flex", gap: "var(--space-5)", flexWrap: "wrap" }}>
-          {earnings && <Amount label="Ready to withdraw" value={money(earnings.available)} hint={limited ? `${money(earnings.leftToday)} of it today` : undefined} />}
-          {earnings?.freeAt && <Amount quiet label="24-hour wait" value={money(earnings.waiting)} hint={`ready ${when(earnings.freeAt)}`} />}
-          <Amount quiet label="Pending earnings" value={`${notAdded.toFixed(2)} ${symbol}`} />
+          <Amount quiet label="Unsettled" value={`${unsettled.toFixed(2)} ${symbol}`} />
+          {earnings?.freeAt && <Amount quiet label="Waiting" value={money(earnings.waiting)} hint={`ready ${when(earnings.freeAt)}`} />}
+          {earnings && <Amount label="Ready" value={money(earnings.available)} hint={limited ? `${money(earnings.leftToday)} of it today` : undefined} />}
         </div>
         {earnings && (
           <button className="btn-ghost" disabled={withdrawable(earnings) === 0n} onClick={() => setOpen(true)}>Withdraw earnings</button>
@@ -73,10 +73,10 @@ export function EarningsSection({ info, symbol }: { info: DepositInfoResponse; s
       {earnings && (
         <Details summary="Earnings details" rows={rows}>
           <p style={{ margin: "0 0 var(--space-2)", lineHeight: 1.5 }}>
-            <strong>Pending earnings</strong> are what you have earned from recent usage and are so far only in our books.
-            Once they reach 1 {symbol}, they are added to the payout contract, at most once a day.{" "}
-            In the <strong>24-hour wait</strong> they are in the contract, but not free yet, so that a mistake can still be stopped.{" "}
-            <strong>Ready to withdraw</strong> is yours: take all of it or a part, whenever you like.
+            <strong>Unsettled</strong> is what you have earned from recent usage and is so far only in our books.
+            Once it reaches 1 {symbol}, it is added to the payout contract, at most once a day.{" "}
+            <strong>Waiting</strong> means it is in the contract, for 24 hours, so that a mistake can still be stopped.{" "}
+            <strong>Ready</strong> is yours: withdraw all of it or a part, whenever you like.
           </p>
         </Details>
       )}

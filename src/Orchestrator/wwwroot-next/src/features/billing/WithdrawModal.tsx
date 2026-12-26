@@ -68,7 +68,7 @@ export function WithdrawModal({ info, earnings, symbol, onClose }: {
             </label>
 
             <div style={infoCard}>
-              <StatRow label="Ready to withdraw" value={money(earnings.available)} />
+              <StatRow label="Ready" value={money(earnings.available)} />
               {limited && <StatRow label="Left of today's limit" value={money(earnings.leftToday)} />}
             </div>
 

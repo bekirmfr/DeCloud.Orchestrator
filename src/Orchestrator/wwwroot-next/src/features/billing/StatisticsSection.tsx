@@ -75,7 +75,7 @@ export function StatisticsSection({ api, payoutSymbol, explorerTx }: {
             <div className="stats-note">
               {kind === "spending"
                 ? `Charged in the ${range}`
-                : `Earned in the ${range} after the platform fee, ${formatUsdc(settled)} of it added to the contract`}
+                : `Earned in the ${range} after the platform fee, ${formatUsdc(settled)} of it settled`}
             </div>
           </div>
 
@@ -297,7 +297,7 @@ function Table({ rows, parts, heading, showSettled, symbol }: {
           <tr>
             <th scope="col">{heading}</th>
             <th scope="col">Total ({symbol})</th>
-            {showSettled && <th scope="col">Added</th>}
+            {showSettled && <th scope="col">Settled</th>}
             {parts.map((p) => <th scope="col" key={p.key}>{p.label}</th>)}
           </tr>
         </thead>
