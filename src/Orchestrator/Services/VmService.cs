@@ -632,7 +632,7 @@ public class VmService : IVmService
         {
             VmAction.Start => NodeCommandType.StartVm,
             VmAction.Stop => NodeCommandType.StopVm,
-            VmAction.Restart => NodeCommandType.StopVm,
+            VmAction.Restart => NodeCommandType.RestartVm,
             VmAction.ForceStop => NodeCommandType.StopVm,
             _ => (NodeCommandType?)null
         };

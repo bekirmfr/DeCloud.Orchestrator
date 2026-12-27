@@ -182,7 +182,7 @@ export function VmDetailPage() {
   const vm = data.vm;
   const stopTime = unpaidStopTime(vm.status, vm.billingInfo?.unpaidStopAt);
   const switchingOver = isSwitchingOver(vm.move);
-  const actions = switchingOver ? [] : allowedActions(vm.status, vm.powerState, vm.complianceHold);
+  const actions = switchingOver ? [] : allowedActions(vm.status, vm.complianceHold);
 
   function onAction(a: VmAction) {
     action.mutate({ id, action: a });

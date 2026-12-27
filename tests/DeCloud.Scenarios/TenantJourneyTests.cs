@@ -85,6 +85,41 @@ public sealed class TenantJourneyTests
         await tenant.WaitForVmAsync(vmId, VmStatus.Deleted, VmTimeout);
     }
 
+    [Fact]
+    public async Task A_restarted_vm_reboots_and_never_counts_as_stopped()
+    {
+        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
+        var vmId = await tenant.CreateSmallVmAsync();
+        var before = await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
+        JsonElement onNode = default;
+        await Stack.Eventually("the VM to have booted on its node", VmTimeout, async () =>
+            (onNode = await OnNodeAsync(vmId)).GetProperty("status").GetInt32() == (int)VmStatus.Running);
+        var booted = onNode.GetProperty("startedAt").GetDateTime();
+
+        using var api = tenant.Api();
+        await Tenant.ReadAsync(await api.PostAsJsonAsync($"/api/vms/{vmId}/action", new { action = 2 }), "restart VM"); // VmAction.Restart
+        await Stack.Eventually("the VM to have booted again", VmTimeout, async () =>
+            (onNode = await OnNodeAsync(vmId)).GetProperty("startedAt").GetDateTime() > booted
+            && onNode.GetProperty("status").GetInt32() == (int)VmStatus.Running);
+
+        // Started once, never stopped: a stop would have paused its billing and taken its web address away.
+        var after = (await tenant.GetVmAsync(vmId)).GetProperty("vm");
+        Assert.Equal((int)VmStatus.Running, after.GetProperty("status").GetInt32());
+        Assert.Equal(before.GetProperty("startedAt").GetDateTime(), after.GetProperty("startedAt").GetDateTime());
+        Assert.False(after.TryGetProperty("stoppedAt", out var stopped) && stopped.ValueKind != JsonValueKind.Null,
+            "the restart counted as a stop");
+        await tenant.DeleteVmAsync(vmId);
+    }
+
+    /// <summary>The VM as its own node lists it.</summary>
+    private static async Task<JsonElement> OnNodeAsync(string vmId)
+    {
+        foreach (var container in SimNodes.Containers)
+            if (await SimNodes.CallAsync(container, "GET", $"/api/vms/{vmId}") is { } vm)
+                return JsonDocument.Parse(vm).RootElement.Clone();
+        throw new InvalidOperationException($"no node has VM {vmId}");
+    }
+
     /// <summary>
     /// A node the tenant picks by hand gets the same size check as an automatic
     /// placement, and the tenant is told what doesn't fit.

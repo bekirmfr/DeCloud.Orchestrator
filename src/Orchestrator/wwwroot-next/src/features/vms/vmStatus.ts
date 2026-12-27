@@ -106,15 +106,14 @@ export function vmStatusBadge(status: VmStatus | number, isRecovering = false): 
  * UX-only: which lifecycle actions to SHOW for a VM. The SERVER is the authority
  * — it validates every (action, status) transition and returns INVALID_ACTION /
  * VM_HELD. This just avoids offering obviously-wrong buttons. Mirrors the
- * VmsController.Action validation switch, minus offering Pause when already paused.
+ * VmsController.Action validation switch, minus Pause and Resume: the server has no
+ * node command for them yet.
  * (Delete is a separate endpoint, not an action — handled outside this.)
  *
- * `status` tolerates the numeric wire form; `powerState` is passed as its name —
- * the detail page normalizes it at the boundary (its wire form is grounded there).
+ * `status` tolerates the numeric wire form.
  */
 export function allowedActions(
   status: VmStatus | number,
-  powerState: VmPowerState | number,
   complianceHold: boolean
 ): VmAction[] {
   if (complianceHold) return [];
@@ -123,9 +122,7 @@ export function allowedActions(
   if (s === "Stopped") return ["Start"];
 
   if (s === "Running") {
-    const actions: VmAction[] = ["Stop", "Restart", "ForceStop"];
-    actions.push(normalizePowerState(powerState) === "Paused" ? "Resume" : "Pause");
-    return actions;
+    return ["Stop", "Restart", "ForceStop"];
   }
 
   return [];
