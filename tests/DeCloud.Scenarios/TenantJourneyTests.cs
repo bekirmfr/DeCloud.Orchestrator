@@ -103,9 +103,9 @@ public sealed class TenantJourneyTests
         {
             name = "scenario-too-big",
             nodeId,
-            spec = new { virtualCpuCores = 1, memoryBytes = 16L << 30, diskBytes = 10L << 30 }, // the node has 8 GB
+            spec = new { virtualCpuCores = 1, memoryBytes = 1L << 30, diskBytes = 1L << 40 }, // the node has 120 GB
         });
-        Assert.False(refused.IsSuccessStatusCode, "a 16 GB VM was accepted by a node with 8 GB");
+        Assert.False(refused.IsSuccessStatusCode, "a VM with a 1 TB disk was accepted by a node with 120 GB");
         Assert.Contains("Not enough room on the node", await refused.Content.ReadAsStringAsync());
 
         await tenant.DeleteVmAsync(vmId);
