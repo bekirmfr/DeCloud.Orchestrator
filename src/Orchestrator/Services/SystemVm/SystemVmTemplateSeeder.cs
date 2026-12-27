@@ -398,7 +398,7 @@ public sealed partial class SystemVmTemplateSeeder
 
     /// <summary>
     /// SHA256 of all deployment-affecting fields. Any change to cloud-init,
-    /// variables, artifacts, version, or resource spec produces a different
+    /// variables, artifacts, version, resource spec or image produces a different
     /// hash, which triggers a revision bump in SeedTemplateAsync.
     ///
     /// Fields excluded: Revision (derived), Id (MongoDB), timestamps,
@@ -436,6 +436,8 @@ public sealed partial class SystemVmTemplateSeeder
                 template.RecommendedSpec.DiskBytes,
                 template.RecommendedSpec.QualityTier,
                 template.RecommendedSpec.ComputePointCost,
+                // Without it, nodes keep the old image when only the image changes.
+                template.RecommendedSpec.ImageId,
             },
         };
 
