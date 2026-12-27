@@ -85,12 +85,15 @@ public class BlockchainService : IBlockchainService
 
         return (await transfers.GetAllChangesAsync(filter))
             .Where(t => !t.Log.Removed)
+            .Where(t => !IsSame(t.Event.From, _config.EscrowContractAddress) && !IsSame(t.Event.From, _config.CompanyWalletAddress))
             .OrderBy(t => (long)t.Log.BlockNumber.Value).ThenBy(t => (long)t.Log.LogIndex.Value)
             .Select(t => new UsdcTransfer(
                 t.Log.TransactionHash, (long)t.Log.LogIndex.Value, (long)t.Log.BlockNumber.Value,
                 t.Event.From, Web3.Convert.FromWei(t.Event.Value, 6)))
             .ToList();
     }
+
+    private static bool IsSame(string a, string b) => a.Equals(b, StringComparison.OrdinalIgnoreCase);
 
     // ═══════════════════════════════════════════════════════════════════════════
     // SETTLEMENT TRANSACTIONS

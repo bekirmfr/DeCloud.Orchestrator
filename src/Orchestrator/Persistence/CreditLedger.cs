@@ -51,6 +51,13 @@ public sealed class CreditLedger
         }
     }
 
+    /// <summary>Take out purchases that were recorded for a wallet by mistake. Returns how many.</summary>
+    public async Task<long> RemovePurchasesOfAsync(string wallet)
+    {
+        var lower = wallet.ToLowerInvariant();
+        return (await Entries.DeleteManyAsync(e => e.Wallet == lower && e.Kind == CreditEntryKind.Purchase)).DeletedCount;
+    }
+
     /// <summary>Every time credits were added to the user, newest first.</summary>
     public Task<List<CreditEntry>> GetEntriesAsync(string userId) =>
         Entries.Find(e => e.UserId == userId).SortByDescending(e => e.CreatedAt).ToListAsync();
