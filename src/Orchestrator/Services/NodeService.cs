@@ -1860,6 +1860,15 @@ public class NodeService : INodeService
         affectedVm.ActiveCommandType = null;
         affectedVm.ActiveCommandIssuedAt = null;
 
+        // Go by the command, not by the status: a VM deleted while it was being created may
+        // have been set to Running again by the answer to its creation. What its owner deleted
+        // and the node has deleted is deleted.
+        var isDelete = registration != null
+            ? registration.CommandType == NodeCommandType.DeleteVm
+            : affectedVm.Status == VmStatus.Deleting;
+        if (isDelete && affectedVm.Status != VmStatus.Deleted)
+            affectedVm.Status = VmStatus.Deleting;
+
         // Persist the cleared ActiveCommandId unconditionally. The status-transition
         // branches below may not match (e.g. VM is already Error due to a prior timeout)
         // leaving the field dirty in memory only. Saving here ensures late acks always
@@ -1939,7 +1948,7 @@ public class NodeService : INodeService
             // Route failure transitions through lifecycle manager
             var failLifecycleManager = _serviceProvider.GetRequiredService<IVmLifecycleManager>();
 
-            if (affectedVm.Status == VmStatus.Deleting)
+            if (isDelete)
             {
                 // ====================================================================
                 // RECONCILIATION: If VM doesn't exist on node, treat as success
@@ -2088,7 +2097,7 @@ public class NodeService : INodeService
 
         var lifecycleManager = _serviceProvider.GetRequiredService<IVmLifecycleManager>();
 
-        if (affectedVm.Status == VmStatus.Deleting)
+        if (isDelete)
         {
             _logger.LogInformation(
                 "Deletion confirmed for VM {VmId} - transitioning to Deleted",
