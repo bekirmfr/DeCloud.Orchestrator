@@ -1447,6 +1447,25 @@ public class DataStore
             // images are not updated from this list: a new release is a new ID.
             new VmImage
             {
+                Id = "system-vm-1.2.2",
+                Name = "DeCloud System VM",
+                Description = "Small Linux for system VMs that run a single program (relay, DHT, BlockStore)",
+                OsFamily = "linux",
+                OsName = "decloud",
+                Version = "1.2.2",
+                SizeGb = 2,
+                IsPublic = false,
+                CreatedAt = DateTime.UtcNow,
+                ByArchitecture = new()
+                {
+                    ["amd64"] = new(
+                        "https://github.com/bekirmfr/DeCloud.Builds/releases/download/images%2Fv1.2.2/system-vm-amd64.qcow2",
+                        "5c3691a2d9a3740fb41c575c241b22ef5a4bb9b06f606dca33c504696f9a57b4"),
+                },
+            },
+            // For VMs made before 1.2.2.
+            new VmImage
+            {
                 Id = "system-vm-1.2.1",
                 Name = "DeCloud System VM",
                 Description = "Small Linux for system VMs that run a single program (relay, DHT, BlockStore)",
