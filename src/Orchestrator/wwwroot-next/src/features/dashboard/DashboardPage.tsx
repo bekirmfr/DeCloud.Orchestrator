@@ -97,7 +97,7 @@ export function DashboardPage() {
             <div style={{ display: "grid", gridTemplateColumns: mobile ? "minmax(0, 1fr)" : "1.7fr 1fr", gap: "var(--space-4)", alignItems: "start" }}>
                 {/* ── Running workloads ─────────────────────────────────────────── */}
                 <section className="card">
-                    <CardHead title="Running Virtual Machines" cap={vms ? `${active.length} of ${vms.totalCount}` : undefined} />
+                    <CardHead title="Active virtual machines" cap={vms ? `${active.length} shown of ${vms.totalCount}` : undefined} />
 
                     {isLoading && <p style={{ padding: 18, color: "var(--text-secondary)" }}>Loading…</p>}
                     {error && <p role="alert" style={{ padding: 18, color: "var(--danger)" }}>{(error as AppError)?.message ?? "Couldn't load your workloads."}</p>}

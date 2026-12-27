@@ -134,8 +134,20 @@ export function DomainsModal() {
   const close = () => navigate(`/vms/${id}`);
   const mutationError = (add.error || verify.error || remove.error) as AppError | null;
 
-  async function addDomain() {
+  // An old error must not stay next to a new action's success.
+  const clearErrors = () => {
     setFormError(null);
+    for (const m of [add, verify, remove]) if (m.isError) m.reset();
+  };
+
+  function removeDomain(d: CustomDomain) {
+    if (!window.confirm(`Remove ${d.domain}? The VM can no longer be reached at this address.`)) return;
+    clearErrors();
+    remove.mutate(d.id);
+  }
+
+  async function addDomain() {
+    clearErrors();
     const name = domain.trim().toLowerCase();
     // Light client pre-check for UX; the server is the authority on validity.
     if (!/^([a-z0-9-]+\.)+[a-z]{2,}$/.test(name)) {
@@ -193,8 +205,8 @@ export function DomainsModal() {
                   d={d}
                   verifying={verify.isPending}
                   removing={remove.isPending}
-                  onVerify={() => verify.mutate(d.id)}
-                  onRemove={() => remove.mutate(d.id)}
+                  onVerify={() => { clearErrors(); verify.mutate(d.id); }}
+                  onRemove={() => removeDomain(d)}
                 />
               ))}
             </div>

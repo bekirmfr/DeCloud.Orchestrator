@@ -585,8 +585,14 @@ public class UserService : IUserService
         if (string.IsNullOrWhiteSpace(publicKey))
             return false;
 
-        var validPrefixes = new[] { "ssh-rsa", "ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521" };
-        return validPrefixes.Any(prefix => publicKey.TrimStart().StartsWith(prefix));
+        // The sk- types are keys on a security key (FIDO2).
+        var validTypes = new[]
+        {
+            "ssh-rsa", "ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
+            "sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com"
+        };
+        var parts = publicKey.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length >= 2 && validTypes.Contains(parts[0]);
     }
 
     /// <summary>

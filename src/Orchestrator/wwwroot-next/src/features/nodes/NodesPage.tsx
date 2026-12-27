@@ -136,7 +136,8 @@ function NodeSearch() {
 
 export function NodesPage() {
     const { session } = useAuth();
-    const wallet = session.kind === "authenticated" ? session.address : undefined;
+    // "uncertain" is a login that can't be checked right now, not a missing one.
+    const wallet = session.kind === "authenticated" || session.kind === "uncertain" ? session.address : undefined;
     const [params, setParams] = useSearchParams();
     const tab: "mine" | "search" = params.get("tab") === "mine" ? "mine" : "search";
     const setTab = (t: "mine" | "search") => {

@@ -308,10 +308,7 @@
                     <strong>This form is not a formal DMCA notice.</strong> A takedown notice under
                     17 U.S.C. §512(c)(3) has to identify you, identify the work, and include statements
                     made under penalty of perjury — which an anonymous form can't carry. Send a formal
-                    notice to our designated agent: <span class="mono" id="dmca-agent">
-                        (agent contact —
-                        see the DMCA page)
-                    </span>.
+                    notice to our designated agent instead. The agent's contact is not published yet.
                     <br><br>
                     You can still report it here and we'll look at it on its merits, but only a valid
                     notice starts the DMCA process.
@@ -470,7 +467,7 @@
                     if (res.status === 429)
                         return fail('Too many reports from your connection just now. Wait a minute and try again — nothing was lost, your text is still here.');
                     if (res.status === 400)
-                        return fail(data.message || data.error || 'Something in the form was not accepted. Check the fields and try again.');
+                        return fail((data.error && data.error.message) || 'Something in the form was not accepted. Check the fields and try again.');
                     if (!res.ok || json.success === false)
                         return fail('We could not save your report, so it has not been recorded. Please try again in a moment.');
 

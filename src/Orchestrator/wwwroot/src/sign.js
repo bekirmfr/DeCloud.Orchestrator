@@ -5,6 +5,7 @@ import { createAppKit } from '@reown/appkit';
 import { EthersAdapter } from '@reown/appkit-adapter-ethers';
 import { mainnet, polygon, polygonAmoy, arbitrum, sepolia } from '@reown/appkit/networks';
 import { BrowserProvider } from 'ethers';
+import { readDeclaration, sameWallet } from './nodeDeclaration.js';
 
 // ============================================
 // CONFIGURATION
@@ -29,35 +30,34 @@ let ethersSigner = null;
 let connectedAddress = null;
 let appKitUnsubscribers = [];
 
-// Parse URL parameters
-const params = new URLSearchParams(window.location.search);
-const messageB64 = params.get('message');
-const nodeId = params.get('nodeId');
-const expectedWallet = params.get('wallet');
-const hardware = params.get('hardware');
+const CONNECT_LABEL = 'Connect Wallet & Sign';
+const CHANGE_LABEL = 'Change wallet';
 
-let message = '';
+// The node declaration from the link; null when the link holds anything else.
+const declaration = readDeclaration(window.location.search);
 
 // ============================================
 // INITIALIZATION
 // ============================================
 
 document.addEventListener('DOMContentLoaded', async () => {
-    // Parse message from URL
-    if (messageB64) {
-        try {
-            message = atob(messageB64);
-        } catch (e) {
-            showError('Invalid message parameter');
-            return;
-        }
+    // Earlier versions of this page kept the last signature in the browser.
+    localStorage.removeItem('lastSignature');
+    localStorage.removeItem('lastSignatureTime');
+
+    // SECURITY: anyone can make a link to this page. Without a node declaration
+    // there is nothing to sign, so no wallet is connected either.
+    if (!declaration) {
+        document.getElementById('content').style.display = 'none';
+        showError('This link does not hold a node registration, so there is nothing to sign here. ' +
+            'Run "decloud register" on your node and open the link it shows.');
+        return;
     }
 
-    // Display node information
-    document.getElementById('nodeId').textContent = nodeId || 'Unknown';
-    document.getElementById('expectedWallet').textContent = expectedWallet || 'Any';
-    document.getElementById('hardware').textContent = hardware || 'Unknown';
-    document.getElementById('messageText').textContent = message;
+    document.getElementById('machineId').textContent = declaration.machineId;
+    document.getElementById('expectedWallet').textContent = declaration.wallet;
+    document.getElementById('location').textContent = `${declaration.country}, ${declaration.region}`;
+    document.getElementById('messageText').textContent = declaration.message;
 
     // Setup event listeners
     document.getElementById('connectButton').addEventListener('click', connectWallet);
@@ -201,7 +201,7 @@ async function connectWallet() {
             // Check if user closed modal without connecting
             setTimeout(() => {
                 const currentAddress = appKitModal.getAddress();
-                if (!currentAddress) {
+                if (!sameWallet(currentAddress, declaration.wallet)) {
                     resetConnectButton(btn);
                     showLoading(false);
                 }
@@ -260,15 +260,16 @@ async function signMessage() {
             throw new Error('Wallet not connected');
         }
 
-        if (!message) {
-            throw new Error('No message to sign');
+        // SECURITY: ask the wallet itself, it may have changed since it connected
+        if (!sameWallet(await ethersSigner.getAddress(), declaration.wallet)) {
+            throw new Error('this is not the wallet the node is registered for');
         }
 
         showLoading(true);
         hideError();
 
         // SECURITY: Sign the message
-        const signature = await ethersSigner.signMessage(message);
+        const signature = await ethersSigner.signMessage(declaration.message);
 
         // SECURITY: Validate signature format
         if (!signature || !signature.match(/^0x[a-fA-F0-9]{130}$/)) {
@@ -280,10 +281,6 @@ async function signMessage() {
         document.getElementById('signatureResult').style.display = 'block';
         document.getElementById('walletConnected').style.display = 'none';
         showLoading(false);
-
-        // Store in localStorage for reference
-        localStorage.setItem('lastSignature', signature);
-        localStorage.setItem('lastSignatureTime', new Date().toISOString());
 
         console.log('[Sign] Signature generated successfully');
 
@@ -328,17 +325,21 @@ function copySignature() {
 // ============================================
 
 function showWalletConnected(address) {
+    const matches = sameWallet(address, declaration.wallet);
+    const connectButton = document.getElementById('connectButton');
+
     document.getElementById('connectedWallet').textContent = address;
-    document.getElementById('walletSelection').style.display = 'none';
     document.getElementById('walletConnected').style.display = 'block';
+    document.getElementById('signButton').style.display = matches ? '' : 'none';
+    document.getElementById('walletSelection').style.display = matches ? 'none' : 'block';
+    connectButton.disabled = false;
+    connectButton.textContent = matches ? CONNECT_LABEL : CHANGE_LABEL;
     showLoading(false);
 
-    // Check if wallet matches expected
-    if (expectedWallet && expectedWallet.toLowerCase() !== address.toLowerCase()) {
-        showError(
-            `⚠️ Warning: Connected wallet (${address}) does not match expected wallet (${expectedWallet})`,
-            false
-        );
+    if (matches) {
+        hideError();
+    } else {
+        showError(`This is not the wallet the node is registered for. Switch to ${declaration.wallet} to sign.`);
     }
 }
 
@@ -346,10 +347,10 @@ function showLoading(show) {
     document.getElementById('loading').style.display = show ? 'block' : 'none';
 }
 
-function showError(msg, hideLoading = true) {
+function showError(msg) {
     document.getElementById('error').textContent = msg;
     document.getElementById('error').style.display = 'block';
-    if (hideLoading) showLoading(false);
+    showLoading(false);
 }
 
 function hideError() {
@@ -358,7 +359,7 @@ function hideError() {
 
 function resetConnectButton(btn) {
     btn.disabled = false;
-    btn.innerHTML = 'Connect Wallet & Sign';
+    btn.textContent = connectedAddress ? CHANGE_LABEL : CONNECT_LABEL;
 }
 
 function updateLoadingProgress(percent) {

@@ -20,7 +20,7 @@ export type ValidationResult = { ok: true } | { ok: false; field: "name" | "publ
 export function validateSshKey(input: AddKeyInput): ValidationResult {
   if (!input.name.trim()) return { ok: false, field: "name", message: "Name is required" };
   const pk = input.publicKey.trim();
-  if (!/^(ssh-ed25519|ssh-rsa|ecdsa-sha2-\S+)\s+\S+/.test(pk)) {
+  if (!/^(ssh-ed25519|ssh-rsa|ecdsa-sha2-\S+|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)\s+\S+/.test(pk)) {
     return { ok: false, field: "publicKey", message: "That doesn't look like a valid public key" };
   }
   return { ok: true };

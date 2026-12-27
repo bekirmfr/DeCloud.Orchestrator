@@ -77,22 +77,25 @@
         <div id="content">
             <div class="status">
                 <div class="status-item">
-                    <span class="status-label">Node ID:</span>
-                    <span class="status-value" id="nodeId">-</span>
+                    <span class="status-label">Machine ID:</span>
+                    <span class="status-value" id="machineId">-</span>
                 </div>
                 <div class="status-item">
-                    <span class="status-label">Expected Wallet:</span>
+                    <span class="status-label">Wallet:</span>
                     <span class="status-value" id="expectedWallet">-</span>
                 </div>
                 <div class="status-item">
-                    <span class="status-label">Hardware:</span>
-                    <span class="status-value" id="hardware">-</span>
+                    <span class="status-label">Location:</span>
+                    <span class="status-value" id="location">-</span>
                 </div>
             </div>
 
             <div class="warning">
                 <h4>No funds are moved</h4>
-                <p>This signature only proves that you own the wallet.</p>
+                <p>
+                    The signature registers this machine under your wallet and accepts the Terms of Service.
+                    Sign only if you just ran <code>decloud register</code> yourself and it shows the same machine ID.
+                </p>
             </div>
 
             <div id="messagePreview">

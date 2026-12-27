@@ -57,6 +57,22 @@ public sealed class TenantJourneyTests
     }
 
     [Fact]
+    public async Task Ssh_keys_on_a_security_key_are_accepted_and_unknown_types_refused()
+    {
+        var tenant = new Tenant(_stack);
+        await tenant.SignInAsync();
+        using var api = tenant.Api();
+
+        async Task<bool> Add(string publicKey) =>
+            (await api.PostAsJsonAsync("/api/user/me/ssh-keys", new { name = "key", publicKey })).IsSuccessStatusCode;
+
+        Assert.True(await Add("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA laptop"));
+        Assert.True(await Add("sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5 token"));
+        Assert.False(await Add("sk-ssh-ed25519@example.com AAAAGnNrLXNzaC1lZDI1NTE5 token"));
+        Assert.False(await Add("ssh-ed25519"));
+    }
+
+    [Fact]
     public async Task Vm_is_scheduled_runs_and_is_deleted()
     {
         var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);

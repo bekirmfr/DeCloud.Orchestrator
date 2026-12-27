@@ -18,4 +18,10 @@ describe("validateSshKey (pure)", () => {
     expect(validateSshKey({ name: "a", publicKey: "ssh-rsa AAAAB3Nza..." }).ok).toBe(true);
     expect(validateSshKey({ name: "b", publicKey: "ecdsa-sha2-nistp256 AAAAE2Vj..." }).ok).toBe(true);
   });
+
+  it("accepts keys on a security key, but only the whole type name", () => {
+    expect(validateSshKey({ name: "a", publicKey: "sk-ssh-ed25519@openssh.com AAAAGnNr..." }).ok).toBe(true);
+    expect(validateSshKey({ name: "a", publicKey: "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNr..." }).ok).toBe(true);
+    expect(validateSshKey({ name: "a", publicKey: "sk-ssh-ed25519@evil.com AAAAGnNr..." }).ok).toBe(false);
+  });
 });

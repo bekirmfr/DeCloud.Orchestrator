@@ -27,12 +27,12 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
-async function open(server: () => Promise<unknown>, known: unknown, amount = "1") {
+async function open(server: () => Promise<unknown>, known: unknown, amount = "1", onClose = () => {}) {
   api.mockImplementation((path: string) => path === "/api/payment/deposit-info" ? server() : Promise.reject(new Error("unused")));
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   qc.setQueryData(["deposit-info"], known);
   await act(async () => {
-    root.render(<QueryClientProvider client={qc}><DepositModal onClose={() => {}} /></QueryClientProvider>);
+    root.render(<QueryClientProvider client={qc}><DepositModal onClose={onClose} /></QueryClientProvider>);
   });
   const input = host.querySelector("input")!;
   await act(async () => {
@@ -73,4 +73,20 @@ it("does not sell less than the smallest purchase, and says so", async () => {
   const button = await open(async () => ({ ...settings, companyWalletAddress: COMPANY }), settings, "0.5");
   expect(button.disabled).toBe(true);
   expect(host.textContent).toContain("The smallest purchase is 1 credit.");
+});
+
+it("closes on Escape, but not while a payment is running", async () => {
+  const onClose = vi.fn();
+  const button = await open(async () => ({ ...settings, companyWalletAddress: COMPANY }), settings, "5", onClose);
+  const escape = () => act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+
+  let paid = (_: { txHash: string }) => {};
+  buyCredits.mockImplementationOnce(() => new Promise((r) => { paid = r; }));
+  await act(async () => { button.click(); });
+  await escape();
+  expect(onClose).not.toHaveBeenCalled();
+
+  await act(async () => { paid({ txHash: "0xabc" }); });
+  await escape();
+  expect(onClose).toHaveBeenCalledOnce();
 });

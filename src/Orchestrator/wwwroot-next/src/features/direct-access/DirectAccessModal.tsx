@@ -132,8 +132,21 @@ export function DirectAccessModal() {
   const mutationError =
     (allocate.error || quickAdd.error || remove.error) as AppError | null;
 
-  async function openCustomPort() {
+  // An old error must not stay next to a new action's success.
+  const clearErrors = () => {
     setFormError(null);
+    for (const m of [allocate, quickAdd, remove]) if (m.isError) m.reset();
+  };
+
+  function removePort(m: PortMappingInfo) {
+    const name = m.label ? `${m.label} (port ${m.vmPort})` : `port ${m.vmPort}`;
+    if (!window.confirm(`Close ${name}? It can no longer be reached from the internet.`)) return;
+    clearErrors();
+    remove.mutate(m.vmPort);
+  }
+
+  async function openCustomPort() {
+    clearErrors();
     const port = Number(vmPort);
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       setFormError("Enter a port between 1 and 65535.");
@@ -195,7 +208,7 @@ export function DirectAccessModal() {
                   key={m.id}
                   m={m}
                   removing={remove.isPending}
-                  onRemove={() => remove.mutate(m.vmPort)}
+                  onRemove={() => removePort(m)}
                 />
               ))}
             </div>
@@ -215,7 +228,7 @@ export function DirectAccessModal() {
                     className="btn-ghost"
                     style={{ padding: "4px 10px", fontSize: 12 }}
                     title={`${s.label} · port ${s.port} · ${normalizeProtocol(s.protocol)}`}
-                    onClick={() => quickAdd.mutate(s.name)}
+                    onClick={() => { clearErrors(); quickAdd.mutate(s.name); }}
                     disabled={busy}
                   >
                     <span aria-hidden style={{ marginRight: 4 }}>{SERVICE_ICON[s.name] ?? ""}</span>

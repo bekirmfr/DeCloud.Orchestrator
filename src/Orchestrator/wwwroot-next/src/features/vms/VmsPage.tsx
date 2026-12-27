@@ -80,12 +80,13 @@ export function VmsPage() {
   const { data, isLoading, error, isPlaceholderData } = useVms(api, page);
 
   const totalPages = data ? Math.max(1, Math.ceil(data.totalCount / VMS_PAGE_SIZE)) : 1;
+  // The last VM of the last page is gone: show the page before it.
+  if (data && !isPlaceholderData && page > totalPages) setPage(totalPages);
 
   return (
     <section>
       <header style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 20 }}>
         <h1 style={{ fontFamily: "var(--font-display)", fontWeight: 600 }}>Virtual Machines</h1>
-        {/* TODO (step 2): <Link className="btn-primary" to="/deploy">Deploy</Link> */}
       </header>
 
       {isLoading && <p style={{ color: "var(--text-secondary)" }}>Loading…</p>}
@@ -96,9 +97,9 @@ export function VmsPage() {
         </p>
       )}
 
-      {!isLoading && !error && data && data.items.length === 0 && (
+      {!isLoading && !error && data && data.totalCount === 0 && (
         <p style={{ color: "var(--text-secondary)" }}>
-          No virtual machines yet. Deploy one to get started.
+          No virtual machines yet. <Link to="/deploy" style={{ color: "var(--text-accent)" }}>Deploy one</Link> to get started.
         </p>
       )}
 
