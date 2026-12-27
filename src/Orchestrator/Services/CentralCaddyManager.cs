@@ -226,8 +226,8 @@ public class CentralCaddyManager : ICentralCaddyManager
     private const string RoutesBasePath = "/config/apps/http/servers/central_ingress/routes";
 
     /// <summary>
-    /// Insert or replace a route by @id. Tries PUT first (replace existing);
-    /// on 404 falls back to POST at index 1 (insert new).
+    /// Insert or replace a route by @id. Tries PATCH first (replace existing);
+    /// on 404 inserts it before the catch-all.
     ///
     /// Used by AddVmRouteAsync, UpdateVmRouteAsync, AddCustomDomainRouteAsync —
     /// callers don't need to know whether the route already exists.
@@ -237,21 +237,22 @@ public class CentralCaddyManager : ICentralCaddyManager
     {
         var json = JsonSerializer.Serialize(routeConfig, JsonOptions);
 
-        // PUT /id/{atId} — atomic replace if exists
-        using (var putContent = new StringContent(json, Encoding.UTF8, "application/json"))
+        // PATCH replaces. PUT would insert a second route with this id next to the first one,
+        // so the address of a VM that moved could still lead to its old node.
+        using (var patchContent = new StringContent(json, Encoding.UTF8, "application/json"))
         {
-            var putResp = await _httpClient.PutAsync($"/id/{atId}", putContent, ct);
-            if (putResp.IsSuccessStatusCode)
+            var patchResp = await _httpClient.PatchAsync($"/id/{atId}", patchContent, ct);
+            if (patchResp.IsSuccessStatusCode)
             {
                 _logger.LogInformation("✓ Route updated: {AtId}", atId);
                 return true;
             }
 
-            if (putResp.StatusCode != System.Net.HttpStatusCode.NotFound)
+            if (patchResp.StatusCode != System.Net.HttpStatusCode.NotFound)
             {
-                var err = await putResp.Content.ReadAsStringAsync(ct);
-                _logger.LogError("Caddy PUT /id/{AtId} failed: {Status} {Error}",
-                    atId, putResp.StatusCode, err);
+                var err = await patchResp.Content.ReadAsStringAsync(ct);
+                _logger.LogError("Caddy PATCH /id/{AtId} failed: {Status} {Error}",
+                    atId, patchResp.StatusCode, err);
                 return false;
             }
         }
