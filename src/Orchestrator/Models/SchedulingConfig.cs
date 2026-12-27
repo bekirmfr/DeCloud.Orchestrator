@@ -100,7 +100,7 @@ public class SchedulingConfig
     /// 
     /// What's excluded (not needed by agents):
     /// - Full tier configurations (Standard, Balanced, Guaranteed)
-    /// - Scheduling limits (MaxUtilization, MinFreeMem, MaxLoad)
+    /// - Scheduling limits (MaxUtilization, MaxLoad)
     /// - Scoring weights (Capacity, Load, Reputation, Locality)
     /// - Price multipliers
     /// - Descriptions and target use cases
@@ -114,6 +114,7 @@ public class SchedulingConfig
             BaselineOvercommitRatio = BaselineOvercommitRatio,
             MaxPerformanceMultiplier = MaxPerformanceMultiplier,
             Tiers = Tiers,
+            MinFreeMemoryMb = Limits.MinFreeMemoryMb,
             UpdatedAt = UpdatedAt
         };
     }

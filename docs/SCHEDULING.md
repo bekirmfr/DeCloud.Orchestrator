@@ -331,10 +331,13 @@ ApplyHardFiltersAsync(node, spec, tierConfig, config, ct)
   │     Passes if LatestMetrics or LoadAverage is null (no signal to reject on).
   │     Source: node telemetry
   │
-  ├── FILTER 7: Free memory
-  │     (node.TotalResources.Memory - node.ReservedResources.Memory) / 1MiB
-  │       >= config.Limits.MinFreeMemoryMb?
-  │     Source: node-side
+  ├── FILTER 7: Memory that is really free on the machine
+  │     node.LatestMetrics.HostFreeMemoryBytes
+  │       >= spec.MemoryBytes + config.Limits.MinFreeMemoryMb?
+  │     Counts every program on the host, not only VMs. A node that doesn't
+  │     report it gets no new VMs. The node repeats the check, and the same for
+  │     disk space, right before it creates the VM, and refuses with "NO_ROOM: ...".
+  │     Source: node telemetry
   │
   ├── FILTER 8: Obligations active
   │     All node.SystemVmObligations have Status == Active?
