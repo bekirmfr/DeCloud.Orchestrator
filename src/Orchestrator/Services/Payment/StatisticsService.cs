@@ -84,24 +84,18 @@ public sealed class StatisticsService
             .ToList();
     }
 
-    /// <summary>The transactions that took money from a tenant's deposit, newest first. The full price, platform fee included.</summary>
-    public async Task<List<TransactionRow>> GetSpendingTransactionsAsync(string userId, DateTime from) =>
-        (await _ledger.GetUserTransactionsAsync(userId, from))
-            .Select(t => ToRow(t, _ => 1m))
-            .ToList();
-
-    /// <summary>The transactions that paid a wallet, newest first. After the platform fee.</summary>
+    /// <summary>The transactions that added earnings for a wallet, newest first. After the platform fee.</summary>
     public async Task<List<TransactionRow>> GetEarningsTransactionsAsync(string wallet, DateTime from)
     {
         var nodes = await GetNodesOfAsync(wallet);
         return (await _ledger.GetPayeeTransactionsAsync(Spellings(wallet), nodes.Keys, from))
-            .Select(t => ToRow(t, k => ShareOf(k.NodeShare, k.Cost)))
+            .Select(ToRow)
             .ToList();
     }
 
-    /// <param name="share">The part of a kind's cost that the reader paid or received.</param>
-    private static TransactionRow ToRow(TransactionTotal transaction, Func<KindTotal, decimal> share)
+    private static TransactionRow ToRow(TransactionTotal transaction)
     {
+        static decimal Share(KindTotal k) => ShareOf(k.NodeShare, k.Cost);
         var fees = transaction.Kinds.Where(k => k.Kind == UsageKind.TemplateFee).ToList();
         var usage = transaction.Kinds.Except(fees).ToList();
         return new TransactionRow
@@ -109,11 +103,11 @@ public sealed class StatisticsService
             TxHash = transaction.TxHash,
             SentAt = transaction.SentAt,
             LastChargeAt = transaction.LastChargeAt,
-            Total = transaction.Kinds.Sum(k => k.Cost * share(k)),
+            Total = transaction.Kinds.Sum(k => k.Cost * Share(k)),
             PlatformFee = transaction.Kinds.Sum(k => k.Cost - k.NodeShare),
-            Resources = Add(usage.Select(k => k.Split.Times(share(k)))),
-            TemplateFees = fees.Sum(k => k.Cost * share(k)),
-            Unspecified = usage.Sum(k => (k.Cost - k.Split.Total) * share(k))
+            Resources = Add(usage.Select(k => k.Split.Times(Share(k)))),
+            TemplateFees = fees.Sum(k => k.Cost * Share(k)),
+            Unspecified = usage.Sum(k => (k.Cost - k.Split.Total) * Share(k))
         };
     }
 

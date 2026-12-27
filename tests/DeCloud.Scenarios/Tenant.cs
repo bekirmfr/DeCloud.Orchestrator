@@ -321,12 +321,16 @@ public sealed class Tenant
         return body.GetProperty("data").EnumerateArray().ToList();
     }
 
-    /// <summary>The on-chain transactions behind "spending" or "earnings", newest first.</summary>
-    public async Task<List<JsonElement>> GetTransactionsAsync(string what)
+    /// <summary>The on-chain transactions that added this wallet's earnings, newest first.</summary>
+    public Task<List<JsonElement>> GetEarningsTransactionsAsync() => GetPaymentListAsync("earnings/transactions");
+
+    /// <summary>Every time credits were added, newest first.</summary>
+    public Task<List<JsonElement>> GetPurchasesAsync() => GetPaymentListAsync("purchases");
+
+    private async Task<List<JsonElement>> GetPaymentListAsync(string what)
     {
         using var api = Api();
-        var body = await ReadAsync(
-            await api.GetAsync($"/api/payment/{what}/transactions"), $"{what} transactions");
+        var body = await ReadAsync(await api.GetAsync($"/api/payment/{what}"), what);
         return body.GetProperty("data").EnumerateArray().ToList();
     }
 

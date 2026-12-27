@@ -5,7 +5,8 @@ import type { DepositInfoResponse } from "./useBalance";
 // moves a user's funds.
 //
 //   • Buying credits is a plain USDC transfer to the company wallet.
-//   • Earnings (node and template revenue) are withdrawn from the escrow contract.
+//   • Earnings (node and template revenue) are withdrawn from the payout contract,
+//     which takes the USDC from the company wallet.
 //
 // SAFETY:
 //   • minimum amount, USDC balance, real decimals.
@@ -19,12 +20,11 @@ const USDC_ABI = [
   "function balanceOf(address account) view returns (uint256)",
   "function decimals() view returns (uint8)",
 ];
-const ESCROW_ABI = [
-  "function nodePendingPayouts(address) view returns (uint256)",
-  "function nodeWithdraw(uint256 amount)",
-  "function owner() view returns (address)",
-  "function platformFees() view returns (uint256)",
-  "function withdrawPlatformFees(address to, uint256 amount)",
+const PAYOUT_ABI = [
+  "function earningsOf(address payee) view returns (uint256 earned, uint256 withdrawn, uint256 available, uint256 waiting, uint256 freeAt)",
+  "function leftToday() view returns (uint256)",
+  "function dailyLimit() view returns (uint256)",
+  "function withdraw(uint256 amount)",
 ];
 
 export interface TxProgress {
@@ -41,26 +41,25 @@ interface UsdcContract {
   balanceOf(account: string): Promise<bigint>;
   decimals(): Promise<bigint>;
 }
-interface EscrowContract {
-  nodePendingPayouts(addr: string): Promise<bigint>;
-  nodeWithdraw(amount: bigint | number, overrides?: Overrides): Promise<ContractTx>;
-  owner(): Promise<string>;
-  platformFees(): Promise<bigint>;
-  withdrawPlatformFees(to: string, amount: bigint, overrides?: Overrides): Promise<ContractTx>;
+interface PayoutContract {
+  earningsOf(payee: string): Promise<[bigint, bigint, bigint, bigint, bigint]>;
+  leftToday(): Promise<bigint>;
+  dailyLimit(): Promise<bigint>;
+  withdraw(amount: bigint, overrides?: Overrides): Promise<ContractTx>;
 }
 
-function contracts(signer: Signer, config: DepositInfoResponse): { usdc: UsdcContract; escrow: EscrowContract } {
-  return {
-    usdc: new Contract(config.usdcTokenAddress, USDC_ABI, signer) as unknown as UsdcContract,
-    escrow: new Contract(config.escrowContractAddress, ESCROW_ABI, signer) as unknown as EscrowContract,
-  };
-}
+const usdcContract = (signer: Signer, config: DepositInfoResponse) =>
+  new Contract(config.usdcTokenAddress, USDC_ABI, signer) as unknown as UsdcContract;
+const payoutContract = (signer: Signer, config: DepositInfoResponse) =>
+  new Contract(config.payoutContractAddress, PAYOUT_ABI, signer) as unknown as PayoutContract;
+
+export class WrongNetwork extends Error {}
 
 /** Fail closed on the wrong network — the user switches in their wallet. */
 async function assertNetwork(signer: Signer, config: DepositInfoResponse): Promise<void> {
   const net = await signer.provider!.getNetwork();
   if (net.chainId.toString() !== String(config.chainId)) {
-    throw new Error(`Wrong network — switch your wallet to ${config.chainName} (chain ${config.chainId}) and retry.`);
+    throw new WrongNetwork(`Your wallet is on another network. Switch it to ${config.chainName} and try again.`);
   }
 }
 
@@ -97,7 +96,7 @@ export async function buyCredits(
 ): Promise<{ txHash: string }> {
   // Fail closed: without a company wallet there is nowhere safe to send money.
   if (!config.companyWalletAddress) throw new Error("Credits cannot be bought right now.");
-  const { usdc } = contracts(signer, config);
+  const usdc = usdcContract(signer, config);
 
   onProgress({ message: "Checking network…" });
   await assertNetwork(signer, config);
@@ -125,60 +124,81 @@ export async function buyCredits(
   return { txHash: tx.hash };
 }
 
-/** Withdraw earned payouts (node/template revenue). 0 = full balance (v3 contract). */
+/** What a supplier's wallet earned, as the payout contract counts it. Amounts in the token's smallest unit. */
+export interface PayoutEarnings {
+  earned: bigint;
+  withdrawn: bigint;
+  /** Can be withdrawn now, as far as today's limit allows. */
+  available: bigint;
+  /** Added less than 24 hours ago. */
+  waiting: bigint;
+  /** When the waiting part can be withdrawn; null when nothing waits. */
+  freeAt: Date | null;
+  /** What all suppliers together can still withdraw today (UTC). */
+  leftToday: bigint;
+  dailyLimit: bigint;
+}
+export type Earnings = PayoutEarnings & { decimals: number };
+export async function readEarnings(signer: Signer, config: DepositInfoResponse): Promise<Earnings> {
+  await assertNetwork(signer, config);
+  const [payouts, decimals] = await Promise.all([
+    readPayouts(payoutContract(signer, config), await signer.getAddress()),
+    usdcContract(signer, config).decimals(),
+  ]);
+  return { ...payouts, decimals: Number(decimals) };
+}
+
+async function readPayouts(contract: PayoutContract, payee: string): Promise<PayoutEarnings> {
+  const [[earned, withdrawn, available, waiting, freeAt], leftToday, dailyLimit] = await Promise.all([
+    contract.earningsOf(payee), contract.leftToday(), contract.dailyLimit(),
+  ]);
+  return {
+    earned, withdrawn, available, waiting, leftToday, dailyLimit,
+    freeAt: freeAt === 0n ? null : new Date(Number(freeAt) * 1000),
+  };
+}
+
+/** The most one withdrawal can take now. */
+export const withdrawable = (e: PayoutEarnings): bigint => (e.available < e.leftToday ? e.available : e.leftToday);
+
+/** A typed amount in the token's smallest unit, or null when it isn't a plain positive amount. */
+export function toUnits(amount: string, decimals: number): bigint | null {
+  if (!/^(\d+\.?\d*|\.\d+)$/.test(amount)) return null;
+  try {
+    const units = parseUnits(amount, decimals);
+    return units > 0n ? units : null;
+  } catch { return null; } // more decimals than the token has
+}
+
+/** Withdraw earnings from the payout contract: all of them or a part. */
 export async function withdrawEarnings(
   signer: Signer,
   config: DepositInfoResponse,
+  amount: bigint,
   onProgress: (p: TxProgress) => void = () => {},
 ): Promise<{ txHash: string }> {
-  const { escrow } = contracts(signer, config);
+  const contract = payoutContract(signer, config);
   await assertNetwork(signer, config);
+
+  // The limit is shared, so it can have shrunk since the page was drawn.
+  const now = await readPayouts(contract, await signer.getAddress());
+  if (amount > withdrawable(now)) {
+    throw new Error(amount > now.available
+      ? "You don't have that much to withdraw anymore. Close this window and look again."
+      : "Others have used today's limit in the meantime. Take less, or come back tomorrow.");
+  }
   const gas = await gasOverrides(signer);
-  onProgress({ message: "Withdraw earnings — confirm in your wallet." });
-  const tx = await escrow.nodeWithdraw(0, gas);
-  onProgress({ message: "Waiting for confirmation…", txHash: tx.hash });
-  await tx.wait();
-  onProgress({ message: "Withdrawal confirmed.", txHash: tx.hash });
-  return { txHash: tx.hash };
-}
-
-/** Platform fees held by the escrow, or null when this wallet is not its owner.
- *  Only decides what to show; the contract itself refuses anyone else. */
-export async function readPlatformFees(signer: Signer, config: DepositInfoResponse): Promise<number | null> {
-  const { usdc, escrow } = contracts(signer, config);
-  const [owner, me] = await Promise.all([escrow.owner(), signer.getAddress()]);
-  if (getAddress(owner) !== getAddress(me)) return null;
-  return Number(formatUnits(await escrow.platformFees(), Number(await usdc.decimals())));
-}
-
-/** Withdraw all platform fees to the owner's wallet. This call has no "0 = all",
- *  so it sends the exact amount; fees can only grow before it is mined. */
-export async function withdrawPlatformFees(
-  signer: Signer,
-  config: DepositInfoResponse,
-  onProgress: (p: TxProgress) => void = () => {},
-): Promise<{ txHash: string }> {
-  const { escrow } = contracts(signer, config);
-  await assertNetwork(signer, config);
-  const amount = await escrow.platformFees();
-  if (amount === 0n) throw new Error("There are no platform fees to withdraw.");
-  const gas = await gasOverrides(signer);
-  onProgress({ message: "Withdraw platform fees — confirm in your wallet." });
-  const tx = await escrow.withdrawPlatformFees(await signer.getAddress(), amount, gas);
-  onProgress({ message: "Waiting for confirmation…", txHash: tx.hash });
-  await tx.wait();
-  return { txHash: tx.hash };
-}
-
-/** On-chain read for display: earnings that can be withdrawn, in USDC units. */
-export async function readOnChain(
-  signer: Signer,
-  config: DepositInfoResponse,
-): Promise<{ pendingPayout: number }> {
-  const { usdc, escrow } = contracts(signer, config);
-  const addr = await signer.getAddress();
-  const decimals = Number(await usdc.decimals());
-  return { pendingPayout: Number(formatUnits(await escrow.nodePendingPayouts(addr), decimals)) };
+  onProgress({ message: "Withdraw earnings: confirm in your wallet." });
+  try {
+    const tx = await contract.withdraw(amount, gas);
+    onProgress({ message: "Waiting for confirmation…", txHash: tx.hash });
+    await tx.wait();
+    return { txHash: tx.hash };
+  } catch (e) {
+    // The amount was right a moment ago, so what is left is a company wallet without enough USDC.
+    if ((e as { code?: unknown })?.code !== "CALL_EXCEPTION") throw e;
+    throw new Error("The payout did not go through, probably because the company wallet has to be refilled. Your earnings are still there. Please try again later.");
+  }
 }
 
 /** The connected wallet's own USDC, which credits can be bought with. */
@@ -186,7 +206,7 @@ export async function readWalletUsdc(
     signer: Signer,
     config: DepositInfoResponse,
 ): Promise<number> {
-    const { usdc } = contracts(signer, config);
+    const usdc = usdcContract(signer, config);
     const addr = await signer.getAddress();
     const decimals = Number(await usdc.decimals());
     return Number(formatUnits(await usdc.balanceOf(addr), decimals));
@@ -211,7 +231,7 @@ export async function addUsdcToWallet(
     if (!provider || typeof provider.send !== "function") {
         throw new Error("Your wallet doesn't support adding tokens automatically.");
     }
-    const { usdc } = contracts(signer, config);
+    const usdc = usdcContract(signer, config);
     let decimals = 6;
     try { decimals = Number(await usdc.decimals()); } catch { /* USDC is 6dp */ }
     // wallet_watchAsset params are an OBJECT, not the usual array (EIP-747).

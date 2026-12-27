@@ -124,15 +124,15 @@ export function NodeFullSections({ node: n }: { node: OrchNode }) {
 export function NodeEarnings({ unsettled }: { unsettled?: number }) {
     // Per-node earnings from the settlement ledger are only reliable for the
     // UNSETTLED (accruing) amount — settled records are pruned, and settled
-    // payouts are withdrawn from the escrow (address-level) via the Wallet.
+    // earnings are withdrawn per wallet, not per node, on the Wallet page.
     return (
         <Section title="Earnings">
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 <KV k="Unsettled" v={usdc(unsettled)} />
             </div>
             <p style={{ margin: "8px 0 0", color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>
-                Node share of usage awaiting on-chain settlement. Settled earnings are withdrawable from your{" "}
-                <Link to="/wallet" style={{ color: "var(--text-accent)" }}>Wallet</Link>.
+                Earned by this node and not added to the payout contract yet. Withdraw earnings on the{" "}
+                <Link to="/wallet" style={{ color: "var(--text-accent)" }}>Wallet</Link> page.
             </p>
         </Section>
     );

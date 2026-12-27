@@ -1375,6 +1375,13 @@ create_env_file() {
     # Create directory if needed
     mkdir -p "$CONFIG_DIR"
     
+    # The payout contract is deployed once and its address lives only in this file,
+    # so carry it over, unless the server moves to another chain.
+    local payout_contract=""
+    if grep -qsx "Payment__ChainId=$BLOCKCHAIN_CHAIN_ID" "$ENV_FILE"; then
+        payout_contract=$(sed -n 's/^Payment__PayoutContractAddress=//p' "$ENV_FILE" | tail -1)
+    fi
+
     # Create environment file with restrictive permissions
     cat > "$ENV_FILE" << EOF
 # =====================================================
@@ -1443,6 +1450,10 @@ Payment__SettlementInterval=$(printf '%d.%02d:00:00' $((SETTLEMENT_INTERVAL_HOUR
 # - Backup this file securely (encrypted)
 # - Rotate credentials periodically
 EOF
+    if [ -n "$payout_contract" ]; then
+        printf '\n# Where suppliers withdraw their earnings (tools/deploy-payouts.mjs)\nPayment__PayoutContractAddress=%s\n' \
+            "$payout_contract" >> "$ENV_FILE"
+    fi
     
     # Set restrictive permissions (owner read/write only)
     chmod 600 "$ENV_FILE"
@@ -1450,6 +1461,22 @@ EOF
     
     log_success "Environment file created: $ENV_FILE"
     log_info "Permissions: 600 (root read/write only)"
+}
+
+# ============================================================
+# Payout contract: suppliers withdraw their earnings from it
+# ============================================================
+
+setup_payout_contract() {
+    log_step "Payout contract..."
+
+    # Asks before it deploys anything, and does nothing when the server has a contract.
+    local script="$INSTALL_DIR/DeCloud.Orchestrator/tools/deploy-payouts.mjs"
+    if ! DECLOUD_ENV_FILE="$ENV_FILE" node "$script"; then
+        log_warn "The server has no payout contract. Everything else works, but suppliers are"
+        log_warn "not paid: what they earn stays owed to them. To deploy one later:"
+        log_warn "  sudo node $script && sudo systemctl restart decloud-orchestrator"
+    fi
 }
 
 # ============================================================
@@ -1955,6 +1982,7 @@ main() {
     
     # NEW: Create secure environment file BEFORE configuration (v3.0)
     create_env_file
+    setup_payout_contract
     
     # Create configuration (NO SECRETS)
     create_configuration

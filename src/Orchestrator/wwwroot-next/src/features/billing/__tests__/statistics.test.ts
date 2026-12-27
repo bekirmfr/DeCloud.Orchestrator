@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  axisTicks, byPeriod, bySource, formatUsdc, fromEarnings, fromSpending, fromTransaction, periodStarts, transactionsText,
+  axisTicks, byPeriod, bySource, formatUsdc, fromEarnings, fromSpending, fromTransaction, periodStarts, purchasesText, transactionsText,
 } from "../useStatistics";
 
 const split = { cpu: 1, memory: 2, storage: 0, bandwidth: 0, gpu: 0, replication: 0 };
@@ -52,25 +52,30 @@ describe("totals", () => {
   });
 });
 
-describe("transactions as text", () => {
-  const paid = fromTransaction({
+describe("lists as text", () => {
+  const added = fromTransaction({
     txHash: "0xabc", sentAt: "2026-03-04T10:00:00Z", lastChargeAt: "2026-03-04T09:00:00Z",
     total: 3.0000001, platformFee: 0.5, resources: { ...split, memory: 0.0000001 }, templateFees: 2, unspecified: 0,
   });
 
   it("gives every part, the full hash and exact amounts", () => {
-    expect(transactionsText([paid], "spending", "credits", ",").split("\r\n")).toEqual([
-      "Sent (UTC),Transaction,Total (credits),CPU,Memory,Disk,Bandwidth,GPU,Replication,Template fees,Not recorded",
-      "2026-03-04T10:00:00Z,0xabc,3.0000001,1,0.0000001,0,0,0,0,2,0",
+    expect(transactionsText([added], "USDC", ",").split("\r\n")).toEqual([
+      "Sent (UTC),Transaction,Earned (USDC),CPU,Memory,Disk,Bandwidth,GPU,Replication,Template fees,Not recorded,Platform fee (not in earned)",
+      "2026-03-04T10:00:00Z,0xabc,3.0000001,1,0.0000001,0,0,0,0,2,0,0.5",
     ]);
   });
-  it("adds the platform fee for earnings", () => {
-    const [head, row] = transactionsText([paid], "earnings", "USDC", "\t").split("\r\n");
-    expect(head).toMatch(/\tPlatform fee \(not in received\)$/);
-    expect(row).toMatch(/\t0\.5$/);
-  });
   it("says so when the date was not recorded", () => {
-    expect(transactionsText([{ ...paid, sentAt: null }], "spending", "credits", ",")).toContain("after 2026-03-04T09:00:00Z,0xabc");
+    expect(transactionsText([{ ...added, sentAt: null }], "USDC", ",")).toContain("after 2026-03-04T09:00:00Z,0xabc");
+  });
+  it("lists purchases, and the balance that came without a transaction", () => {
+    expect(purchasesText([
+      { at: "2026-03-05T10:00:00Z", credits: 12.5, txHash: "0xdef" },
+      { at: "2026-03-04T10:00:00Z", credits: 3, txHash: null },
+    ], "\t").split("\r\n")).toEqual([
+      "Added (UTC)\tCredits\tPayment",
+      "2026-03-05T10:00:00Z\t12.5\t0xdef",
+      "2026-03-04T10:00:00Z\t3\tcarried over from the old contract",
+    ]);
   });
 });
 

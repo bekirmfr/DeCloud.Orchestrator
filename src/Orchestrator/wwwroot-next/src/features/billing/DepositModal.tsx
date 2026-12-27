@@ -9,7 +9,7 @@ import { PaymentDetails } from "./PaymentDetails";
 // Buying credits: how many, what they cost, how to pay. Used by the Wallet page,
 // the balance window and the deploy page.
 
-const rejected = (e: unknown) => {
+export const rejected = (e: unknown) => {
   const c = (e as { code?: unknown })?.code;
   return c === "ACTION_REJECTED" || c === 4001;
 };
@@ -22,8 +22,8 @@ export const infoCard: CSSProperties = { background: "var(--surface-2)", borderR
 const infoRow: CSSProperties = { display: "flex", justifyContent: "space-between", alignItems: "center", gap: "var(--space-3)", fontSize: "var(--text-sm)" };
 const infoLabel: CSSProperties = { color: "var(--text-tertiary)" };
 export const inputStyle: CSSProperties = { width: "100%", boxSizing: "border-box", padding: "var(--space-3)", fontSize: "var(--text-lg)", fontFamily: "var(--font-mono)", background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: "var(--radius)", color: "var(--text-primary)" };
-const fieldLabel: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-2)", fontSize: "var(--text-sm)", fontWeight: "var(--fw-medium)", color: "var(--text-secondary)" };
-const inputSuffix: CSSProperties = { position: "absolute", right: "var(--space-3)", top: "50%", transform: "translateY(-50%)", color: "var(--text-secondary)", fontWeight: "var(--fw-regular)", pointerEvents: "none" };
+export const fieldLabel: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-2)", fontSize: "var(--text-sm)", fontWeight: "var(--fw-medium)", color: "var(--text-secondary)" };
+export const inputSuffix: CSSProperties = { position: "absolute", right: "var(--space-3)", top: "50%", transform: "translateY(-50%)", color: "var(--text-secondary)", fontWeight: "var(--fw-regular)", pointerEvents: "none" };
 const payOption: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-3)", padding: "var(--space-3)", border: "1px solid var(--accent)", borderRadius: "var(--radius)", background: "var(--accent-soft)", fontSize: "var(--text-sm)", cursor: "pointer" };
 export const bigBtn: CSSProperties = { width: "100%", padding: "12px", fontSize: "var(--text-md)", fontWeight: 600 };
 
