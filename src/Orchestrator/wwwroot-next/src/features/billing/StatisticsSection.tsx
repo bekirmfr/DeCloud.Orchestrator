@@ -12,13 +12,17 @@ import "./statistics.css";
 // or month, with what the money was for. The table carries every number the
 // chart shows, so nothing depends on hover or colour.
 
-const PERIODS: [Period, string, string][] = [
+export const PERIODS: [Period, string, string][] = [
   ["Day", "Day", "last 30 days"],
   ["Week", "Week", "last 12 weeks"],
   ["Month", "Month", "last 12 months"],
 ];
 
-function Choice<T extends string>({ label, value, options, onChange }: {
+export const periodLabel = (d: Date, period: Period) => d.toLocaleDateString(undefined, period === "Month"
+  ? { month: "short", year: "numeric" }
+  : { day: "numeric", month: "short" });
+
+export function Choice<T extends string>({ label, value, options, onChange }: {
   label: string; value: T; options: (readonly [T, string])[]; onChange: (v: T) => void;
 }) {
   return (
@@ -41,12 +45,8 @@ export function StatisticsSection({ api, payoutSymbol, explorerTx }: {
   // Customers spend credits; suppliers are paid in the token.
   const symbol = kind === "spending" ? "credits" : payoutSymbol;
   const range = PERIODS.find(([p]) => p === period)![2];
-  const label = (d: Date) => d.toLocaleDateString(undefined, period === "Month"
-    ? { month: "short", year: "numeric" }
-    : { day: "numeric", month: "short" });
-
   const sources = data ? bySource(data.rows) : [];
-  const periods = data ? byPeriod(data.rows, data.starts, label) : [];
+  const periods = data ? byPeriod(data.rows, data.starts, (d) => periodLabel(d, period)) : [];
   const total = sources.reduce((a, s) => a + s.total, 0);
   const settled = sources.reduce((a, s) => a + s.settled, 0);
   const shown = PARTS.filter((p) => sources.some((s) => s.parts[p.key] !== 0));
@@ -112,9 +112,9 @@ function TxLink({ hash, explorerTx }: { hash: string; explorerTx: ExplorerTx }) 
   return url ? <a href={url} target="_blank" rel="noreferrer">{short}</a> : <>{short}</>;
 }
 
-/** A list that is closed, and not even fetched, until somebody wants to know. To copy or download as a whole. */
-function ClosedList<T>({ title, query, setOpen, empty, about, file, text, children }: {
-  title: string; query: UseQueryResult<T[]>; setOpen: (open: boolean) => void;
+/** A list that is closed until somebody wants to know; with setOpen it is not even fetched before. To copy or download as a whole. */
+export function ClosedList<T>({ title, query, setOpen, empty, about, file, text, children }: {
+  title: string; query: Pick<UseQueryResult<T[]>, "data" | "isLoading" | "isError">; setOpen?: (open: boolean) => void;
   empty: string; about: string; file: string;
   text: (rows: T[], separator: "\t" | ",") => string;
   children: (rows: T[]) => ReactNode;
@@ -140,7 +140,7 @@ function ClosedList<T>({ title, query, setOpen, empty, about, file, text, childr
   }
 
   return (
-    <details className="stats-details" onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details className="stats-details" onToggle={(e) => setOpen?.(e.currentTarget.open)}>
       <summary>{title}</summary>
       {isLoading && <p className="stats-note">Loading…</p>}
       {isError && <p role="alert" className="stats-error">Couldn't load the {what}.</p>}
@@ -231,7 +231,7 @@ function Transactions({ api, period, range, symbol, explorerTx }: {
 
 const CHART_HEIGHT = 200;
 
-function Columns({ columns, parts, symbol }: { columns: Total[]; parts: Part[]; symbol: string }) {
+export function Columns({ columns, parts, symbol }: { columns: Total[]; parts: Part[]; symbol: string }) {
   const [active, setActive] = useState<number | null>(null);
   const ticks = axisTicks(Math.max(...columns.map((c) => c.total)));
   const top = Math.max(...ticks);

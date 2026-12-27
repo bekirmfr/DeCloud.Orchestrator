@@ -201,6 +201,24 @@ public class PaymentController : ControllerBase
             await _statistics.GetEarningsAsync(wallet, period, StartOfRange(period, from, zone), zone)));
     }
 
+    /// <summary>
+    /// What the platform kept of all charges per day, week or month, by the node
+    /// or template it came from. Parameters as for spending.
+    /// </summary>
+    [HttpGet("platform-earnings")]
+    [Authorize(Roles = "Admin")]
+    public async Task<ActionResult<ApiResponse<List<EarningsRow>>>> GetPlatformEarnings(
+        [FromQuery] StatsPeriod period = StatsPeriod.Day,
+        [FromQuery] DateTime? from = null,
+        [FromQuery] string timeZone = "UTC")
+    {
+        if (!TimeZoneInfo.TryFindSystemTimeZoneById(timeZone, out var zone))
+            return BadRequest(ApiResponse<List<EarningsRow>>.Fail("INVALID_TIME_ZONE", "Unknown time zone"));
+
+        return Ok(ApiResponse<List<EarningsRow>>.Ok(
+            await _statistics.GetPlatformEarningsAsync(period, StartOfRange(period, from, zone), zone)));
+    }
+
     /// <summary>Every time credits were added to the caller, newest first: purchases, and the balance carried over from the old escrow.</summary>
     [HttpGet("purchases")]
     public async Task<ActionResult<ApiResponse<List<CreditRow>>>> GetPurchases() =>

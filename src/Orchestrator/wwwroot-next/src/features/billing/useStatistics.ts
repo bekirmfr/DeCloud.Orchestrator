@@ -2,12 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import type { Api } from "../../api/client";
 
 // Spending and earnings per day, week or month, added up by the server from the
-// billing ledger. GET /api/payment/{spending,earnings}?period&from&timeZone.
+// billing ledger. GET /api/payment/{spending,earnings,platform-earnings}?period&from&timeZone.
 // This module turns those rows into chart columns and table rows; pure functions,
 // unit-tested in __tests__/statistics.test.ts.
 
 export type Period = "Day" | "Week" | "Month";
-export type StatsKind = "spending" | "earnings";
+export type StatsKind = "spending" | "earnings" | "platform-earnings";
 
 interface CostSplit {
   cpu: number; memory: number; storage: number; bandwidth: number; gpu: number; replication: number;
@@ -155,6 +155,17 @@ export function purchasesText(rows: Purchase[], separator: "\t" | ","): string {
   ], separator);
 }
 
+/** The platform's fees with every digit: a line for each source in each period. */
+export function platformText(rows: StatRow[], symbol: string, separator: "\t" | ","): string {
+  // Node and template names are chosen by their owners: quote them, and let none start a formula in a sheet.
+  const name = (text: string) => `"${text.replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""')}"`;
+  return asText([
+    ["From (UTC)", "Source", `Fee (${symbol})`, ...PARTS.map((p) => p.label)],
+    ...rows.map((r) => [new Date(r.start).toISOString(), name(r.name), digits(r.total),
+      ...PARTS.map((p) => digits(r.parts[p.key]))]),
+  ], separator);
+}
+
 export function useTransactions(api: Api, period: Period, enabled: boolean) {
   return useQuery({
     queryKey: ["statistics", "transactions", period],
@@ -189,7 +200,7 @@ export function useStatistics(api: Api, kind: StatsKind, period: Period) {
       });
       const rows = kind === "spending"
         ? (await api<SpendingRow[]>(`/api/payment/spending?${qs}`)).map(fromSpending)
-        : (await api<EarningsRow[]>(`/api/payment/earnings?${qs}`)).map(fromEarnings);
+        : (await api<EarningsRow[]>(`/api/payment/${kind}?${qs}`)).map(fromEarnings);
       return { rows, starts };
     },
     staleTime: 60_000,
