@@ -101,6 +101,9 @@ public sealed class MoveTests
         using var api = tenant.Api();
         await StartMoveAsync(api, vmId, new { whenISaySo = true });
         await WaitForStepAsync(tenant, vmId, "Ready");
+        var listed = (await Tenant.ReadAsync(await api.GetAsync("/api/vms"), "list")).GetProperty("data").GetProperty("items").EnumerateArray()
+            .Single(v => v.GetProperty("id").GetString() == vmId);
+        Assert.Equal("Ready", listed.GetProperty("move").GetProperty("step").GetString());
 
         var oldNode = await HostOfAsync(vmId);
         var newNode = SimNodes.Containers.Single(c => c != oldNode);

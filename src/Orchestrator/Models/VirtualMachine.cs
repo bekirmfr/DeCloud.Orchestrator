@@ -748,7 +748,8 @@ public record VmSummaryDto(
     bool ComplianceHold = false,
     decimal HourlyRateCrypto = 0m,
     DateTime? UnpaidStopAt = null,  // when it will be stopped because the balance ran out
-    bool IsRecovering = false       // down, and going to be rebuilt from its confirmed copy
+    bool IsRecovering = false,      // down, and going to be rebuilt from its confirmed copy
+    VmMove? Move = null             // set while it is migrated to another node
 );
 
 public record VmDetailResponse(

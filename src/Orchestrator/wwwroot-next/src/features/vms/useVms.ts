@@ -37,6 +37,7 @@ export interface VmSummary {
   hourlyRateCrypto?: number;   // per-VM burn (0 until a node is scheduled)
   unpaidStopAt?: string | null; // when it will be stopped because the balance ran out
   isRecovering?: boolean;       // down, and going to be rebuilt from its copy
+  move?: VmMove | null;         // set while it is migrated to another node
 }
 
 export interface PagedResult<T> {

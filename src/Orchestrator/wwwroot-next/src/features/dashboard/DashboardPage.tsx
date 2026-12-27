@@ -2,7 +2,8 @@ import { Link } from "react-router-dom";
 import type { ReactNode } from "react";
 import { useAuth } from "../../auth/AuthProvider";
 import { useVms } from "../vms/useVms";
-import { vmStatusBadge, normalizeStatus, unpaidStopTime, type BadgeTone } from "../vms/vmStatus";
+import { normalizeStatus, unpaidStopTime, type BadgeTone } from "../vms/vmStatus";
+import { vmBadge, isSwitchingOver } from "../vms/migration";
 import { credits, useBalance, runwayDays, formatRunway, LOW_RUNWAY_DAYS } from "../billing/useBalance";
 import { useMyNodes, useAllNodes, useMyNodeEarnings } from "../nodes/useNodes";
 import { useMyTemplates, statusNum, useMyTemplateEarnings } from "../templates/useTemplates";
@@ -66,7 +67,8 @@ export function DashboardPage() {
 
     const active = (vms?.items ?? []).filter((v) => {
         const s = normalizeStatus(v.status);
-        return s !== "Deleted" && s !== "Stopped" && s !== "Suspended";
+        // A VM that changes nodes is off for a few minutes, but it comes back by itself.
+        return isSwitchingOver(v.move) || (s !== "Deleted" && s !== "Stopped" && s !== "Suspended");
     });
 
     const runwayLabel = !balance
@@ -109,7 +111,7 @@ export function DashboardPage() {
                     {active.map((vm) => {
                         const host = vm.nodeId ? nodeById.get(vm.nodeId) : undefined;
                         const locality = host ? [host.locality?.region, host.name].filter(Boolean).join(" · ") : null;
-                        const badge = vmStatusBadge(vm.status, vm.isRecovering);
+                        const badge = vmBadge(vm);
                         const gpuOn = enumNum(vm.spec.gpuMode, 0) !== 0;
                         const tier = gpuOn ? "GPU" : (QUALITY_TIERS.find(([n]) => n === enumNum(vm.spec.qualityTier, 0))?.[1] ?? null);
                         const rate = vm.hourlyRateCrypto;
@@ -123,6 +125,7 @@ export function DashboardPage() {
                                             {/* dot conveys "running"; only spell out transitional/error states */}
                                             {badge.tone !== "active" && <span style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>{badge.label}</span>}
                                             {vm.complianceHold && <span style={{ fontSize: "var(--text-xs)", color: "var(--warning)" }}>held</span>}
+                                            {vm.move && <span style={{ fontSize: "var(--text-xs)", color: "var(--warning)" }}>migrating to {vm.move.targetNodeName}</span>}
                                         </div>
                                         {unpaidStopTime(vm.status, vm.unpaidStopAt) && (
                                             <div style={{ fontSize: "var(--text-xs)", color: "var(--warning)", marginTop: 1 }}>

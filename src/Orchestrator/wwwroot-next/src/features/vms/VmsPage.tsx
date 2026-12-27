@@ -3,7 +3,8 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import { useUserRealtime } from "../../realtime/useUserRealtime";
 import { useVms, VMS_PAGE_SIZE, type VmSummary } from "./useVms";
-import { vmStatusBadge, unpaidStopTime, type BadgeTone } from "./vmStatus";
+import { unpaidStopTime, type BadgeTone } from "./vmStatus";
+import { vmBadge } from "./migration";
 import { useMediaQuery, MOBILE_QUERY } from "../../app/useMediaQuery";
 import type { AppError } from "../../api/errors";
 import { VmSpec } from "./VmSpec";
@@ -20,8 +21,8 @@ const TONE_STYLE: Record<BadgeTone, { bg: string; fg: string }> = {
   error:        { bg: "var(--danger-soft)",  fg: "var(--danger)" },
 };
 
-function StatusBadge({ vm }: { vm: Pick<VmSummary, "status" | "isRecovering"> }) {
-  const { label, tone } = vmStatusBadge(vm.status, vm.isRecovering);
+function StatusBadge({ vm }: { vm: Pick<VmSummary, "status" | "isRecovering" | "move"> }) {
+  const { label, tone } = vmBadge(vm);
   const s = TONE_STYLE[tone];
   return (
     <span
@@ -38,7 +39,7 @@ function StatusBadge({ vm }: { vm: Pick<VmSummary, "status" | "isRecovering"> })
 
 const gib = (bytes: number) => Math.round(bytes / 1024 ** 3);
 
-// The name cell: link plus the "held" / "balance ran out" notices. Shared by the
+// The name cell: link plus the "held" / "migrating" / "balance ran out" notices. Shared by the
 // desktop table and the phone list so neither can drop a notice.
 function VmName({ vm }: { vm: VmSummary }) {
   const stops = unpaidStopTime(vm.status, vm.unpaidStopAt);
@@ -49,6 +50,9 @@ function VmName({ vm }: { vm: VmSummary }) {
       </Link>
       {vm.complianceHold && (
         <span style={{ marginLeft: 8, fontSize: "var(--text-xs)", color: "var(--warning)" }}>held</span>
+      )}
+      {vm.move && (
+        <span style={{ marginLeft: 8, fontSize: "var(--text-xs)", color: "var(--warning)" }}>migrating to {vm.move.targetNodeName}</span>
       )}
       {stops && (
         <span style={{ marginLeft: 8, fontSize: "var(--text-xs)", color: "var(--warning)" }}>

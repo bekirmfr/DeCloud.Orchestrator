@@ -3,9 +3,9 @@ import { useParams, Link, useNavigate, Outlet } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import { revealPassword } from "./walletPassword";
 import { useVm, useVmAction, useDeleteVm, useVmMetrics, type VmDetail, type VmMetrics } from "./useVms";
-import { vmStatusBadge, allowedActions, normalizeStatus, unpaidStopTime, wasStoppedUnpaid, type BadgeTone, type VmAction } from "./vmStatus";
+import { allowedActions, normalizeStatus, unpaidStopTime, wasStoppedUnpaid, type BadgeTone, type VmAction } from "./vmStatus";
 import { copySummary } from "./vmCopies";
-import { canMigrate, isSwitchingOver } from "./migration";
+import { canMigrate, isSwitchingOver, vmBadge } from "./migration";
 import { MigrationCard } from "./MigrationCard";
 import { countryName } from "../deploy/constraintNames";
 import { credits } from "../billing/useBalance";
@@ -25,7 +25,7 @@ const TONE_STYLE: Record<BadgeTone, { bg: string; fg: string }> = {
 };
 
 function StatusBadge({ vm }: { vm: Pick<VmDetail, "status" | "isRecovering" | "move"> }) {
-  const { label, tone } = isSwitchingOver(vm.move) ? vmStatusBadge("Migrating") : vmStatusBadge(vm.status, vm.isRecovering);
+  const { label, tone } = vmBadge(vm);
   const s = TONE_STYLE[tone];
   return (
     <span style={{ display: "inline-block", padding: "2px 10px", borderRadius: "var(--radius-pill)", fontSize: "var(--text-sm)", fontWeight: "var(--fw-medium)", background: s.bg, color: s.fg }}>

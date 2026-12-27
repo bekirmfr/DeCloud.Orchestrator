@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { canMigrate, isSwitchingOver, moveStages, type VmMove } from "../migration";
+import { canMigrate, isSwitchingOver, moveStages, vmBadge, type VmMove } from "../migration";
 
 const move = (step: VmMove["step"], more: Partial<VmMove> = {}): VmMove => ({ targetNodeName: "b", waitForOwner: false, step, ...more });
 const vm = { status: "Running", complianceHold: false, move: null, spec: { virtualCpuCores: 1, memoryBytes: 1, diskBytes: 1 } } as const;
@@ -14,6 +14,12 @@ describe("migration", () => {
   it("says that the VM is off only once it is shut down", () => {
     expect(["Copying", "Ready", "Stopping", "LastCopy", "Starting"].map((s) => isSwitchingOver(move(s as VmMove["step"]))))
       .toEqual([false, false, true, true, true]);
+  });
+  it("is what the badge says while the VM changes nodes, whatever its nodes make of it", () => {
+    expect(vmBadge({ status: "Running", move: move("Copying") }).label).toBe("Running");
+    expect(vmBadge({ status: "Stopped", move: move("LastCopy") }).label).toBe("Migrating");
+    expect(vmBadge({ status: "Provisioning", move: move("Starting") }).label).toBe("Migrating");
+    expect(vmBadge({ status: "Stopped", move: null }).label).toBe("Stopped");
   });
   it("shows one stage at a time, with the blocks of the copy under way", () => {
     const states = (m: VmMove) => moveStages(m).map((s) => s.state);
