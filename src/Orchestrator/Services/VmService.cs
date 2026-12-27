@@ -1310,14 +1310,15 @@ public class VmService : IVmService
             NodeCommandType.CreateVm
         );
 
-        await _commandService.DeliverCommandAsync(selectedNode.Id, command);
-
-        // SECURITY: Strip sensitive labels after command delivery.
-        // The node agent received them in the command payload; they must not persist
+        // SECURITY: Strip sensitive labels before saving.
+        // The node agent receives them in the command payload; they must not persist
         // in the orchestrator database or be exposed via API responses.
         StripSensitiveLabels(vm.Labels);
 
+        // Saved before the command goes out and not after: the node may refuse at once,
+        // and its answer only counts for a VM that is Provisioning.
         await _dataStore.SaveVmAsync(vm);
+        await _commandService.DeliverCommandAsync(selectedNode.Id, command);
 
         _logger.LogInformation(
             "{VmType} VM {VmId} scheduled on node {NodeId}", vm.Role, vm.Id, selectedNode.Id);
