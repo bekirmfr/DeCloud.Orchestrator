@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Numerics;
 using System.Text.Json;
@@ -118,6 +119,15 @@ public sealed class SettlementTests
         Assert.Equal(price * 0.85m, earned.GetProperty("total").GetDecimal());
         Assert.Equal(price * 0.85m, earned.GetProperty("settled").GetDecimal());
         Assert.Equal(price, (await tenant.GetStatisticsAsync("spending")).Sum(r => r.GetProperty("templateFees").GetDecimal()));
+
+        // The platform sees its part of the same fee, and nobody else does.
+        var admin = Tenant.Admin(_stack);
+        await admin.SignInAsync();
+        var kept = Assert.Single(await admin.GetStatisticsAsync("platform-earnings"),
+            r => r.GetProperty("sourceId").GetString() == templateId);
+        Assert.Equal("Template", kept.GetProperty("source").GetString());
+        Assert.Equal(price * 0.15m, kept.GetProperty("total").GetDecimal());
+        Assert.Equal(HttpStatusCode.Forbidden, (await authorApi.GetAsync("/api/payment/platform-earnings")).StatusCode);
 
         // The author finds the transaction that added it, after the platform fee.
         var payout = Assert.Single(await author.GetEarningsTransactionsAsync());

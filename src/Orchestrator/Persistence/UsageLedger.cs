@@ -101,6 +101,10 @@ public sealed class UsageLedger
         StatsPeriod period, DateTime from, TimeZoneInfo timeZone) =>
         GetTotalsAsync(PaidTo(walletSpellings, nodeIds), period, from, timeZone);
 
+    /// <summary>The same for everybody's charges.</summary>
+    public Task<List<ChargeTotal>> GetAllTotalsAsync(StatsPeriod period, DateTime from, TimeZoneInfo timeZone) =>
+        GetTotalsAsync(Where.Empty, period, from, timeZone);
+
     private static FilterDefinition<UsageRecord> PaidTo(
         IEnumerable<string> walletSpellings, IEnumerable<string> nodeIds) =>
         Where.In(r => r.PayeeWallet, walletSpellings)

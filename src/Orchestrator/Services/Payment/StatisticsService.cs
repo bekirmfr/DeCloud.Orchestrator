@@ -55,6 +55,24 @@ public sealed class StatisticsService
     {
         var nodes = await GetNodesOfAsync(wallet);
         var totals = await _ledger.GetPayeeTotalsAsync(Spellings(wallet), nodes.Keys, period, from, timeZone);
+        return await ToEarningsRowsAsync(totals, nodes, t => t.NodeShare, t => t.SettledNodeShare);
+    }
+
+    /// <summary>
+    /// The platform's part of every charge, by the node or template it came from.
+    /// It stays in the company wallet, so there is nothing to settle.
+    /// </summary>
+    public async Task<List<EarningsRow>> GetPlatformEarningsAsync(StatsPeriod period, DateTime from, TimeZoneInfo timeZone)
+    {
+        var nodes = (await _dataStore.GetAllNodesAsync()).ToDictionary(n => n.Id, n => n.Name);
+        var totals = await _ledger.GetAllTotalsAsync(period, from, timeZone);
+        return await ToEarningsRowsAsync(totals, nodes, t => t.Cost - t.NodeShare, _ => 0m);
+    }
+
+    private async Task<List<EarningsRow>> ToEarningsRowsAsync(
+        List<ChargeTotal> totals, Dictionary<string, string> nodes,
+        Func<ChargeTotal, decimal> earned, Func<ChargeTotal, decimal> settled)
+    {
         var vms = await _dataStore.GetVmLabelsAsync(
             totals.Where(t => t.Kind == UsageKind.TemplateFee).Select(t => t.VmId));
 
@@ -64,7 +82,7 @@ public sealed class StatisticsService
                 : (t.Start, Source: "Node", Id: t.NodeId))
             .Select(g =>
             {
-                static decimal Share(ChargeTotal t) => ShareOf(t.NodeShare, t.Cost);
+                decimal Share(ChargeTotal t) => ShareOf(earned(t), t.Cost);
                 var isNode = g.Key.Source == "Node";
                 return new EarningsRow
                 {
@@ -74,8 +92,8 @@ public sealed class StatisticsService
                     SourceName = isNode
                         ? nodes.GetValueOrDefault(g.Key.Id)
                         : vms.GetValueOrDefault(g.First().VmId)?.TemplateName,
-                    Total = g.Sum(t => t.NodeShare),
-                    Settled = g.Sum(t => t.SettledNodeShare),
+                    Total = g.Sum(earned),
+                    Settled = g.Sum(settled),
                     Resources = Add(g.Select(t => t.Split.Times(Share(t)))),
                     Unspecified = isNode ? g.Sum(t => (t.Cost - t.Split.Total) * Share(t)) : 0m
                 };
@@ -121,8 +139,8 @@ public sealed class StatisticsService
     private static string[] Spellings(string wallet) =>
         [wallet, wallet.ToLowerInvariant(), wallet.ConvertToEthereumChecksumAddress()];
 
-    /// <summary>What is left of a cost after the platform fee, as a fraction. Each part shrinks as the whole did.</summary>
-    private static decimal ShareOf(decimal nodeShare, decimal cost) => cost == 0m ? 0m : nodeShare / cost;
+    /// <summary>What somebody gets of a cost, as a fraction. Each part shrinks as the whole did.</summary>
+    private static decimal ShareOf(decimal share, decimal cost) => cost == 0m ? 0m : share / cost;
 
     private static CostSplit Add(IEnumerable<CostSplit> splits)
     {

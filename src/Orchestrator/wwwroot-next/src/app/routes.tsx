@@ -30,6 +30,7 @@ import { AdminNodesPage } from "../features/nodes/AdminNodesPage";
 import { AdminNodeInspectPage } from "../features/nodes/AdminNodeInspectPage";
 import { AdminCompliancePage } from "../features/admin/AdminCompliancePage";
 import { AdminAbusePage } from "../features/admin/AdminAbusePage";
+import { AdminEarningsPage } from "../features/admin/AdminEarningsPage";
 import { ProfilePage } from "../features/profile/ProfilePage";
 import { SettingsPage } from "../features/settings/SettingsPage";
 
@@ -108,6 +109,7 @@ export const router = createBrowserRouter(
             { path: "nodes/:id", element: <AdminNodeInspectPage /> },   // Phase 5 · admin node inspect
             { path: "compliance", element: <AdminCompliancePage /> },
             { path: "abuse", element: <AdminAbusePage /> },
+            { path: "earnings", element: <AdminEarningsPage /> },
           ],
         },
       ],

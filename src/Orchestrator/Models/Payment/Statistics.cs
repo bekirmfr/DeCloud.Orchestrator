@@ -31,7 +31,7 @@ public sealed record SpendingRow
     public decimal Unspecified { get; init; }
 }
 
-/// <summary>What one source earned a wallet in one period, after the platform fee.</summary>
+/// <summary>What one source earned a wallet in one period, after the platform fee, or what it earned the platform.</summary>
 public sealed record EarningsRow
 {
     /// <summary>When the period began, in UTC (midnight in the requested time zone).</summary>
@@ -41,7 +41,7 @@ public sealed record EarningsRow
     public string SourceId { get; init; } = string.Empty;
     public string? SourceName { get; init; }
     public decimal Total { get; init; }
-    /// <summary>The part of <see cref="Total"/> that is already paid on-chain.</summary>
+    /// <summary>The part of <see cref="Total"/> that is already paid on-chain. Zero for the platform.</summary>
     public decimal Settled { get; init; }
     /// <summary>For a node: what tenants paid for. Zero for a template.</summary>
     public CostSplit Resources { get; init; } = new();

@@ -26,6 +26,7 @@ const ADMIN_NAV: { to: string; label: string }[] = [
     { to: "/admin/templates", label: "Templates" },
     { to: "/admin/nodes", label: "Nodes" },
     { to: "/admin/abuse", label: "Abuse Reports" },
+    { to: "/admin/earnings", label: "Platform Earnings" },
 ];
 
 export function AppShell() {
