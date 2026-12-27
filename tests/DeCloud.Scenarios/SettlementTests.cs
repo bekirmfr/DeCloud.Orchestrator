@@ -258,6 +258,29 @@ public sealed class SettlementTests
         Assert.True(check.GetProperty("companyBalance").GetDecimal() > 0m);
     }
 
+    [Fact]
+    public async Task The_companys_own_money_does_not_become_credits()
+    {
+        var admin = Tenant.Admin(_stack);
+        await admin.SignInAsync();
+        // Everything added so far, by a check made after this moment.
+        async Task<decimal> AddedAsync()
+        {
+            var now = DateTime.UtcNow;
+            JsonElement books = default;
+            await Stack.Eventually("a new books check", SettleTimeout, async () =>
+                (books = await CheckAsync(admin, "books-check")).GetProperty("checkedAt").GetDateTime() > now);
+            return books.GetProperty("creditsAdded").GetDecimal();
+        }
+        var before = await AddedAsync();
+
+        // The purchase comes later on the chain, so once it counts, the other transfer has been read too.
+        await Tenant.Company(_stack).TakeBackFromOldEscrowAsync(3m);
+        await Tenant.ReadyWithCreditsAsync(_stack, 5m);
+
+        Assert.Equal(before + 5m, await AddedAsync());
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────────────
 
     private const string Nobody = "0x0000000000000000000000000000000000000000";

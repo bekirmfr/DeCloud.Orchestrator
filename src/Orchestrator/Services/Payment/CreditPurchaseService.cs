@@ -55,11 +55,17 @@ public class CreditPurchaseService : BackgroundService
             return;
         }
 
+        var corrected = false;
         while (!stoppingToken.IsCancellationRequested)
         {
             var caughtUp = true;
             try
             {
+                if (!corrected)
+                {
+                    await RemoveEscrowPurchasesAsync();
+                    corrected = true;
+                }
                 caughtUp = await ScanAsync();
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
@@ -70,6 +76,17 @@ public class CreditPurchaseService : BackgroundService
             if (caughtUp)
                 await Task.Delay(_options.PurchaseScanInterval, stoppingToken);
         }
+    }
+
+    /// <summary>
+    /// On 27 December 2026 the platform fees moved from the old escrow contract to the
+    /// company wallet were recorded as credits bought by that contract.
+    /// </summary>
+    private async Task RemoveEscrowPurchasesAsync()
+    {
+        var removed = await _credits.RemovePurchasesOfAsync(_config.EscrowContractAddress);
+        if (removed > 0)
+            _logger.LogWarning("Removed {Count} credit purchases recorded for the old escrow contract by mistake", removed);
     }
 
     /// <summary>Record the purchases of the next final blocks. False when more blocks are waiting.</summary>

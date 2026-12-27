@@ -29,7 +29,8 @@ public interface IBlockchainService
 
     /// <summary>
     /// USDC transfers into the company wallet in these blocks (both included),
-    /// oldest first. Throws when the chain cannot be read: a missed purchase
+    /// oldest first, without the company's own money: what comes out of the old
+    /// escrow contract buys nothing. Throws when the chain cannot be read: a missed purchase
     /// must not look like "none".
     /// </summary>
     Task<List<UsdcTransfer>> GetCreditPurchasesAsync(long fromBlock, long toBlock);
