@@ -15,6 +15,7 @@ namespace DeCloud.Scenarios;
 public sealed class MoveTests
 {
     private static readonly TimeSpan MoveTimeout = TimeSpan.FromMinutes(3);
+    private const int ClosedPort = 81;
     private static readonly object InSomeCountry = new { target = "node.locality.country", @operator = "not_in", value = new[] { "KP" } };
 
     private readonly Stack _stack;
@@ -27,6 +28,9 @@ public sealed class MoveTests
         using var api = tenant.Api();
         await Tenant.ReadAsync(await api.PostAsJsonAsync(
             $"/api/vms/{vmId}/direct-access/ports", new { vmPort = 5432, protocol = 0, label = "db" }), "open port");
+        await Tenant.ReadAsync(await api.PatchAsJsonAsync(
+            $"/api/central-ingress/vm/{vmId}/port", new { port = ClosedPort }), "web address's port");
+        await AssertAddressLeadsToItsNodeAsync(api, vmId);
 
         // Nothing but the other node can be chosen, and its price is shown before.
         var options = (await Tenant.ReadAsync(await api.PostAsJsonAsync(
@@ -48,6 +52,7 @@ public sealed class MoveTests
                 .Any(p => p.GetProperty("vmPort").GetInt32() == 5432 && p.GetProperty("publicPort").GetInt32() > 0));
         await Stack.Eventually("the old node to delete its VM", TimeSpan.FromMinutes(2), async () => await HostsAsync(vmId) == 1);
         Assert.Equal((int)VmStatus.Running, (await VmAsync(tenant, vmId)).GetProperty("status").GetInt32());
+        await AssertAddressLeadsToItsNodeAsync(api, vmId);
 
         // The copy was only for the move.
         using var anyone = _stack.NewClient();
@@ -56,6 +61,8 @@ public sealed class MoveTests
         // So a later move starts from nothing again.
         await StartMoveAsync(api, vmId, new { constraints = Array.Empty<object>(), nodeId = from });
         await WaitUntilMovedAsync(tenant, vmId, from);
+        await Stack.Eventually("the other node to delete its VM", TimeSpan.FromMinutes(2), async () => await HostsAsync(vmId) == 1);
+        await AssertAddressLeadsToItsNodeAsync(api, vmId);
 
         await tenant.DeleteVmAsync(vmId);
     }
@@ -159,6 +166,18 @@ public sealed class MoveTests
         await Stack.Eventually("the VM's address", TimeSpan.FromMinutes(1), async () =>
             (await VmAsync(tenant, vmId)).GetProperty("networkConfig").TryGetProperty("privateIp", out _));
         return (tenant, vmId, (await VmAsync(tenant, vmId)).GetProperty("nodeId").GetString()!);
+    }
+
+    /// <summary>
+    /// The VM's web address, through Caddy. It is set to a port that no VM may use: the node that
+    /// has the VM refuses the port, any other node doesn't know the VM.
+    /// </summary>
+    private async Task AssertAddressLeadsToItsNodeAsync(HttpClient api, string vmId)
+    {
+        var ingress = await Tenant.ReadAsync(await api.GetAsync($"/api/central-ingress/vm/{vmId}"), "web address");
+        using var browser = _stack.NewBrowser();
+        using var answer = await browser.GetAsync(ingress.GetProperty("data").GetProperty("defaultUrl").GetString());
+        Assert.Contains($"Port {ClosedPort} is not allowed", await answer.Content.ReadAsStringAsync());
     }
 
     private static async Task StartMoveAsync(HttpClient api, string vmId, object request) =>
