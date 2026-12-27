@@ -2904,7 +2904,7 @@ final_message: |
     //
     // Legacy templates (inline string CloudInitTemplate, no declared Variables)
     // continue to live in GetSeedTemplates() above and use the legacy
-    // ${VARNAME} substitution path in VmService.TryScheduleVmAsync. Migration
+    // ${VARNAME} substitution path in VmService.ProvisionVmAsync. Migration
     // is opt-in per template.
 
     private async Task SeedComposeTenantTemplatesAsync()

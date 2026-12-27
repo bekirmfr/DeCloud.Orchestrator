@@ -418,6 +418,10 @@ public class VmService : IVmService
             }
         }
 
+        // A VM exists only once a node has room for it. If none has, this throws with
+        // the reason: nothing is stored and nothing counts toward the user's quota.
+        var selectedNode = await ReserveNodeAsync(vm, targetNodeId);
+
         // Save to DataStore with persistence
         await _dataStore.SaveVmAsync(vm);
 
@@ -450,8 +454,7 @@ public class VmService : IVmService
             }
         });
 
-        // Immediately try to schedule
-        await TryScheduleVmAsync(vm, password, targetNodeId);
+        await ProvisionVmAsync(vm, selectedNode, password);
 
         return new CreateVmResponse(
             vm.Id,
@@ -890,11 +893,15 @@ public class VmService : IVmService
 
         foreach (var vm in pendingVms)
         {
-            await TryScheduleVmAsync(vm);
+            await ProvisionVmAsync(vm, await ReserveNodeAsync(vm, null), null);
         }
     }
     */
-    private async Task TryScheduleVmAsync(VirtualMachine vm, string? password = null, string? targetNodeId = null)
+    /// <summary>
+    /// Works out what the VM costs in compute points and holds its resources on a node.
+    /// Throws with the reason when no node can take it.
+    /// </summary>
+    private async Task<Node> ReserveNodeAsync(VirtualMachine vm, string? targetNodeId)
     {
         // ========================================
         // STEP 1: Calculate compute point cost FIRST
@@ -932,8 +939,6 @@ public class VmService : IVmService
                 "No node for VM {VmId} (target: {TargetNodeId}, tier: {Tier}, points: {Points}, constraints: {Count}): {Reason}",
                 vm.Id, targetNodeId ?? "any", vm.Spec.QualityTier, pointCost, vm.Spec.Constraints?.Count ?? 0, rejection);
 
-            vm.Status = VmStatus.Pending;
-            vm.StatusMessage = rejection;
             throw new InvalidOperationException(rejection);
         }
 
@@ -945,6 +950,16 @@ public class VmService : IVmService
             selectedNode.AllocatedResources.ComputePoints,
             (double)selectedNode.ReservedResources.ComputePoints /
             Math.Max(1, selectedNode.AllocatedResources.ComputePoints) * 100);
+
+        return selectedNode;
+    }
+
+    /// <summary>
+    /// Assigns the VM to the node that holds its resources and sends the create command.
+    /// </summary>
+    private async Task ProvisionVmAsync(VirtualMachine vm, Node selectedNode, string? password)
+    {
+        var config = await _configService.GetConfigAsync();
 
         // ========================================
         // STEP 3: Update VM assignment

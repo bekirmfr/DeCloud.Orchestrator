@@ -355,7 +355,7 @@ SCHEDULE:   ReservedResources += VM spec
               Hold released
 ```
 
-**Hold creation:** `VmService.TryScheduleVmAsync` STEP 3 (unchanged).
+**Hold creation:** `VmService.ReserveNodeAsync`.
 
 **Hold release:** `VmLifecycleManager` on transition out of
 `Provisioning`. This is the natural boundary -- the lifecycle manager
@@ -445,7 +445,7 @@ Synthetic unit: `physicalCores x (benchmarkScore / baseline) x overcommitRatio`.
 Percent is primary mode (self-adjusts when platform config changes).
 
 A VM's `ComputePointCost` is assigned by the orchestrator in
-`VmService.TryScheduleVmAsync` *before* scheduling, admission is checked against
+`VmService.ReserveNodeAsync` *before* scheduling, admission is checked against
 it, and it travels to the node on the CreateVm payload. The node reads it and
 derives cgroup shares from it — it does not recompute it. See SCHEDULING.md
 "Quality tiers" for the formula and the system-VM exception.

@@ -82,8 +82,7 @@ POST /api/vms  (no targetNodeId)
   → VmService.CreateVmAsync
       STEP 1: validate spec.Constraints (ValidateSet)
       STEP 2: name pipeline, quota check, password gen
-      STEP 3: persist VM (status: Pending)
-      STEP 4: TryScheduleVmAsync
+      STEP 3: ReserveNodeAsync
                 → _schedulingService.ReserveNodeForVmAsync(spec)
                     ← one placement at a time: choosing the node and holding
                       the VM's resources on it is one step
@@ -96,6 +95,9 @@ POST /api/vms  (no targetNodeId)
                           → score if eligible
                       → sort by total score, pick highest
                     → add the VM to node.ReservedResources
+                → no node: throws with the reason. Nothing is stored and
+                  nothing counts toward the user's quota
+      STEP 4: persist VM, count it toward the quota, ProvisionVmAsync
 ```
 
 ### Path B — Marketplace-targeted deployment
@@ -104,7 +106,7 @@ POST /api/vms  (no targetNodeId)
 POST /api/vms  (targetNodeId set)
   → VmService.CreateVmAsync
       (same constraint validation and spec steps as Path A)
-      STEP 4: TryScheduleVmAsync
+      STEP 3: ReserveNodeAsync
                 → _schedulingService.ReserveNodeForVmAsync(spec, targetNodeId)
                     → ValidateNodeForVmAsync(node, spec)
                         → CheckNodeForVmAsync   ← same check, single node
@@ -445,7 +447,7 @@ four times the Burstable vCPUs it was meant to). Storage is different: its
 overcommit is applied there, and only there.
 
 **Who assigns `ComputePointCost`.** The orchestrator, in
-`VmService.TryScheduleVmAsync`, *before* scheduling — admission is checked
+`VmService.ReserveNodeAsync`, *before* scheduling — admission is checked
 against that value and it ships on the CreateVm payload. System VMs are an
 explicit exception: `isSystemVmScheduling` preserves the declared cost from the
 spec (Relay: 1 / 2 / 4 / 13) rather than deriving it from the tier table. The
