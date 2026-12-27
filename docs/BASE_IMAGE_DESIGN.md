@@ -490,7 +490,7 @@ peer-fetch infrastructure.
 - `src/Orchestrator/Services/NodeService.cs` — `BuildSystemVmTemplate`
   read hash from descriptor; `SyncVmStateFromHeartbeatAsync` adopts
   `reported.BaseImageHash` into `vm.Spec.BaseImageHash`.
-- `src/Orchestrator/Services/VmService.cs` — `TryScheduleVmAsync` set
+- `src/Orchestrator/Services/VmService.cs` — `ProvisionVmAsync` set
   both URL and hash on `CreateVmPayload`.
 - `src/Orchestrator/Background/BackgroundServices.cs` — migration dispatch
   sets `BaseImageUrl = fresh.Spec.BaseImageUrl` and

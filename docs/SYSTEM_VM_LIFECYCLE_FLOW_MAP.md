@@ -42,7 +42,7 @@ Every recommendation below is a *boundary alignment*, not a band-aid.
 | `NodeService.CheckNodeHealthAsync` | Node Online → Offline transition (2 min heartbeat timeout) | 30 s loop (`NodeHealthMonitorService`) |
 | `NodeService.ProcessCommandAcknowledgmentAsync` | Command ack → status transition (Provisioning→Running, Deleting→Deleted, …) | Per ack |
 | `VmService.DeleteVmAsync` | Issue `DeleteVm` command, mark `Deleting`, register ack expectation | Per call |
-| `VmService.CreateVmAsync` (via `TryScheduleVmAsync`) | Resource reservation, `CreateVm` command, mark `Provisioning` (tenant VMs only) | Per call |
+| `VmService.CreateVmAsync` (via `ReserveNodeAsync` and `ProvisionVmAsync`) | Resource reservation, `CreateVm` command, mark `Provisioning` (tenant VMs only) | Per call |
 | `VmLifecycleManager.TransitionAsync` | **Single writer** of `vm.Status`; runs side effects (ingress, ports, billing, events) | Per transition |
 | `SystemVmObligationService` | Maintain obligation set per node (add on capability gain; never remove). Compute `obligationHealth` for heartbeat response. **No deployment logic** — that lives on the node. | Heartbeat path |
 | `SystemVmTemplateSeeder` | Seed system VM templates into MongoDB (revision-aware) | Startup |

@@ -108,6 +108,12 @@ public sealed class TenantJourneyTests
         Assert.False(refused.IsSuccessStatusCode, "a VM with a 1 TB disk was accepted by a node with 120 GB");
         Assert.Contains("Not enough room on the node", await refused.Content.ReadAsStringAsync());
 
+        // The refused VM was never created: only the first one is listed and counts.
+        var vms = await Tenant.ReadAsync(await api.GetAsync("/api/vms"), "list VMs");
+        Assert.Equal(1, vms.GetProperty("data").GetProperty("totalCount").GetInt32());
+        var quotas = await Tenant.ReadAsync(await api.GetAsync("/api/user/me/quotas"), "read quotas");
+        Assert.Equal(1, quotas.GetProperty("data").GetProperty("currentVms").GetInt32());
+
         await tenant.DeleteVmAsync(vmId);
     }
 
