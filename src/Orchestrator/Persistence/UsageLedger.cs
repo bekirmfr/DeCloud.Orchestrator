@@ -169,20 +169,12 @@ public sealed class UsageLedger
         Replication = group["replication"].ToDecimal()
     };
 
-    /// <summary>The transactions since <paramref name="from"/> that settled a user's charges, newest first, with those charges added up per kind.</summary>
-    public Task<List<TransactionTotal>> GetUserTransactionsAsync(string userId, DateTime from) =>
-        GetTransactionsAsync(Where.Eq(r => r.UserId, userId), from);
-
-    /// <summary>The same for the transactions that paid a wallet.</summary>
-    public Task<List<TransactionTotal>> GetPayeeTransactionsAsync(
-        IEnumerable<string> walletSpellings, IEnumerable<string> nodeIds, DateTime from) =>
-        GetTransactionsAsync(PaidTo(walletSpellings, nodeIds), from);
-
-    private async Task<List<TransactionTotal>> GetTransactionsAsync(
-        FilterDefinition<UsageRecord> filter, DateTime from)
+    /// <summary>The transactions since <paramref name="from"/> that added earnings for a wallet, newest first, with the charges behind them added up per kind.</summary>
+    public async Task<List<TransactionTotal>> GetPayeeTransactionsAsync(
+        IEnumerable<string> walletSpellings, IEnumerable<string> nodeIds, DateTime from)
     {
         var rows = await Records.Aggregate()
-            .Match(filter & Where.Eq(r => r.SettledOnChain, true) & Where.Nin(r => r.SettlementTxHash, [null, ""]))
+            .Match(PaidTo(walletSpellings, nodeIds) & Where.Eq(r => r.SettledOnChain, true) & Where.Nin(r => r.SettlementTxHash, [null, ""]))
             .Group(new BsonDocument
             {
                 { "_id", new BsonDocument

@@ -50,19 +50,6 @@ public sealed class SettlementTests
         Assert.Equal(usage.Sum(u => u.GetProperty("split").GetProperty("cpu").GetDecimal()),
             month.Sum(r => r.GetProperty("resources").GetProperty("cpu").GetDecimal()));
 
-        // The list of transactions holds each settlement once, newest first, with what it paid for.
-        var transactions = await tenant.GetTransactionsAsync("spending");
-        Assert.Equal(SettlementTxs(usage).Order(), transactions.Select(TxHash).Order());
-        Assert.Equal(transactions.OrderByDescending(SentAt).Select(TxHash), transactions.Select(TxHash));
-        Assert.All(transactions, t =>
-        {
-            var charges = usage.Where(u => u.GetProperty("settlementTxHash").GetString() == TxHash(t)).ToList();
-            Assert.Equal(charges.Sum(Cost), t.GetProperty("total").GetDecimal());
-            Assert.Equal(charges.Sum(u => u.GetProperty("split").GetProperty("cpu").GetDecimal()),
-                t.GetProperty("resources").GetProperty("cpu").GetDecimal());
-            Assert.Equal(0m, t.GetProperty("unspecified").GetDecimal());
-        });
-
         // The books as a whole: every charge is split fully between payee and platform,
         // and nobody has used more credit than they bought.
         var admin = Tenant.Admin(_stack);
@@ -75,8 +62,6 @@ public sealed class SettlementTests
         Assert.True(books.GetProperty("creditsAdded").GetDecimal() >= 25m);
     }
 
-    private static string TxHash(JsonElement transaction) => transaction.GetProperty("txHash").GetString()!;
-    private static DateTime SentAt(JsonElement transaction) => transaction.GetProperty("sentAt").GetDateTime();
 
     [Fact]
     public async Task A_paid_template_pays_its_author()
@@ -134,14 +119,13 @@ public sealed class SettlementTests
         Assert.Equal(price * 0.85m, earned.GetProperty("settled").GetDecimal());
         Assert.Equal(price, (await tenant.GetStatisticsAsync("spending")).Sum(r => r.GetProperty("templateFees").GetDecimal()));
 
-        // And both find it in the same transaction: the tenant in full, the author after the platform fee.
-        var payout = Assert.Single(await author.GetTransactionsAsync("earnings"));
+        // The author finds the transaction that added it, after the platform fee.
+        var payout = Assert.Single(await author.GetEarningsTransactionsAsync());
+        Assert.Equal(fee.GetProperty("settlementTxHash").GetString(), payout.GetProperty("txHash").GetString());
         Assert.Equal(price * 0.85m, payout.GetProperty("total").GetDecimal());
         Assert.Equal(price * 0.85m, payout.GetProperty("templateFees").GetDecimal());
         Assert.Equal(price * 0.15m, payout.GetProperty("platformFee").GetDecimal());
-        var charge = Assert.Single(await tenant.GetTransactionsAsync("spending"), t => TxHash(t) == TxHash(payout));
-        Assert.Equal(price, charge.GetProperty("templateFees").GetDecimal());
-        Assert.Empty(await author.GetTransactionsAsync("spending"));
+        Assert.Empty(await tenant.GetEarningsTransactionsAsync());
 
         await tenant.DeleteVmAsync(vmId);
         var usage = await WaitUntilAllSettledAsync(tenant, vmId);

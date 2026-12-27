@@ -8,7 +8,7 @@ import { DepositModal } from "../DepositModal";
 // The window must pay by what the server says now, not by what the tab learned earlier.
 
 const COMPANY = "0x1111111111111111111111111111111111111111";
-const settings = { chainName: "Test", explorerUrl: "", usdcTokenAddress: "0x2", escrowContractAddress: "0x3", chainId: "1", minDeposit: 1, requiredConfirmations: 1 };
+const settings = { chainName: "Test", explorerUrl: "", usdcTokenAddress: "0x2", chainId: "1", minDeposit: 1, requiredConfirmations: 1 };
 const { api, buyCredits } = vi.hoisted(() => ({ api: vi.fn(), buyCredits: vi.fn(async () => ({ txHash: "0xabc" })) }));
 
 vi.mock("../../../auth/AuthProvider", () => ({

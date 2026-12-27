@@ -51,6 +51,10 @@ public sealed class CreditLedger
         }
     }
 
+    /// <summary>Every time credits were added to the user, newest first.</summary>
+    public Task<List<CreditEntry>> GetEntriesAsync(string userId) =>
+        Entries.Find(e => e.UserId == userId).SortByDescending(e => e.CreatedAt).ToListAsync();
+
     /// <summary>
     /// What the user can still spend: credits added minus everything charged. Negative when overdrawn.
     /// Throws until the books are open: "we don't know" must not be read as "no credit".

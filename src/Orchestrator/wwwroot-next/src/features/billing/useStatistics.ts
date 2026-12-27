@@ -122,7 +122,7 @@ export function formatUsdc(n: number): string {
   return Math.abs(n) >= 0.01 ? n.toFixed(2) : String(Number(n.toFixed(6)));
 }
 
-/** One on-chain payout transaction: the charges it covered, or what it paid out after the platform fee. */
+/** One on-chain transaction that added earnings, after the platform fee. */
 export interface TransactionRow {
   txHash: string; sentAt?: string | null; lastChargeAt: string;
   total: number; platformFee: number; resources: CostSplit; templateFees: number; unspecified: number;
@@ -132,26 +132,46 @@ export interface Transaction { txHash: string; sentAt?: string | null; lastCharg
 export const fromTransaction = ({ resources, templateFees, unspecified, ...t }: TransactionRow): Transaction =>
   ({ ...t, parts: { ...resources, templateFees, unspecified } });
 
-/** The transactions as text: every column and digit, tabs to paste into a sheet or commas for a CSV file. */
-export function transactionsText(rows: Transaction[], kind: StatsKind, symbol: string, separator: "\t" | ","): string {
-  // Plain digits, never 1e-7.
-  const amount = (n: number) => n.toFixed(9).replace(/\.?0+$/, "");
-  const earnings = kind === "earnings";
-  return [
-    ["Sent (UTC)", "Transaction", earnings ? `Received (${symbol})` : `Total (${symbol})`,
-      ...PARTS.map((p) => p.label), ...(earnings ? ["Platform fee (not in received)"] : [])],
-    ...rows.map((t) => [t.sentAt ?? `after ${t.lastChargeAt}`, t.txHash, amount(t.total),
-      ...PARTS.map((p) => amount(t.parts[p.key])), ...(earnings ? [amount(t.platformFee)] : [])]),
-  ].map((line) => line.join(separator)).join("\r\n");
+/** Credits added to the account. No transaction: the balance carried over from the old contract. */
+export interface Purchase { at: string; credits: number; txHash?: string | null }
+
+// Lists as text: tabs to paste into a sheet or commas for a CSV file. Plain digits, never 1e-7.
+const digits = (n: number) => n.toFixed(9).replace(/\.?0+$/, "");
+const asText = (lines: string[][], separator: "\t" | ",") => lines.map((line) => line.join(separator)).join("\r\n");
+
+/** The transactions with every column and digit. */
+export function transactionsText(rows: Transaction[], symbol: string, separator: "\t" | ","): string {
+  return asText([
+    ["Sent (UTC)", "Transaction", `Earned (${symbol})`, ...PARTS.map((p) => p.label), "Platform fee (not in earned)"],
+    ...rows.map((t) => [t.sentAt ?? `after ${t.lastChargeAt}`, t.txHash, digits(t.total),
+      ...PARTS.map((p) => digits(t.parts[p.key])), digits(t.platformFee)]),
+  ], separator);
 }
 
-export function useTransactions(api: Api, kind: StatsKind, period: Period, enabled: boolean) {
+export function purchasesText(rows: Purchase[], separator: "\t" | ","): string {
+  return asText([
+    ["Added (UTC)", "Credits", "Payment"],
+    ...rows.map((p) => [p.at, digits(p.credits), p.txHash ?? "carried over from the old contract"]),
+  ], separator);
+}
+
+export function useTransactions(api: Api, period: Period, enabled: boolean) {
   return useQuery({
-    queryKey: ["statistics", "transactions", kind, period],
+    queryKey: ["statistics", "transactions", period],
     queryFn: async () => {
       const from = periodStarts(period)[0]!.toISOString();
-      return (await api<TransactionRow[]>(`/api/payment/${kind}/transactions?from=${from}`)).map(fromTransaction);
+      return (await api<TransactionRow[]>(`/api/payment/earnings/transactions?from=${from}`)).map(fromTransaction);
     },
+    enabled,
+    staleTime: 60_000,
+  });
+}
+
+export function usePurchases(api: Api, enabled: boolean) {
+  return useQuery({
+    // Under "balance", so that a new purchase refreshes it.
+    queryKey: ["balance", "purchases"],
+    queryFn: () => api<Purchase[]>("/api/payment/purchases"),
     enabled,
     staleTime: 60_000,
   });
