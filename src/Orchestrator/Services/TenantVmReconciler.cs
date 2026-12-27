@@ -189,6 +189,9 @@ public class TenantVmReconciler : BackgroundService
                 // clears them — so this state is always self-releasing.
                 // Post-migration VMs have TargetNodeId == NodeId and pass.
                 string.IsNullOrEmpty(v.MigrationSourceNodeId) &&
+                // Shut down to be moved. While it is only being copied, a VM that crashes
+                // is started again like any other.
+                v.Move is null or { Step: VmMoveStep.Copying or VmMoveStep.Ready } &&
                 (string.IsNullOrEmpty(v.TargetNodeId) || v.TargetNodeId == v.NodeId))
             .ToList();
 

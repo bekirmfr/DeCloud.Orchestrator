@@ -149,6 +149,12 @@ public class DataStore
                 Builders<VirtualMachine>.IndexKeys.Ascending(v => v.NodeId),
                 new CreateIndexOptions { Name = "idx_node" }),
             new CreateIndexModel<VirtualMachine>(
+                Builders<VirtualMachine>.IndexKeys.Ascending(v => v.Move!.TargetNodeId),
+                new CreateIndexOptions { Name = "idx_moving_to", Sparse = true }),
+            new CreateIndexModel<VirtualMachine>(
+                Builders<VirtualMachine>.IndexKeys.Ascending(v => v.NonCompliantSince),
+                new CreateIndexOptions { Name = "idx_non_compliant", Sparse = true }),
+            new CreateIndexModel<VirtualMachine>(
                 Builders<VirtualMachine>.IndexKeys.Ascending(v => v.Status),
                 new CreateIndexOptions { Name = "idx_status" }),
             new CreateIndexModel<VirtualMachine>(
@@ -598,23 +604,42 @@ public class DataStore
     {
         if (!_useMongoDB)
             return ActiveVMs.Values
-                .Where(vm => vm.Spec.ReplicationFactor > 0 && vm.Status != VmStatus.Deleted)
+                .Where(vm => (vm.Spec.ReplicationFactor > 0 || vm.Move != null) && vm.Status != VmStatus.Deleted)
                 .ToList();
 
         return await VmsCollection!
-            .Find(vm => vm.Spec.ReplicationFactor > 0 && vm.Status != VmStatus.Deleted)
+            .Find(vm => (vm.Spec.ReplicationFactor > 0 || vm.Move != null) && vm.Status != VmStatus.Deleted)
             .ToListAsync();
     }
 
-    /// <summary>Those of the given VMs that were deleted. An unknown VM is not among them.</summary>
+    /// <summary>VMs on their way to a node that isn't theirs yet.</summary>
+    public async Task<List<VirtualMachine>> GetVmsMovingToAsync(string nodeId) =>
+        await VmsCollection!.Find(vm => vm.Move!.TargetNodeId == nodeId && vm.NodeId != nodeId).ToListAsync();
+
+    public async Task<List<string>> GetMovingVmIdsAsync() =>
+        await VmsCollection!.Find(Builders<VirtualMachine>.Filter.Gt(vm => vm.Move!.TargetNodeId, ""))
+            .Project(vm => vm.Id).ToListAsync();
+
+    /// <summary>Running VMs whose node breaks their placement rules and that aren't moving yet.</summary>
+    public async Task<List<string>> GetNonCompliantVmIdsAsync() =>
+        await VmsCollection!.Find(vm => vm.NonCompliantSince > DateTime.MinValue && vm.Status == VmStatus.Running &&
+                                        vm.Move == null && vm.Role == VmRole.General)
+            .Project(vm => vm.Id).ToListAsync();
+
+    /// <summary>
+    /// Those of the given VMs that no longer have copies: they were deleted, or never had any
+    /// but for a move that is over. An unknown VM is not among them.
+    /// </summary>
     public async Task<List<string>> GetDeletedVmsAsync(IEnumerable<string> vmIds)
     {
         var ids = vmIds.Distinct().ToList();
         if (!_useMongoDB)
-            return ids.Where(id => ActiveVMs.TryGetValue(id, out var vm) && vm.Status == VmStatus.Deleted).ToList();
+            return ids.Where(id => ActiveVMs.TryGetValue(id, out var vm) &&
+                                   (vm.Status == VmStatus.Deleted || vm.Spec.ReplicationFactor == 0 && vm.Move == null)).ToList();
 
         return await VmsCollection!
-            .Find(vm => ids.Contains(vm.Id) && vm.Status == VmStatus.Deleted)
+            .Find(vm => ids.Contains(vm.Id) &&
+                        (vm.Status == VmStatus.Deleted || vm.Spec.ReplicationFactor == 0 && vm.Move == null))
             .Project(vm => vm.Id)
             .ToListAsync();
     }
@@ -848,12 +873,31 @@ public class DataStore
         {
             await RetryMongoOperationAsync(async () =>
             {
-                await VmsCollection!.ReplaceOneAsync(
-                    v => v.Id == vm.Id,
-                    vm,
-                    new ReplaceOptions { IsUpsert = true });
+                try
+                {
+                    await VmsCollection!.ReplaceOneAsync(UnlessDeleted(vm), vm, new ReplaceOptions { IsUpsert = true });
+                }
+                catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+                {
+                    ActiveVMs.TryRemove(vm.Id, out _);
+                    _logger.LogInformation(
+                        "VM {VmId} was deleted meanwhile; a late change ({Status}) is dropped", vm.Id, vm.Status);
+                }
             }, $"persist VM {vm.Id}");
         }
+    }
+
+    /// <summary>
+    /// The stored VM, unless it is Deleted: that is final, so whoever still holds an older copy
+    /// (a heartbeat, say) must not bring the VM back. With upsert, a deleted VM then fails as
+    /// a duplicate key.
+    /// </summary>
+    private static FilterDefinition<VirtualMachine> UnlessDeleted(VirtualMachine vm)
+    {
+        var filter = Builders<VirtualMachine>.Filter;
+        return vm.Status == VmStatus.Deleted
+            ? filter.Eq(v => v.Id, vm.Id)
+            : filter.Eq(v => v.Id, vm.Id) & filter.Ne(v => v.Status, VmStatus.Deleted);
     }
 
     /// <summary>
@@ -947,9 +991,7 @@ public class DataStore
             try
             {
                 var vmUpdates = ActiveVMs.Values.Select(vm =>
-                    new ReplaceOneModel<VirtualMachine>(
-                        Builders<VirtualMachine>.Filter.Eq(v => v.Id, vm.Id),
-                        vm)
+                    new ReplaceOneModel<VirtualMachine>(UnlessDeleted(vm), vm)
                     {
                         IsUpsert = true
                     }).ToList();

@@ -16,6 +16,7 @@ import { DepositModal } from "../billing/DepositModal";
 import { credits } from "../billing/useBalance";
 import { PasswordReveal } from "./PasswordReveal";
 import type { AppError } from "../../api/errors";
+import { useOnlineNodes } from "../nodes/useNodes";
 import { cores, VmSpec } from "../vms/VmSpec";
 
 // Phase 3 · deploy sub-step 2 — the ONE-CLICK deploy page.
@@ -94,6 +95,7 @@ export function DeployPage() {
     const deploy = useDeploy(api);
     const images = useImages(api);
     const vocab = useConstraintVocabulary(api);
+    const onlineNodes = useOnlineNodes(api);
 
     const [vmName, setVmName] = useState("");
     const [customize, setCustomize] = useState(false);
@@ -440,6 +442,7 @@ export function DeployPage() {
                                 <div style={{ gridColumn: "1 / -1" }}>
                                     <ConstraintBuilder
                                         vocab={vocab.data}
+                                        nodes={onlineNodes}
                                         locked={lockedConstraints}
                                         value={userConstraints}
                                         onChange={setUserConstraints}

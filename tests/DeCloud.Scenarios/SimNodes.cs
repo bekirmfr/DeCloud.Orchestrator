@@ -32,6 +32,11 @@ public static class SimNodes
     public static async Task ChangeDiskAsync(string container, string vmId) =>
         Assert.NotNull(await DockerAsync("exec", container, "sh", "-c", $"rm $(find / -xdev -path '*/{vmId}/lazysync.json')"));
 
+    /// <summary>Marks a VM as breaking its rules where it is. Only while the orchestrator is stopped, or it overwrites this.</summary>
+    public static async Task FlagNonCompliantAsync(string vmId) =>
+        Assert.Contains("1", await DockerAsync("exec", "decloud-dev-mongo-1", "mongosh", "--quiet", "decloud_dev", "--eval",
+            $"db.vms.updateOne({{_id: '{vmId}'}}, {{$set: {{NonCompliantSince: new Date(), NonComplianceReason: 'scenario test'}}}}).modifiedCount"));
+
     /// <summary>What the node wrote to its log.</summary>
     public static async Task<string> LogAsync(string container) => (await DockerAsync("logs", container))!;
 

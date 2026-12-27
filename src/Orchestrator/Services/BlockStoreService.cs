@@ -216,9 +216,14 @@ public record GuestStore(string PeerId, int Owner, int Place);
 /// <param name="Places">
 /// Where the customer's location rules allow copies; null without such rules. Empty: nowhere.
 /// </param>
+/// <param name="Next">
+/// The block store on the node that the VM is moving to. It gets a whole copy besides
+/// <paramref name="Copies"/>, which is 0 for a VM that has none otherwise.
+/// </param>
 public record GuestVm(
     string VmId, string Host, int Copies,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<int>? Places);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<int>? Places,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Next = null);
 
 public interface IBlockStoreService
 {
@@ -226,7 +231,7 @@ public interface IBlockStoreService
 
     Task<BlockStoreGuests> GetGuestsAsync();
 
-    /// <summary>Those of the given VMs that were deleted. An unknown VM is not among them.</summary>
+    /// <summary>Those of the given VMs that have no copies any more. An unknown VM is not among them.</summary>
     Task<List<string>> GetDeletedVmsAsync(IEnumerable<string> vmIds);
 
     // CID index (secondary index — DHT is primary source of truth)
@@ -247,6 +252,9 @@ public interface IBlockStoreService
         int replicationFactor = 3,
         Dictionary<long, string>? chunkMap = null,
         CancellationToken ct = default);
+
+    /// <summary>Forget a VM's manifest, so that the next one registered is its first.</summary>
+    Task DeleteManifestAsync(string vmId);
 
     // Replication audit (Phase D implementation; interface defined now)
     Task<ReplicationAudit> AuditManifestReplicationAsync(string vmId, CancellationToken ct = default);
@@ -325,7 +333,11 @@ public class BlockStoreService : IBlockStoreService
         var vms = new List<GuestVm>();
         foreach (var vm in await _dataStore.GetVmsWithCopiesAsync())
         {
-            if (vm.NodeId == null || !storeOf.TryGetValue(vm.NodeId, out var host)) continue;
+            // Until a moving VM runs on its new node, nothing changes for the stores.
+            var hostId = vm.Move?.SourceNodeId ?? vm.NodeId;
+            if (hostId == null || !storeOf.TryGetValue(hostId, out var host)) continue;
+            var next = vm.Move == null ? null : storeOf.GetValueOrDefault(vm.Move.TargetNodeId);
+            if (vm.Spec.ReplicationFactor == 0 && next == null) continue;
             var rules = (vm.Spec.Constraints ?? [])
                 .Where(c => ConstraintTargets.Node.IsLocation(c.Target))
                 .ToList();
@@ -334,7 +346,7 @@ public class BlockStoreService : IBlockStoreService
                 : places.Values
                     .Where(p => rules.All(r => _constraintEvaluator.Evaluate(r, p.Example).Passed))
                     .Select(p => p.Number)
-                    .ToList()));
+                    .ToList(), next));
         }
         return new BlockStoreGuests(peerIds, stores, vms);
     }
@@ -524,6 +536,12 @@ public class BlockStoreService : IBlockStoreService
             blockCount, record.BlockSizeKb, record.ManifestType);
 
         return record;
+    }
+
+    public async Task DeleteManifestAsync(string vmId)
+    {
+        await _dataStore.DeleteManifestAsync(vmId);
+        _manifestCache.TryRemove(vmId, out _);
     }
 
     public async Task<ReplicationAudit> AuditManifestReplicationAsync(

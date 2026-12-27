@@ -5,6 +5,10 @@ import { revealPassword } from "./walletPassword";
 import { useVm, useVmAction, useDeleteVm, useVmMetrics, type VmDetail, type VmMetrics } from "./useVms";
 import { vmStatusBadge, allowedActions, normalizeStatus, unpaidStopTime, wasStoppedUnpaid, type BadgeTone, type VmAction } from "./vmStatus";
 import { copySummary } from "./vmCopies";
+import { canMigrate, isSwitchingOver } from "./migration";
+import { MigrationCard } from "./MigrationCard";
+import { countryName } from "../deploy/constraintNames";
+import { credits } from "../billing/useBalance";
 import type { AppError } from "../../api/errors";
 import { useVmRealtime } from "../../realtime/useVmRealtime";
 
@@ -20,8 +24,8 @@ const TONE_STYLE: Record<BadgeTone, { bg: string; fg: string }> = {
   error:        { bg: "var(--danger-soft)",  fg: "var(--danger)" },
 };
 
-function StatusBadge({ vm }: { vm: Pick<VmDetail, "status" | "isRecovering"> }) {
-  const { label, tone } = vmStatusBadge(vm.status, vm.isRecovering);
+function StatusBadge({ vm }: { vm: Pick<VmDetail, "status" | "isRecovering" | "move"> }) {
+  const { label, tone } = isSwitchingOver(vm.move) ? vmStatusBadge("Migrating") : vmStatusBadge(vm.status, vm.isRecovering);
   const s = TONE_STYLE[tone];
   return (
     <span style={{ display: "inline-block", padding: "2px 10px", borderRadius: "var(--radius-pill)", fontSize: "var(--text-sm)", fontWeight: "var(--fw-medium)", background: s.bg, color: s.fg }}>
@@ -177,7 +181,8 @@ export function VmDetailPage() {
 
   const vm = data.vm;
   const stopTime = unpaidStopTime(vm.status, vm.billingInfo?.unpaidStopAt);
-  const actions = allowedActions(vm.status, vm.powerState, vm.complianceHold);
+  const switchingOver = isSwitchingOver(vm.move);
+  const actions = switchingOver ? [] : allowedActions(vm.status, vm.powerState, vm.complianceHold);
 
   function onAction(a: VmAction) {
     action.mutate({ id, action: a });
@@ -207,6 +212,7 @@ export function VmDetailPage() {
           {actions.map((a) => (
             <button key={a} className="btn-ghost" onClick={() => onAction(a)} disabled={action.isPending}>{a}</button>
           ))}
+          {canMigrate(vm) && <Link to="migrate" className="btn-ghost">Migrate</Link>}
           <button className="btn-ghost" onClick={onDelete} disabled={del.isPending || vm.complianceHold} style={{ color: "var(--danger)", borderColor: "var(--danger)" }}>Delete</button>
         </div>
       </header>
@@ -221,9 +227,11 @@ export function VmDetailPage() {
           Stopped because your credit ran out. The disk is kept: <Link to="/wallet">buy credits</Link>, then start it again.
         </p>
       )}
-      {vm.statusMessage && !stopTime && (
+      {vm.statusMessage && !stopTime && !vm.move && (
         <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>{vm.statusMessage}</p>
       )}
+
+      {vm.move && <MigrationCard id={id} move={vm.move} />}
 
       {/* Connectivity: the entry points to the direct-access and custom-domain
           modal-routes (Outlet below). These are relative links → /vms/:id/ports
@@ -254,7 +262,9 @@ export function VmDetailPage() {
         </Card>
 
         <Card title="Details">
-          <Row k="Node" v={vm.nodeId} />
+          <Row k="Node" v={data.hostNode?.name ?? vm.nodeId} />
+          {countryName(data.hostNode?.country) && <Row k="Country" v={countryName(data.hostNode?.country)} />}
+          {!!vm.billingInfo?.hourlyRateCrypto && <Row k="Price" v={`${credits(vm.billingInfo.hourlyRateCrypto.toFixed(4))}/h`} />}
           <Row k="Created" v={new Date(vm.createdAt).toLocaleString()} />
           {vm.startedAt && <Row k="Started" v={new Date(vm.startedAt).toLocaleString()} />}
           {vm.stoppedAt && <Row k="Stopped" v={new Date(vm.stoppedAt).toLocaleString()} />}

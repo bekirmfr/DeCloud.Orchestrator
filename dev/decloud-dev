@@ -8,8 +8,8 @@
 #   dev/decloud-dev test     run the scenario tests (tests/DeCloud.Scenarios)
 #                            against the running stack; extra args go to dotnet test
 #   dev/decloud-dev test <recipe>
-#                            only that area: security, ops, copies, billing or
-#                            settlement (which also runs the contract's own tests)
+#                            only that area: security, ops, copies, migration, billing
+#                            or settlement (which also runs the contract's own tests)
 #   dev/decloud-dev status   containers and nodes as the orchestrator sees them
 #   dev/decloud-dev logs [service...]
 #   dev/decloud-dev down     stop and delete everything, including the keys

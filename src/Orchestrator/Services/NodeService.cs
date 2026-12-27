@@ -1402,9 +1402,11 @@ public class NodeService : INodeService
 
         var allNodeVms = await _dataStore.GetVmsByNodeAsync(nodeId);
 
+        // Room is also held for VMs that are still on their way here from another node.
         var stillProvisioningVms = allNodeVms
             .Where(v => v.Status == VmStatus.Provisioning
                      && !reportedVmIds.Contains(v.Id)) // confirmed-running VMs excluded
+            .Concat(await _dataStore.GetVmsMovingToAsync(nodeId))
             .ToList();
 
         var prevReservedMemory = node.ReservedResources.MemoryBytes;
@@ -1593,6 +1595,9 @@ public class NodeService : INodeService
 
                 var vm = await _dataStore.GetVmAsync(reported.VmId);
 
+                // The new node hasn't started it yet. If it can't, this one is the only one left.
+                if (vm?.MigrationSourceNodeId == nodeId) continue;
+
                 // VM exists but belongs to a different node
                 if (vm == null || vm.NodeId != nodeId)
                 {
@@ -1619,10 +1624,9 @@ public class NodeService : INodeService
 
         var systemTemplatesPending = await DetectStaleSystemTemplates(node, heartbeat.SystemTemplateVersions);
 
-        var heldVmIds = (await _dataStore.GetVmsByNodeAsync(nodeId))
-            .Where(v => v.ComplianceHold)
-            .Select(v => v.Id)
-            .ToList();
+        var vmsHere = await _dataStore.GetVmsByNodeAsync(nodeId);
+        var heldVmIds = vmsHere.Where(v => v.ComplianceHold).Select(v => v.Id).ToList();
+        var movingVmIds = vmsHere.Where(v => v.Move?.SourceNodeId == nodeId).Select(v => v.Id).ToList();
 
         return new NodeHeartbeatResponse(
         true,
@@ -1634,7 +1638,8 @@ public class NodeService : INodeService
         settingsDrift,
         node.IsSchedulingReady,
         heldVmIds.Count > 0 ? heldVmIds : null,
-        _agentKeys.For(node));
+        _agentKeys.For(node),
+        movingVmIds);
     }
 
     /// <summary>
@@ -1855,6 +1860,15 @@ public class NodeService : INodeService
         affectedVm.ActiveCommandType = null;
         affectedVm.ActiveCommandIssuedAt = null;
 
+        // Go by the command, not by the status: a VM deleted while it was being created may
+        // have been set to Running again by the answer to its creation. What its owner deleted
+        // and the node has deleted is deleted.
+        var isDelete = registration != null
+            ? registration.CommandType == NodeCommandType.DeleteVm
+            : affectedVm.Status == VmStatus.Deleting;
+        if (isDelete && affectedVm.Status != VmStatus.Deleted)
+            affectedVm.Status = VmStatus.Deleting;
+
         // Persist the cleared ActiveCommandId unconditionally. The status-transition
         // branches below may not match (e.g. VM is already Error due to a prior timeout)
         // leaving the field dirty in memory only. Saving here ensures late acks always
@@ -1934,7 +1948,7 @@ public class NodeService : INodeService
             // Route failure transitions through lifecycle manager
             var failLifecycleManager = _serviceProvider.GetRequiredService<IVmLifecycleManager>();
 
-            if (affectedVm.Status == VmStatus.Deleting)
+            if (isDelete)
             {
                 // ====================================================================
                 // RECONCILIATION: If VM doesn't exist on node, treat as success
@@ -2005,7 +2019,14 @@ public class NodeService : INodeService
                     rolledBack.TargetNodeId = null;
                     rolledBack.MigrationSourceNodeId = null;
 
-                    if (isTerminal)
+                    if (rolledBack.Move != null)
+                    {
+                        // The node before still has it: VmMover ends the move.
+                        rolledBack.PushMessage(
+                            $"Node {nodeId} couldn't build the VM: {ack.ErrorMessage ?? "unknown"}",
+                            VmMessageLevel.Warning, "migration");
+                    }
+                    else if (isTerminal)
                     {
                         // Re-issuing the identical command cannot help. Mark
                         // Unrecoverable so the scan does not loop on it.
@@ -2092,7 +2113,7 @@ public class NodeService : INodeService
 
         var lifecycleManager = _serviceProvider.GetRequiredService<IVmLifecycleManager>();
 
-        if (affectedVm.Status == VmStatus.Deleting)
+        if (isDelete)
         {
             _logger.LogInformation(
                 "Deletion confirmed for VM {VmId} - transitioning to Deleted",
@@ -2131,6 +2152,7 @@ public class NodeService : INodeService
 
             // Node-clock time of the confirmation, for heartbeat ghost detection.
             affectedVm.NodeConfirmedAt = ack.CompletedAt;
+            await _serviceProvider.GetRequiredService<VmRebuilder>().SettleOnNewNodeAsync(affectedVm);
             await _dataStore.SaveVmAsync(affectedVm);
 
             await lifecycleManager.TransitionAsync(
@@ -2139,9 +2161,13 @@ public class NodeService : INodeService
                 TransitionContext.CommandAck(commandId, nodeId, ack.CompletedAt));
 
             // ── Post-migration replication recovery ──────────────────────────────
-            // LazysyncStatus.Migrating is only set by MigrateVmAsync — this branch
+            // LazysyncStatus.Migrating is only set by VmRebuilder — this branch
             // fires exclusively on successful migration acks, not on fresh creates.
-            if (affectedVm.LazysyncStatus == LazysyncStatus.Migrating &&
+            if (affectedVm.Move != null)
+            {
+                await _serviceProvider.GetRequiredService<VmRebuilder>().FinishMoveAsync(affectedVm);
+            }
+            else if (affectedVm.LazysyncStatus == LazysyncStatus.Migrating &&
                 affectedVm.Spec.ReplicationFactor > 0)
             {
                 var postMigration = await _dataStore.GetVmAsync(affectedVm.Id);
@@ -2697,6 +2723,8 @@ public class NodeService : INodeService
             var vmId = reported.VmId;
 
             var vm = await _dataStore.GetVmAsync(vmId);
+            // What another node still has of a VM says nothing about the VM.
+            if (vm != null && vm.NodeId != nodeId) continue;
             if (vm != null)
             {
                 // Update existing VM state
@@ -2882,6 +2910,12 @@ public class NodeService : INodeService
 
                     if (accessChanged)
                         await _notifications.BroadcastAccessInfoAsync(vm.Id, vm.AccessInfo!);
+                }
+
+                if (vm.Move is { } move && move.LastVersion != reported.StoppedVersion)
+                {
+                    move.LastVersion = reported.StoppedVersion;
+                    await _dataStore.SaveVmAsync(vm);
                 }
 
                 // Update per-service readiness from node agent

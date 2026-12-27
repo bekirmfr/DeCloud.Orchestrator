@@ -615,7 +615,7 @@ public class VmService : IVmService
         };
     }
 
-    public async Task<bool> PerformVmActionAsync(string vmId, VmAction action, string? userId = null)
+    public async Task<bool> PerformVmActionAsync(string vmId, VmAction action, string? userId = null, bool forMove = false)
     {
         var vm = await _dataStore.GetVmAsync(vmId);
         if (vm == null)
@@ -677,8 +677,15 @@ public class VmService : IVmService
         // auto-resume by itself, and once lifted the VM goes back to what it was.
         if (action == VmAction.Start)
             vm.DesiredStatus = VmStatus.Running;
-        else if (action is VmAction.Stop or VmAction.ForceStop && !vm.ComplianceHold)
+        else if (action is VmAction.Stop or VmAction.ForceStop && !vm.ComplianceHold && !forMove)
             vm.DesiredStatus = VmStatus.Stopped;
+
+        // Whoever stops the VM doesn't want it to start on another node.
+        if (action is VmAction.Stop or VmAction.ForceStop && !forMove && vm.Move?.SourceNodeId == vm.NodeId)
+        {
+            vm.Move = null;
+            vm.PushMessage("The move was cancelled, because the VM is being stopped.", VmMessageLevel.Info, "move");
+        }
 
         vm.PushMessage($"{action} command sent to node.", VmMessageLevel.Info, "user");
 
@@ -829,17 +836,16 @@ public class VmService : IVmService
             vm.ActiveCommandId = command.CommandId;
             vm.ActiveCommandType = NodeCommandType.DeleteVm;
             vm.ActiveCommandIssuedAt = DateTime.UtcNow;
+            vm.PushMessage($"Delete command sent to node {vm.NodeId}.", VmMessageLevel.Info, "user");
 
-            // Queue command for node
+            // Saved before the command goes out and not after: the node may confirm at once,
+            // and saving this copy then would turn Deleted back into Deleting for good.
+            await _dataStore.SaveVmAsync(vm);
             await _commandService.DeliverCommandAsync(vm.NodeId, command);
 
             _logger.LogInformation(
                 "DeleteVm command {CommandId} queued for VM {VmId} on node {NodeId}",
                 command.CommandId, vmId, vm.NodeId);
-
-            // Update status message (keep command ID for legacy fallback)
-            vm.PushMessage($"Delete command sent to node {vm.NodeId}.", VmMessageLevel.Info, "user");
-            await _dataStore.SaveVmAsync(vm);
         }
         else
         {

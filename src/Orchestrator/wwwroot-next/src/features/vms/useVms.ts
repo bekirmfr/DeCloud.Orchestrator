@@ -1,6 +1,8 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Api } from "../../api/client";
 import { vmActionOrdinal } from "./vmStatus";
+import type { VmMove } from "./migration";
+import type { Constraint } from "../deploy/deploySubmit";
 import type { VmStatus, VmPowerState, VmAction } from "./vmStatus";
 
 // Server data = TanStack Query. Endpoints GROUNDED against the ORCHESTRATOR
@@ -16,6 +18,8 @@ export interface VmSpec {
   replicationFactor?: number;     // copies of the disk kept on other nodes (0 = none)
   gpuMode?: string | number;      // GpuMode enum (0 = None) — already serialized in `spec`
   qualityTier?: string | number;  // QualityTier enum — already serialized in `spec`
+  deploymentMode?: string | number; // DeploymentMode enum (1 = Container: no disk of its own)
+  constraints?: Constraint[] | null;
 }
 
 export interface VmSummary {
@@ -98,7 +102,8 @@ export interface VmDetail {
   updatedAt?: string;
   startedAt?: string | null;
   stoppedAt?: string | null;
-  billingInfo?: { unpaidStopAt?: string | null } | null;
+  billingInfo?: { unpaidStopAt?: string | null; hourlyRateCrypto?: number } | null;
+  move?: VmMove | null;                      // set while it is migrated to another node
   copyProgress?: VmCopyProgress | null;
   lastLazysyncAt?: string | null;            // when a full copy was last found
   currentManifestBlockCount?: number | null; // blocks of that copy; null = there is none
@@ -122,8 +127,12 @@ export function useVm(api: Api, id: string) {
     queryKey: ["vm", id],
     queryFn: () => api<VmDetailResponse>(`/api/vms/${id}`),
     enabled: !!id,
-    // The copies are counted every few minutes, and no event announces the result.
-    refetchInterval: (query) => (query.state.data?.vm.spec.replicationFactor ? 60_000 : false),
+    // The copies are counted every few minutes, and no event announces the result. A
+    // migration does announce its steps; this is for when the live connection is down.
+    refetchInterval: (query) => {
+      const vm = query.state.data?.vm;
+      return vm?.move ? 10_000 : vm?.spec.replicationFactor ? 60_000 : false;
+    },
   });
 }
 

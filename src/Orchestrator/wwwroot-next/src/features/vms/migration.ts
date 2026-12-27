@@ -1,0 +1,110 @@
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Api } from "../../api/client";
+import type { Constraint, SchedulingPreview } from "../deploy/deploySubmit";
+import { useDebounced } from "../deploy/useDeploy";
+import type { VmDetail } from "./useVms";
+import { normalizeStatus } from "./vmStatus";
+
+// Migrating a VM to another node on its owner's request (VmMigrationController). How far
+// it is comes with the VM itself, as vm.move; the server does every step on its own.
+
+export type VmMoveStep = "Copying" | "Ready" | "Stopping" | "LastCopy" | "Starting";
+
+export interface VmMove {
+  targetNodeName: string;
+  waitForOwner: boolean;
+  step: VmMoveStep;
+  offSince?: string | null;
+  blocksThere?: number | null;   // blocks of the disk that the new node has; null = not counted yet
+  blocksTotal?: number | null;
+}
+
+export interface MigrationNode {
+  nodeId: string;
+  name: string;
+  country?: string | null;
+  region?: string | null;
+  hourlyRate: number;
+  uptimePercentage: number;
+  networkBitsPerSecond?: number | null; // of the network card, not a measurement
+}
+
+export interface MigrationOptions {
+  totalOnline: number;           // without the node the VM is on
+  rejectionReasons: SchedulingPreview["rejectionReasons"];
+  nodes: MigrationNode[];        // the best match first
+  currentHourlyRate: number;
+}
+
+/** From the shutdown on: the VM is off, and nobody can use it or change its state. */
+export const isSwitchingOver = (move?: VmMove | null) =>
+  !!move && (move.step === "Stopping" || move.step === "LastCopy" || move.step === "Starting");
+
+/** Whether to offer it. The server decides (VmMover.StartAsync). A container has no disk to copy. */
+export function canMigrate(vm: Pick<VmDetail, "status" | "complianceHold" | "move" | "spec">): boolean {
+  const container = vm.spec.deploymentMode === 1 || vm.spec.deploymentMode === "Container";
+  return normalizeStatus(vm.status) === "Running" && !vm.complianceHold && !vm.move && !container;
+}
+
+export interface MoveStage { label: string; detail: string; state: "done" | "now" | "next"; percent?: number }
+
+/** The three things an owner sees happen. */
+export function moveStages(move: VmMove): MoveStage[] {
+  const { blocksThere: there, blocksTotal: total } = move;
+  const counted = there != null && !!total;
+  const blocks = counted ? `${there.toLocaleString("en")} of ${total.toLocaleString("en")} blocks` : null;
+  const percent = counted ? Math.floor((there / total) * 100) : undefined;
+  const at = ["Copying", "Ready", "Stopping", "LastCopy", "Starting"].indexOf(move.step);
+  const state = (from: number, to: number) => (at < from ? "next" : at > to ? "done" : "now");
+  return [
+    {
+      label: "Copy the disk to the new node", state: at === 0 ? "now" : "done",
+      ...(at === 0 && { percent }),
+      detail: at > 0 ? "The new node has a full copy." : `Your VM keeps running.${blocks ? ` ${blocks}.` : ""}`,
+    },
+    {
+      label: "Shut down and copy the last changes", state: state(2, 3),
+      ...(move.step === "LastCopy" && { percent }),
+      detail: move.step === "Stopping" ? "The VM is shutting down."
+        : move.step === "LastCopy" ? `The VM is off.${blocks ? ` ${blocks}.` : ""}`
+        : at > 3 ? "Everything is there."
+        : move.waitForOwner ? "Waits until you press Switch over." : "Starts by itself when the copy is ready.",
+    },
+    {
+      label: "Start on the new node", state: state(4, 4),
+      detail: at === 4 ? "The new node builds the disk and starts the VM." : "Your VM is off during these last two steps.",
+    },
+  ];
+}
+
+/** Which nodes the VM can move to under these constraints, with room for it and what it costs there. */
+export function useMigrationOptions(api: Api, id: string, constraints: Constraint[]) {
+  const body = useDebounced(JSON.stringify({ constraints }), 500);
+  return useQuery({
+    queryKey: ["migration-options", id, body],
+    queryFn: () => api<MigrationOptions>(`/api/vms/${id}/migration/options`, { method: "POST", body }),
+    enabled: !!id,
+    staleTime: 15_000,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export interface MigrationRequest { constraints: Constraint[]; nodeId?: string; whenISaySo: boolean }
+
+function useMigrationCall<T>(api: Api, id: string, call: (api: Api, request: T) => Promise<boolean>) {
+  const qc = useQueryClient();
+  return useMutation<boolean, Error, T>({
+    mutationFn: (request) => call(api, request),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["vm", id] }),
+  });
+}
+
+export const useStartMigration = (api: Api, id: string) =>
+  useMigrationCall<MigrationRequest>(api, id, (a, request) =>
+    a<boolean>(`/api/vms/${id}/migration`, { method: "POST", body: JSON.stringify(request) }));
+
+export const useSwitchOver = (api: Api, id: string) =>
+  useMigrationCall<void>(api, id, (a) => a<boolean>(`/api/vms/${id}/migration/switch`, { method: "POST" }));
+
+export const useCancelMigration = (api: Api, id: string) =>
+  useMigrationCall<void>(api, id, (a) => a<boolean>(`/api/vms/${id}/migration`, { method: "DELETE" }));

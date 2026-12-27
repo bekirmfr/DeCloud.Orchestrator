@@ -412,8 +412,8 @@ public class VmLifecycleManager : IVmLifecycleManager
     }
 
     /// <summary>
-    /// Opens the ports of the VM's template and settles the template's fee, as soon
-    /// as a heartbeat has brought the VM's address. Gives up when the VM is no longer
+    /// Opens the ports that the VM had on its last node and those of its template, and
+    /// settles the template's fee, as soon as a heartbeat has brought the VM's address. Gives up when the VM is no longer
     /// Running; the next time it is, this starts again.
     /// </summary>
     private async Task SetUpTemplateAsync(string vmId)
@@ -425,10 +425,17 @@ public class VmLifecycleManager : IVmLifecycleManager
             while (true)
             {
                 vm = await _dataStore.GetVmAsync(vmId);
-                if (vm is not { Status: VmStatus.Running } || string.IsNullOrEmpty(vm.TemplateId)) return;
+                if (vm is not { Status: VmStatus.Running } ||
+                    string.IsNullOrEmpty(vm.TemplateId) && vm.DirectAccess?.PortsToReopen == null) return;
                 if (!string.IsNullOrEmpty(vm.NetworkConfig?.PrivateIp)) break;
                 await Task.Delay(TimeSpan.FromSeconds(2));
             }
+
+            if (vm.DirectAccess?.PortsToReopen != null)
+                await SafeExecuteAsync(
+                    () => _serviceProvider.GetRequiredService<DirectAccessService>().ReopenPortsAsync(vm.Id),
+                    "Ports from the last node", vm.Id);
+            if (string.IsNullOrEmpty(vm.TemplateId)) return;
 
             await SafeExecuteAsync(
                 () => AutoAllocateTemplatePortsAsync(vm),
@@ -519,7 +526,7 @@ public class VmLifecycleManager : IVmLifecycleManager
         // querying DHT for a VM that no longer exists.
         await SafeExecuteAsync(async () =>
         {
-            await _dataStore.DeleteManifestAsync(vm.Id);
+            await _serviceProvider.GetRequiredService<IBlockStoreService>().DeleteManifestAsync(vm.Id);
             _logger.LogInformation("VM {VmId}: manifest record deleted", vm.Id);
         }, "Manifest deletion", vm.Id);
 

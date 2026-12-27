@@ -9,7 +9,7 @@ public interface IVmService
     Task<CreateVmResponse> CreateVmAsync(string userId, CreateVmRequest request, string? targetNodeId = null);
     Task<List<VirtualMachine>> GetVmsByUserAsync(string userId, VmStatus? statusFilter = null);
     Task<PagedResult<VmSummaryDto>> ListVmsAsync(string? userId, ListQueryParams queryParams);
-    Task<bool> PerformVmActionAsync(string vmId, VmAction action, string? userId = null);
+    Task<bool> PerformVmActionAsync(string vmId, VmAction action, string? userId = null, bool forMove = false);
 
     /// <summary>
     /// Admin compliance hold on a single VM. held=true stops it (if running) and sets
