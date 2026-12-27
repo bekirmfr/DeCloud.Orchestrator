@@ -402,11 +402,20 @@ public class VmSchedulingService : IVmSchedulingService
             return $"Load too high ({node.LatestMetrics.LoadAverage:F2} > {config.Limits.MaxLoadAverage})";
 
         // =====================================================
-        // FILTER 7: Minimum Free Memory
+        // FILTER 7: Memory that is really free
+        //
+        // The capacity check adds up what was promised to VMs. This looks at the
+        // machine itself, as its last heartbeat reported it: other programs of the
+        // operator use memory too. The node checks the same once more right before
+        // it creates the VM. No report, no new VMs.
         // =====================================================
-        var freeMemoryMb = (node.TotalResources.MemoryBytes - node.ReservedResources.MemoryBytes - node.UsedResources.MemoryBytes) / (1024 * 1024);
-        if (freeMemoryMb < config.Limits.MinFreeMemoryMb)
-            return $"Insufficient free memory ({freeMemoryMb}MB < {config.Limits.MinFreeMemoryMb}MB)";
+        if (node.LatestMetrics?.HostFreeMemoryBytes is not { } hostFreeMemory)
+            return "Node does not report its free memory (update the node)";
+
+        var neededMemory = spec.MemoryBytes + config.Limits.MinFreeMemoryMb * 1024 * 1024;
+        if (hostFreeMemory < neededMemory)
+            return FormattableString.Invariant(
+                $"Not enough free memory on the node ({hostFreeMemory / (1024.0 * 1024 * 1024):F1} GB free, {neededMemory / (1024.0 * 1024 * 1024):F1} GB needed)");
 
         // =====================================================
         // FILTER 8: All node obligations must be Active

@@ -2047,6 +2047,22 @@ public class NodeService : INodeService
                     rolledBack.UpdatedAt = DateTime.UtcNow;
                     await _dataStore.SaveVmAsync(rolledBack);
                 }
+                else if (rolledBack != null &&
+                         (ack.ErrorMessage ?? "").StartsWith("NO_ROOM: ", StringComparison.Ordinal))
+                {
+                    // The node measured its free memory and disk and refused, so this new
+                    // VM was never created. Without this, auto-resume asks the node to start
+                    // it and the reason below is replaced by "no longer has this VM".
+                    rolledBack.NodeReportedMissingAt = DateTime.UtcNow;
+                    rolledBack.LazysyncStatus = ClassifyOfflineVm(rolledBack, manifest: null);
+                    rolledBack.PushMessage(
+                        $"{ack.ErrorMessage!["NO_ROOM: ".Length..]}. The VM was not created; delete it and deploy again.",
+                        VmMessageLevel.Error, "command");
+                    rolledBack.UpdatedAt = DateTime.UtcNow;
+                    await _dataStore.SaveVmAsync(rolledBack);
+                    await _notifications.BroadcastStatusAsync(
+                        rolledBack.Id, rolledBack.OwnerId, rolledBack.Status, rolledBack.StatusMessage);
+                }
             }
             else if (affectedVm.Status == VmStatus.Stopping)
             {

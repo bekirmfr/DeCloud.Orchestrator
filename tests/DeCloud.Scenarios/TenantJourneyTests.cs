@@ -103,10 +103,43 @@ public sealed class TenantJourneyTests
         {
             name = "scenario-too-big",
             nodeId,
-            spec = new { virtualCpuCores = 1, memoryBytes = 16L << 30, diskBytes = 10L << 30 }, // the node has 8 GB
+            spec = new { virtualCpuCores = 1, memoryBytes = 1L << 30, diskBytes = 1L << 40 }, // the node has 120 GB
         });
-        Assert.False(refused.IsSuccessStatusCode, "a 16 GB VM was accepted by a node with 8 GB");
+        Assert.False(refused.IsSuccessStatusCode, "a VM with a 1 TB disk was accepted by a node with 120 GB");
         Assert.Contains("Not enough room on the node", await refused.Content.ReadAsStringAsync());
+
+        await tenant.DeleteVmAsync(vmId);
+    }
+
+    /// <summary>
+    /// Disk space is promised more than once, so the orchestrator can accept a VM that
+    /// doesn't fit at the moment. The node measures, refuses, and the tenant reads why.
+    /// </summary>
+    [Fact]
+    public async Task A_vm_its_node_has_no_room_for_ends_with_the_reason_and_costs_nothing()
+    {
+        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 500m);
+        using var api = tenant.Api();
+        var created = await Tenant.ReadAsync(await api.PostAsJsonAsync("/api/vms", new
+        {
+            name = "scenario-no-room",
+            spec = new { virtualCpuCores = 1, memoryBytes = 1L << 30, diskBytes = 125L << 30 }, // a node has 120 GB
+        }), "create VM");
+        var vmId = created.GetProperty("data").GetProperty("vmId").GetString()!;
+
+        JsonElement vm = default;
+        async Task<bool> RefusedAsync()
+        {
+            vm = (await tenant.GetVmAsync(vmId)).GetProperty("vm");
+            return vm.GetProperty("status").GetInt32() == (int)VmStatus.Error &&
+                vm.GetProperty("statusMessage").GetString()!.StartsWith("Not enough free disk space", StringComparison.Ordinal);
+        }
+        await Stack.Eventually("the refusal with its reason", VmTimeout, RefusedAsync);
+
+        // Auto-resume (every 30 s) leaves it alone, so the reason stays.
+        await Task.Delay(TimeSpan.FromSeconds(45));
+        Assert.True(await RefusedAsync(), $"the reason was replaced: {vm.GetProperty("statusMessage")}");
+        Assert.Empty(await tenant.GetUsageAsync(vmId));
 
         await tenant.DeleteVmAsync(vmId);
     }
