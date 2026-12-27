@@ -52,6 +52,7 @@ export function MarketplaceDetailPage() {
   const { slug } = useParams();
   const [params] = useSearchParams();
   const node = params.get("node");
+  const back = `/marketplace${node ? `?node=${node}` : ""}`;
 
   // Hooks above guards (Rules of Hooks); reviews wait on the template id.
   const { data: template, isLoading, isError } = useTemplate(api, slug ?? "");
@@ -62,7 +63,7 @@ export function MarketplaceDetailPage() {
     return (
       <div>
         <p style={{ color: "var(--danger)" }}>Couldn't load this template.</p>
-        <Link to="/marketplace" className="nav-link">← Back to Marketplace</Link>
+        <Link to={back} className="nav-link">← Back to Marketplace</Link>
       </div>
     );
   }
@@ -74,7 +75,7 @@ export function MarketplaceDetailPage() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-4)", maxWidth: 820 }}>
-      <Link to="/marketplace" className="nav-link" style={{ alignSelf: "start" }}>← Marketplace</Link>
+      <Link to={back} className="nav-link" style={{ alignSelf: "start" }}>← Marketplace</Link>
 
       {/* Header + Deploy */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "var(--space-3)", flexWrap: "wrap" }}>

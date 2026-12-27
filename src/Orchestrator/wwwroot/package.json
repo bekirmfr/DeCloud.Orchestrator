@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "test": "node --test",
     "build:prod": "vite build --mode production",
     "clean": "rm -rf dist node_modules",
     "dev:backend": "cd .. && dotnet run",

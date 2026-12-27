@@ -5,7 +5,7 @@ import { useAuth } from "../../auth/AuthProvider";
 import type { DepositInfoResponse } from "./useBalance";
 import { toUnits, withdrawEarnings, withdrawable, type Earnings } from "./paymentClient";
 import { unitsText } from "./useEarnings";
-import { ModalHeader, StatRow, bigBtn, fieldLabel, infoCard, inputStyle, inputSuffix, modalBody, modalCard, overlay, rejected } from "./DepositModal";
+import { MoneyWindow, StatRow, bigBtn, fieldLabel, infoCard, inputStyle, inputSuffix, modalBody, rejected } from "./DepositModal";
 
 // Withdrawing earnings: all that can be taken now, or a part of it.
 
@@ -46,46 +46,43 @@ export function WithdrawModal({ info, earnings, symbol, onClose }: {
   }
 
   return (
-    <div onClick={() => !busy && onClose()} style={overlay}>
-      <div onClick={(e) => e.stopPropagation()} style={modalCard}>
-        <ModalHeader title="Withdraw earnings" onClose={onClose} busy={busy} />
-        {done ? (
-          <div style={modalBody}>
-            <p style={{ margin: 0, color: "var(--success)", fontWeight: "var(--fw-medium)" }}>✓ {money(done.units)} is in your wallet.</p>
-            {info.explorerUrl && <a href={`${info.explorerUrl}/tx/${done.tx}`} target="_blank" rel="noreferrer" style={{ color: "var(--text-accent)", fontSize: "var(--text-sm)" }}>View transaction ↗</a>}
-            <button className="btn-ghost" style={bigBtn} onClick={onClose}>Done</button>
+    <MoneyWindow title="Withdraw earnings" onClose={onClose} busy={busy}>
+      {done ? (
+        <div style={modalBody}>
+          <p style={{ margin: 0, color: "var(--success)", fontWeight: "var(--fw-medium)" }}>✓ {money(done.units)} is in your wallet.</p>
+          {info.explorerUrl && <a href={`${info.explorerUrl}/tx/${done.tx}`} target="_blank" rel="noreferrer" style={{ color: "var(--text-accent)", fontSize: "var(--text-sm)" }}>View transaction ↗</a>}
+          <button className="btn-ghost" style={bigBtn} onClick={onClose}>Done</button>
+        </div>
+      ) : (
+        <div style={modalBody}>
+          <label style={fieldLabel}>
+            How much?
+            <span style={{ position: "relative" }}>
+              <input inputMode="decimal" value={amount} disabled={busy}
+                onChange={(e) => setAmount(e.target.value.trim().replace(",", "."))} style={{ ...inputStyle, paddingRight: 80 }} />
+              <span style={inputSuffix}>{symbol}</span>
+            </span>
+            {tooMuch && <span style={{ color: "var(--warning)", fontSize: "var(--text-xs)", fontWeight: "var(--fw-regular)" }}>You can withdraw at most {money(most)} now.</span>}
+          </label>
+
+          <div style={infoCard}>
+            <StatRow label="Ready" value={money(earnings.available)} />
+            {limited && <StatRow label="Left of today's limit" value={money(earnings.leftToday)} />}
           </div>
-        ) : (
-          <div style={modalBody}>
-            <label style={fieldLabel}>
-              How much?
-              <span style={{ position: "relative" }}>
-                <input inputMode="decimal" autoFocus value={amount} disabled={busy}
-                  onChange={(e) => setAmount(e.target.value.trim().replace(",", "."))} style={{ ...inputStyle, paddingRight: 80 }} />
-                <span style={inputSuffix}>{symbol}</span>
-              </span>
-              {tooMuch && <span style={{ color: "var(--warning)", fontSize: "var(--text-xs)", fontWeight: "var(--fw-regular)" }}>You can withdraw at most {money(most)} now.</span>}
-            </label>
 
-            <div style={infoCard}>
-              <StatRow label="Ready" value={money(earnings.available)} />
-              {limited && <StatRow label="Left of today's limit" value={money(earnings.leftToday)} />}
-            </div>
+          <button className="btn-primary" style={bigBtn} disabled={busy || units == null || tooMuch} onClick={onWithdraw}>
+            {busy ? "Working…" : units != null ? `Withdraw ${money(units)}` : "Withdraw"}
+          </button>
 
-            <button className="btn-primary" style={bigBtn} disabled={busy || units == null || tooMuch} onClick={onWithdraw}>
-              {busy ? "Working…" : units != null ? `Withdraw ${money(units)}` : "Withdraw"}
-            </button>
+          {progress && <p role="status" style={{ margin: 0, color: "var(--text-accent)", fontSize: "var(--text-sm)", textAlign: "center" }}>{progress}</p>}
+          {err && <p role="alert" style={{ margin: 0, color: "var(--danger)", fontSize: "var(--text-sm)", textAlign: "center" }}>{err}</p>}
 
-            {progress && <p role="status" style={{ margin: 0, color: "var(--text-accent)", fontSize: "var(--text-sm)", textAlign: "center" }}>{progress}</p>}
-            {err && <p role="alert" style={{ margin: 0, color: "var(--danger)", fontSize: "var(--text-sm)", textAlign: "center" }}>{err}</p>}
-
-            <p style={{ margin: 0, color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>
-              It goes to the wallet you are signed in with. The network fee is paid from that wallet.
-              {limited ? " All suppliers share one daily limit; take the rest tomorrow." : ""}
-            </p>
-          </div>
-        )}
-      </div>
-    </div>
+          <p style={{ margin: 0, color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>
+            It goes to the wallet you are signed in with. The network fee is paid from that wallet.
+            {limited ? " All suppliers share one daily limit; take the rest tomorrow." : ""}
+          </p>
+        </div>
+      )}
+    </MoneyWindow>
   );
 }

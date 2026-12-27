@@ -185,6 +185,7 @@ export function VmDetailPage() {
   const actions = switchingOver ? [] : allowedActions(vm.status, vm.powerState, vm.complianceHold);
 
   function onAction(a: VmAction) {
+    if (a === "ForceStop" && !window.confirm(`Force stop "${vm.name}"? It is like pulling the plug: unsaved data can be lost.`)) return;
     action.mutate({ id, action: a });
   }
   function onDelete() {
@@ -210,7 +211,7 @@ export function VmDetailPage() {
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {actions.map((a) => (
-            <button key={a} className="btn-ghost" onClick={() => onAction(a)} disabled={action.isPending}>{a}</button>
+            <button key={a} className="btn-ghost" onClick={() => onAction(a)} disabled={action.isPending}>{a === "ForceStop" ? "Force stop" : a}</button>
           ))}
           {canMigrate(vm) && <Link to="migrate" className="btn-ghost">Migrate</Link>}
           <button className="btn-ghost" onClick={onDelete} disabled={del.isPending || vm.complianceHold} style={{ color: "var(--danger)", borderColor: "var(--danger)" }}>Delete</button>

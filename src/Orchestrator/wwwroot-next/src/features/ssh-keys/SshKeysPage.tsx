@@ -36,6 +36,12 @@ export function SshKeysPage() {
         </p>
       )}
 
+      {del.error && (
+        <p role="alert" style={{ color: "var(--danger)" }}>
+          Couldn't delete "{data?.find((k) => k.id === del.variables)?.name ?? "the key"}": {(del.error as AppError).message}
+        </p>
+      )}
+
       {!isLoading && !error && data && data.length === 0 && (
         <p style={{ color: "var(--text-secondary)" }}>
           No SSH keys yet. Add one to access your VMs over SSH.
