@@ -37,6 +37,7 @@ The first run builds three images and takes a few minutes; later runs take about
 | Service | Address (this machine only) | What it is |
 |---|---|---|
 | orchestrator | http://127.0.0.1:5050 | this repository, built from your working copy |
+| caddy | https://127.0.0.1:8443 | the web server in front of the VMs' addresses (`<name>.vms.localhost`, with its own test certificates) |
 | node-1, node-2 | http://127.0.0.1:5101, :5102 | the real NodeAgent with fake VMs, built from `../DeCloud.NodeAgent` (`tests/DeCloud.NodeAgent.SimHost`) |
 | anvil | http://127.0.0.1:8545 | local chain, id 80002 |
 | mongo | (internal) | empty on every start, kept in memory |
@@ -44,7 +45,8 @@ The first run builds three images and takes a few minutes; later runs take about
 ## What is real and what is not
 
 Real: the Orchestrator, the NodeAgent code (registration with a signed declaration,
-heartbeats, login, obligations, system templates, artifact downloads), MongoDB, and the
+heartbeats, login, obligations, system templates, artifact downloads), MongoDB, Caddy with the
+routes that the Orchestrator gives it, and the
 real `DeCloudPayouts` contract on a local chain. The system templates and DHT binary come
 from DeCloud.Builds on GitHub, verified as in production, so `up` needs internet access.
 
@@ -96,7 +98,7 @@ run everything; recipes are for working on one area. On GitHub: Actions, *stack-
 | `security` | sign-in, node tokens, who may open a VM's terminal and files | 1 min |
 | `ops` | buying credits, creating and deleting a VM, templates, a VM its node lost | 3 min |
 | `copies` | confirmed copies, rebuilding a lost VM | 12 min |
-| `migration` | moving a VM to another node: by itself, on its owner's word, cancelled, with the new node lost | 9 min |
+| `migration` | moving a VM, and its web address, to another node: by itself, on its owner's word, cancelled, with the new node lost | 9 min |
 | `billing` | running time, copies, low credit, stop at zero | 5 min |
 | `settlement` | payouts on the local chain, and the payout contract's own tests | 4 min |
 
@@ -124,7 +126,8 @@ machine (needs `/dev/kvm`): `dev/decloud-dev up`, then `dev/lab/lab.sh up <recip
   a new JWT secret into `dev/.run/stack.env` (mode 600, ignored by git). `down` deletes it.
 - Nothing reads your `appsettings.*.json`, user-secrets or `install.env`; the images do not
   contain them (`.dockerignore`).
-- The orchestrator only talks to the local chain; ingress and Cloudflare are off.
+- The orchestrator only talks to the local chain; Cloudflare is off, and Caddy makes its own
+  certificates for names that exist on this machine only.
 - `deploy.sh` refuses any chain that is not Anvil.
 - A plain `docker compose up` without the script refuses to start (missing keys).
 

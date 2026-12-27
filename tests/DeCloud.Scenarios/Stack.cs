@@ -1,4 +1,6 @@
+using System.Net;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Numerics;
 using System.Text.Json;
 using Nethereum.ABI.FunctionEncoding.Attributes;
@@ -78,6 +80,22 @@ public sealed class Stack : IAsyncLifetime
             http.DefaultRequestHeaders.Authorization = new("Bearer", bearer);
         return http;
     }
+
+    /// <summary>
+    /// Opens the VMs' web addresses (https://name.vms.localhost). Every name leads to the stack's
+    /// Caddy on this machine, which signs its certificates itself.
+    /// </summary>
+    public HttpClient NewBrowser() => new(new SocketsHttpHandler
+    {
+        UseProxy = false,
+        ConnectCallback = async (_, ct) =>
+        {
+            var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
+            await socket.ConnectAsync(IPAddress.Loopback, 8443, ct);
+            return new NetworkStream(socket, ownsSocket: true);
+        },
+        SslOptions = { RemoteCertificateValidationCallback = (_, _, _, _) => true }
+    }) { Timeout = TimeSpan.FromSeconds(30) };
 
     /// <summary>What a payee has earned in the payout contract, in USDC, straight from the chain.</summary>
     public async Task<Earnings> GetEarningsAsync(string wallet)

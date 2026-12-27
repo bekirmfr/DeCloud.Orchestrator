@@ -482,7 +482,7 @@ cmd_down() {
     docker rm -f "$NODE_A" "$NODE_B" "$NODE_C" "$NAT" >/dev/null 2>&1 || true
     if [ -f "$RUN_DIR/stack.env" ]; then
         # The lab orchestrator holds the lab network; dev/decloud-dev up makes a plain one again.
-        lab_compose rm -sf orchestrator >/dev/null 2>&1 || true
+        lab_compose rm -sf orchestrator caddy >/dev/null 2>&1 || true
     fi
     docker network rm "$NET_CARRIER" "$NET_INTERNET" >/dev/null 2>&1 || true
     rm -f "$LAB_ENV"
@@ -557,7 +557,7 @@ cmd_up() {
     docker compose -f "$DEV/compose.yml" --env-file "$RUN_DIR/stack.env" stop node-1 node-2 >/dev/null
 
     say "Orchestrator on the lab internet at 198.51.100.10, with its WireGuard tunnel"
-    lab_compose up -d --build --wait --no-deps orchestrator
+    lab_compose up -d --build --wait --no-deps caddy orchestrator
     docker exec "$ORCH" /lab/orchestrator-wg.sh
 
     say "NAT box at $NAT_PUBLIC_IP, in front of the carrier network"

@@ -10,12 +10,13 @@
 #   anvil         throwaway local chain, chain id 80002
 #   deploy        one-shot job: MockUSDC + the real contracts onto anvil;
 #                 writes the addresses to dev/.run/deployed.env
+#   caddy         the web server in front of the VMs' addresses, as on the real server
 #   orchestrator  this repository, built from source
 #   node-1/node-2 simulated nodes: the real NodeAgent with fake VMs
 #                 (DeCloud.NodeAgent/tests/DeCloud.NodeAgent.SimHost)
 #
 # Ports are published on 127.0.0.1 only:
-#   orchestrator http://127.0.0.1:5050   node-1 :5101   node-2 :5102   anvil :8545
+#   orchestrator http://127.0.0.1:5050   caddy :8443   node-1 :5101   node-2 :5102   anvil :8545
 #
 # Expects the three repositories side by side (see dev/README.md).
 # =============================================================================
@@ -94,6 +95,23 @@ services:
       - ./.run:/out
     networks: [devnet]
 
+  caddy:
+    # The orchestrator sends it the routes. It is told to take orders on its own
+    # localhost only, as on the real server, so the two share one network. That
+    # network is caddy's: it keeps running while a test stops the orchestrator.
+    image: caddy:2.11.9
+    ports:
+      - "127.0.0.1:5050:5000"
+      - "127.0.0.1:8443:443"
+    networks:
+      devnet:
+        ipv4_address: 10.20.250.10
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
   orchestrator:
     image: decloud-orchestrator:dev
     build:
@@ -105,11 +123,9 @@ services:
         condition: service_healthy
       deploy:
         condition: service_completed_successfully
-    ports:
-      - "127.0.0.1:5050:5000"
-    networks:
-      devnet:
-        ipv4_address: 10.20.250.10
+      caddy:
+        condition: service_healthy
+    network_mode: service:caddy
     volumes:
       - ./.run/deployed.env:/run/decloud/deployed.env:ro
     # The contract addresses exist only after the deploy job, so they are read at start.
@@ -166,9 +182,12 @@ services:
       # (production defaults: 5 s; 10 min for the copy)
       Move__Interval: "00:00:01"
       Move__CopyPatience: "00:01:00"
-      # No public ingress, no DNS
-      CentralIngress__Enabled: "false"
-      CentralIngress__AutoRegisterOnStart: "false"
+      # Web addresses for VMs, without DNS. For names under .localhost Caddy makes
+      # the certificates itself. For the real server's name (the default) it would ask
+      # Let's Encrypt, so there is none.
+      CentralIngress__Enabled: "true"
+      CentralIngress__BaseDomain: vms.localhost
+      CentralIngress__OrchestratorDomain: ""
       CentralIngress__DnsApiToken: ""
       Cloudflare__ApiToken: ""
       Cloudflare__ZoneId: ""
