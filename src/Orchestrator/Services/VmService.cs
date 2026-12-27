@@ -667,8 +667,6 @@ public class VmService : IVmService
         vm.ActiveCommandType = commandType.Value;
         vm.ActiveCommandIssuedAt = DateTime.UtcNow;
 
-        await _commandService.DeliverCommandAsync(vm.NodeId, command);
-
         vm.Status = action switch
         {
             VmAction.Start => VmStatus.Provisioning,
@@ -693,8 +691,11 @@ public class VmService : IVmService
 
         vm.PushMessage($"{action} command sent to node.", VmMessageLevel.Info, "user");
 
+        // Saved before the command goes out and not after: the node may answer at once,
+        // and that it started the VM only counts for a VM that is Provisioning.
         await _dataStore.SaveVmAsync(vm);
         await _notifications.BroadcastStatusAsync(vmId, vm.OwnerId, vm.Status, $"{action} command sent to node.");  // ← optimistic in-flight
+        await _commandService.DeliverCommandAsync(vm.NodeId, command);
 
         _logger.LogInformation(
             "VM action {Action} queued for {VmId} (command: {CommandId})",
