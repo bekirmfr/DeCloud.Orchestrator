@@ -26,7 +26,7 @@ export function copySummary(
           copied: p.copied,
           total: p.total,
           percent: p.total > 0 ? (p.copied / p.total) * 100 : 0,
-          speed: p.blocksPerMinute == null ? "measuring…" : `${Math.round(p.blocksPerMinute)} blocks/min`,
+          speed: copySpeed(p.blocksPerMinute),
           timeLeft: timeLeft(p.total - p.copied, p.blocksPerMinute),
           holderSilent: !!p.holderSilent,
         }
@@ -34,10 +34,15 @@ export function copySummary(
   };
 }
 
-function timeLeft(blocks: number, perMinute?: number | null): string {
+export const copySpeed = (perMinute?: number | null): string =>
+  perMinute == null ? "measuring…" : `${Math.round(perMinute)} blocks/min`;
+
+/** The average only creeps towards 0 when copying stops; below this the speed shows as 0. */
+export const isStalled = (perMinute: number): boolean => perMinute < 0.5;
+
+export function timeLeft(blocks: number, perMinute?: number | null): string {
   if (perMinute == null) return "measuring…";
-  // The average only creeps towards 0 when copying stops; below this the speed shows as 0.
-  if (perMinute < 0.5) return "unknown, almost nothing copied lately";
+  if (isStalled(perMinute)) return "unknown, almost nothing copied lately";
   const minutes = Math.max(1, Math.ceil(blocks / perMinute));
   if (minutes < 60) return `about ${minutes} min`;
   const hours = Math.round(minutes / 6) / 10;
