@@ -61,27 +61,22 @@ describe("vmStatusBadge — tones for names AND numeric ordinals", () => {
 
 describe("allowedActions — UX button gating (server is the authority)", () => {
   it("Stopped → only Start", () => {
-    expect(allowedActions("Stopped", "Off", false)).toEqual(["Start"]);
+    expect(allowedActions("Stopped", false)).toEqual(["Start"]);
   });
   it("numeric Stopped (7) → only Start", () => {
-    expect(allowedActions(7, "Off", false)).toEqual(["Start"]);
+    expect(allowedActions(7, false)).toEqual(["Start"]);
   });
-  it("Running (not paused) → Stop/Restart/ForceStop/Pause", () => {
-    expect(allowedActions("Running", "Running", false)).toEqual(["Stop", "Restart", "ForceStop", "Pause"]);
-  });
-  it("Running + power-paused → Resume instead of Pause", () => {
-    const a = allowedActions("Running", "Paused", false);
-    expect(a).toContain("Resume");
-    expect(a).not.toContain("Pause");
+  it("Running → Stop/Restart/ForceStop", () => {
+    expect(allowedActions("Running", false)).toEqual(["Stop", "Restart", "ForceStop"]);
   });
   it("compliance hold → no actions", () => {
-    expect(allowedActions("Stopped", "Off", true)).toEqual([]);
-    expect(allowedActions("Running", "Running", true)).toEqual([]);
+    expect(allowedActions("Stopped", true)).toEqual([]);
+    expect(allowedActions("Running", true)).toEqual([]);
   });
   it("transitional/terminal states → no actions", () => {
-    expect(allowedActions("Provisioning", "Off", false)).toEqual([]);
-    expect(allowedActions("Error", "Off", false)).toEqual([]);
-    expect(allowedActions("Deleted", "Off", false)).toEqual([]);
+    expect(allowedActions("Provisioning", false)).toEqual([]);
+    expect(allowedActions("Error", false)).toEqual([]);
+    expect(allowedActions("Deleted", false)).toEqual([]);
   });
 });
 
@@ -112,9 +107,8 @@ describe("vmActionOrdinal — VmAction is NUMERIC on the wire", () => {
 
   it("every action allowedActions can offer has an ordinal", () => {
     const offered = new Set([
-      ...allowedActions("Running", "Running", false),
-      ...allowedActions("Running", "Paused", false),
-      ...allowedActions("Stopped", "Off", false),
+      ...allowedActions("Running", false),
+      ...allowedActions("Stopped", false),
     ]);
     for (const a of offered) expect(typeof vmActionOrdinal(a)).toBe("number");
   });

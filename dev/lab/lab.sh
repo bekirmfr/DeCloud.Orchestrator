@@ -269,6 +269,15 @@ in_vm() { # in_vm <node container> <vm id> <shell command>
     return 1
 }
 vm_answers() { in_vm "$1" "$2" true; }
+boot_id() { in_vm "$1" "$2" 'cat /proc/sys/kernel/random/boot_id'; }
+booted_again() { local now; now="$(boot_id "$1" "$2")" && [ -n "$now" ] && [ "$now" != "$3" ]; }
+# While a round reads the frozen disk, the VM writes to this file instead.
+copy_round_on() { docker exec "$1" sh -c "ls /var/lib/decloud/vms/$2/lazysync-overlay-*" >/dev/null 2>&1; }
+# The port of a VM's screen on its node (virsh prints <address>:<port - 5900>).
+screen_port() { local d; d="$(docker exec "$1" virsh vncdisplay "$2")" && echo $((5900 + ${d##*:})); }
+screen_on() { # screen_on <node container> <address> <port>: does a VNC server answer there?
+    [ "$(docker exec "$1" timeout 5 bash -c "exec 3<>/dev/tcp/$2/$3 && head -c 3 <&3" 2>/dev/null)" = RFB ]
+}
 vm_settled() { in_vm "$1" "$2" 'cloud-init status --wait >/dev/null; test -f /var/lib/cloud/instance/boot-finished'; }
 moved_from() { [ "$(vm_node "$1")" != "$2" ] && vm_is "$1" 3; }
 # The hashes of all program files and of a random file, kept in the VM itself.
@@ -311,6 +320,13 @@ recipe_isolation() {
     from_internet 5443 true || die "node A does not answer on its public address"
     if from_internet 8080 true; then die "the relay's API (port 8080) is open to the internet"; fi
 
+    # A VM's screen has no password, so only the node itself may see it.
+    say "Isolation: a VM's screen is closed to the internet"
+    local relay port; relay="$(relay_vm)"
+    port="$(screen_port "$NODE_A" "$relay")" || die "node A's relay VM has no screen"
+    screen_on "$NODE_A" 127.0.0.1 "$port" || die "the relay VM's screen does not answer on node A itself"
+    if from_internet "$port" true; then die "the relay VM's screen (port $port) is open to the internet"; fi
+
     # Someone rents a VM and turns against its node: the node program, the key of
     # the block store, the blocks of other customers, and another VM's address
     # (the store and the node know the system VMs by their address). The address
@@ -340,6 +356,13 @@ recipe_isolation() {
         code \$host/api/vms")" || true
     # 403: reached and refused. 000: no answer at all.
     [ "$got" = "403 403 403 000 403 " ] || die "expected 403 403 403 000 403 for: the node program, the store's key, other customers' blocks, a borrowed address, the own address again; got: $got"
+
+    say "Isolation: a customer's VM can't reach the screens on its node"
+    port="$(screen_port "$NODE_B" "$VM")" || die "VM $VM has no screen"
+    screen_on "$NODE_B" 127.0.0.1 "$port" || die "the VM's screen does not answer on node B itself"
+    got="$(in_vm "$NODE_B" "$VM" "timeout 5 bash -c 'exec 3<>/dev/tcp/192.168.122.1/5100' && echo node
+        timeout 5 bash -c 'exec 3<>/dev/tcp/192.168.122.1/$port' 2>/dev/null && echo screen; true")" || true
+    [ "$got" = node ] || die "from a VM, only the node program must answer, not the screen; answered: $got"
 
     delete_vm "$VM"
 }
@@ -499,7 +522,7 @@ recipe_migration() {
     wait_for 900 "VM $vm to finish its first boot" vm_settled "$NODE_B" "$vm"
     files="$(in_vm "$NODE_B" "$vm" "$NOTE_FILES")" || die "noting the files of VM $vm failed"
     [ "$(head -n 1 <<<"$files")" -gt 1000 ] || die "too few files to compare in VM $vm: $files"
-    boot="$(in_vm "$NODE_B" "$vm" 'cat /proc/sys/kernel/random/boot_id')"
+    boot="$(boot_id "$NODE_B" "$vm")"
     wait_for 300 "the orchestrator to know the VM's address" vm_has_address "$vm"
     api POST "/api/vms/$vm/direct-access/ports" '{"vmPort":22,"label":"ssh"}' >/dev/null || die "no custom port was opened"
     wait_for 600 "the VM's SSH server on its custom port" port_answers "$vm"
@@ -509,11 +532,16 @@ recipe_migration() {
     wait_for 2400 "node A to have a copy" move_at "$vm" Ready
     api DELETE "/api/vms/$vm/migration" >/dev/null || die "the migration was not cancelled"
     runs_on "$vm" "$B_ID" || die "after the cancelled migration, VM $vm is not simply running on node B"
-    [ "$(in_vm "$NODE_B" "$vm" 'cat /proc/sys/kernel/random/boot_id')" = "$boot" ] || die "the cancelled migration restarted VM $vm"
+    [ "$(boot_id "$NODE_B" "$vm")" = "$boot" ] || die "the cancelled migration restarted VM $vm"
 
     # Written when the copy is already there, so only the last copy can hold it.
-    say "Migration: to node A, with a change made after the copy"
+    say "Migration: to node A, with a restart while it is copied and a change made after the copy"
     sign_in; migrate "$vm" "$A_ID" true
+    wait_for 600 "a copy round to read the VM's disk" copy_round_on "$NODE_B" "$vm"
+    api POST "/api/vms/$vm/action" '{"action":2}' >/dev/null || die "the restart was refused"
+    copy_round_on "$NODE_B" "$vm" || die "the copy round was over before the restart reached VM $vm"
+    wait_for 300 "VM $vm to boot again" booted_again "$NODE_B" "$vm" "$boot"
+    [ "$(api GET "/api/vms/$vm" | jq -r '.vm.stoppedAt')" = null ] || die "the restart of VM $vm counted as a stop"
     wait_for 2400 "node A to have a copy again" move_at "$vm" Ready
     in_vm "$NODE_B" "$vm" 'echo late >/root/late' || die "writing into VM $vm failed"
     api POST "/api/vms/$vm/migration/switch" >/dev/null || die "the switch-over was refused"

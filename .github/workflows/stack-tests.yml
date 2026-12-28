@@ -42,6 +42,10 @@ on:
         description: NodeAgent branch, tag or commit (empty = default branch)
         type: string
         default: ''
+      shared_ref:
+        description: Shared branch, tag or commit (empty = default branch)
+        type: string
+        default: ''
 
 permissions:
   contents: read

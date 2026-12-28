@@ -2084,6 +2084,15 @@ public class NodeService : INodeService
                 await MarkVmMissingOnNodeAsync(affectedVm, nodeId, commandId, failLifecycleManager);
             }
 
+            else if (registration?.CommandType == NodeCommandType.RestartVm)
+            {
+                // The VM still runs, so its status doesn't change. Its owner is told.
+                affectedVm.PushMessage(
+                    $"The VM was not restarted: {ack.ErrorMessage ?? "its node refused the command"}",
+                    VmMessageLevel.Error, "command");
+                await _dataStore.SaveVmAsync(affectedVm);
+            }
+
             // Event is now emitted by lifecycle manager, but keep command-specific error event
             await _eventService.EmitAsync(new OrchestratorEvent
             {
