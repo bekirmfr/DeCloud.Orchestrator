@@ -39,6 +39,7 @@ public sealed class NodeView
     public string? PublicIp { get; set; }
     public int? AgentPort { get; set; }
     public string? AgentVersion { get; set; }
+    public List<string>? SystemVmUpdatesWaiting { get; set; }
     public string? Architecture { get; set; }
     public DateTime? RegisteredAt { get; set; }
     public DateTime? LastHeartbeat { get; set; }
@@ -80,6 +81,7 @@ public sealed class NodeView
             v.PublicIp = n.PublicIp;
             v.AgentPort = n.AgentPort;
             v.AgentVersion = n.AgentVersion;
+            v.SystemVmUpdatesWaiting = n.SystemVmUpdatesWaiting;
             v.Architecture = n.Architecture;
             v.RegisteredAt = n.RegisteredAt;
             v.LastHeartbeat = n.LastHeartbeat;

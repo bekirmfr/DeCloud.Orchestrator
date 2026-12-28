@@ -35,6 +35,7 @@ export interface OrchNode {
   publicIp?: string;
   agentPort?: number;
   agentVersion?: string;
+  systemVmUpdatesWaiting?: string[]; // roles, owner and admin only
   architecture?: string;
   registeredAt?: string;
   lastHeartbeat?: string;
@@ -97,6 +98,13 @@ const NUM: Record<number, string> = { 0: "offline", 1: "online", 2: "maintenance
 export function nodeStatus(status?: string | number): { label: string; tone: string } {
   const key = typeof status === "number" ? (NUM[status] ?? "") : String(status ?? "").toLowerCase();
   return STATUS[key] ?? { label: String(status ?? "—"), tone: "var(--text-secondary)" };
+}
+
+const ROLE_NAMES: Record<string, string> = { relay: "Relay", dht: "DHT", blockstore: "Block store" };
+
+/** The system VMs with a newer version ready, such as "Relay, DHT", or "" when there are none. */
+export function updatesWaiting(n: OrchNode): string {
+  return (n.systemVmUpdatesWaiting ?? []).map((role) => ROLE_NAMES[role] ?? role).join(", ");
 }
 
 export function useMyNodes(api: Api, wallet?: string) {

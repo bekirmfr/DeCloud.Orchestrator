@@ -3,7 +3,7 @@ import type { ReactNode, CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import {
-    useMyNodes, useMyNodeEarnings, useNodeSearch, nodeStatus, SORT_OPTIONS,
+    useMyNodes, useMyNodeEarnings, useNodeSearch, nodeStatus, updatesWaiting, SORT_OPTIONS,
     type OrchNode, type NodeEarnings, type NodeAdvertisement, type NodeSearchCriteria,
 } from "./useNodes";
 import { cores } from "../vms/VmSpec";
@@ -41,6 +41,7 @@ function TabBtn({ active, onClick, children }: { active: boolean; onClick: () =>
 
 function MyNodeCard({ n, earn }: { n: OrchNode; earn?: NodeEarnings }) {
     const st = nodeStatus(n.status);
+    const updates = updatesWaiting(n);
     return (
         <Link to={`/nodes/${n.id}`} style={{ ...card, display: "block", textDecoration: "none", color: "inherit" }}>
             <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
@@ -59,6 +60,7 @@ function MyNodeCard({ n, earn }: { n: OrchNode; earn?: NodeEarnings }) {
                 <span>Unsettled {usdc(earn?.pending)}</span>
                 {n.agentVersion && <span>Agent v{n.agentVersion}</span>}
                 {n.architecture && <span>{n.architecture}</span>}
+                {updates && <span style={{ color: "var(--warning)" }}>Update ready: {updates}</span>}
             </div>
         </Link>
     );
