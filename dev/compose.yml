@@ -128,6 +128,7 @@ services:
     network_mode: service:caddy
     volumes:
       - ./.run/deployed.env:/run/decloud/deployed.env:ro
+      - ./countries.csv:/run/decloud/countries.csv:ro
     # The contract addresses exist only after the deploy job, so they are read at start.
     entrypoint:
       - bash
@@ -183,6 +184,8 @@ services:
       Move__Interval: "00:00:01"
       Move__CountInterval: "00:00:01"
       Move__CopyPatience: "00:01:00"
+      # In which country this stack's addresses are (production: DB-IP's list, monthly)
+      LocationCheck__ListUrl: file:///run/decloud/countries.csv
       # Web addresses for VMs, without DNS. For names under .localhost Caddy makes
       # the certificates itself. For the real server's name (the default) it would ask
       # Let's Encrypt, so there is none.
@@ -218,6 +221,7 @@ services:
       OrchestratorClient__BaseUrl: http://10.20.250.10:5000
       Node__PublicIp: 10.20.250.11
       Node__Name: sim-node-1
+      Node__Country: NL # as dev/countries.csv says of its address
       # Fast enough for the Standard tier (benchmark 2500), the default for tenant VMs.
       Sim__BenchmarkScore: "2500"
       # Over 100 GB, so the node also stores blocks and can host replicated VMs.
@@ -240,6 +244,7 @@ services:
       OrchestratorClient__BaseUrl: http://10.20.250.10:5000
       Node__PublicIp: 10.20.250.12
       Node__Name: sim-node-2
+      Node__Country: NL
       Sim__BenchmarkScore: "2500"
       Sim__StorageGb: "120"
       Sim__VmDiskBlocks: "2000"

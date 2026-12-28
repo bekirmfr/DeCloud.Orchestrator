@@ -1,6 +1,7 @@
 import type { ReactNode, CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import { updatesWaiting, type OrchNode, type NodeResources } from "./useNodes";
+import { Place } from "./Place";
 
 // Shared node-detail building blocks, used by the user detail page (owner sees
 // NodeFullSections + NodeEarnings; a non-owner sees only NodeAvailability) and by
@@ -62,7 +63,6 @@ export function NodeFullSections({ node: n }: { node: OrchNode }) {
     const roles = [n.relayInfo ? "Relay" : null, n.dhtInfo ? "DHT" : null, n.blockStoreInfo ? "Block store" : null].filter(Boolean) as string[];
     const updates = updatesWaiting(n);
     const loc = n.locality;
-    const place = [loc?.region, loc?.country, loc?.zone].filter(Boolean).join(" · ");
     const rows: [string, NodeResources | undefined][] = [
         ["Total", n.totalResources], ["Allocated", n.allocatedResources], ["Used", n.usedResources], ["Reserved", n.reservedResources],
     ];
@@ -107,9 +107,8 @@ export function NodeFullSections({ node: n }: { node: OrchNode }) {
                 <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                     <KV k="Public address" v={n.publicIp ? `${n.publicIp}${n.agentPort ? `:${n.agentPort}` : ""}` : "—"} />
                     <KV k="Behind CGNAT" v={n.isBehindCgnat ? "yes" : "no"} />
-                    {place && <KV k="Location" v={place} />}
+                    {(loc?.region || loc?.country) && <KV k="Location" v={<Place at={loc} zone />} />}
                     {loc?.jurisdictionTags && loc.jurisdictionTags.length > 0 && <KV k="Jurisdiction" v={loc.jurisdictionTags.join(", ")} />}
-                    {loc?.locationMismatch && <KV k="Location mismatch" v="declared vs IP-derived differ" />}
                 </div>
             </Section>
 

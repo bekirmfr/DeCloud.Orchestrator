@@ -28,12 +28,10 @@ public class NodeAdvertisement
     public List<string> JurisdictionTags { get; set; } = new();
 
     /// <summary>
-    /// True when the node's declared country differs from the country
-    /// inferred from its registration IP. Surfaced so tenants paying a
-    /// premium for jurisdiction can see when network location and declared
-    /// location disagree (VPN, CGNAT, leased datacenter in another country).
+    /// The node's internet address is in <see cref="Country"/> too. Without this the node
+    /// passes no location rule.
     /// </summary>
-    public bool LocationMismatch { get; set; }
+    public bool CountryConfirmed { get; set; }
 
 
     // Tags for discovery

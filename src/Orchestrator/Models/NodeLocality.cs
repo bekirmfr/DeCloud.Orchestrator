@@ -1,3 +1,5 @@
+using MongoDB.Bson.Serialization.Attributes;
+
 namespace Orchestrator.Models;
 
 /// <summary>
@@ -12,7 +14,7 @@ namespace Orchestrator.Models;
 ///   <item>
 ///     <term>Country</term>
 ///     <description>Legal jurisdiction; ISO 3166-1 alpha-2; categorical.
-///     Source of truth is the operator's declaration.</description>
+///     Declared by the operator, checked against the node's internet address.</description>
 ///   </item>
 ///   <item>
 ///     <term>Region</term>
@@ -26,6 +28,7 @@ namespace Orchestrator.Models;
 ///   </item>
 /// </list>
 /// </summary>
+[BsonIgnoreExtraElements] // stored ones may still have fields of an earlier release
 public class NodeLocality
 {
     /// <summary>
@@ -59,17 +62,17 @@ public class NodeLocality
     public string? Zone { get; set; }
 
     /// <summary>
-    /// Best-effort country code derived from the registration request's
-    /// source IP using GeoIP lookup. Used for corroboration only; not
-    /// authoritative. Null if GeoIP lookup unavailable or unsuccessful.
+    /// Country of the internet address that the node calls from, looked up at registration and
+    /// at every heartbeat (<see cref="Services.Locality.IpCountryList"/>). Null if unknown.
     /// </summary>
     public string? IpDerivedCountry { get; set; }
 
     /// <summary>
-    /// True when <see cref="Country"/> and <see cref="IpDerivedCountry"/>
-    /// disagree. Surfaced in marketplace listings so tenants paying a
-    /// premium for jurisdiction can see when network location differs from
-    /// declared location (VPN, leased datacenter, CGNAT).
+    /// The declared country is also the country of the node's internet address. Only then does
+    /// the node pass any location rule. Not a proof: a VPN can still hide the real place.
     /// </summary>
-    public bool LocationMismatch { get; set; }
+    public bool CountryConfirmed => Country != "ZZ" && Country == IpDerivedCountry;
+
+    /// <summary>The node's internet address is in another country than the declared one.</summary>
+    public bool LocationMismatch => Country != "ZZ" && IpDerivedCountry != null && Country != IpDerivedCountry;
 }

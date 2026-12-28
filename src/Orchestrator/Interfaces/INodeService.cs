@@ -1,6 +1,7 @@
 ﻿using DeCloud.Shared.Contracts;
 using DeCloud.Shared.Models;
 using Orchestrator.Models;
+using System.Net;
 
 namespace Orchestrator.Interfaces;
 
@@ -13,7 +14,7 @@ public interface INodeService
     /// </summary>
     Task<NodeAllocateResponse> AllocateNodeAsync(string nodeId, NodeAllocateRequest request, CancellationToken ct = default);
 
-    Task<NodeRegistrationResponse> RegisterNodeAsync(NodeRegistrationRequest request, CancellationToken ct = default);
+    Task<NodeRegistrationResponse> RegisterNodeAsync(NodeRegistrationRequest request, IPAddress? from, CancellationToken ct = default);
 
     Task<(Dictionary<string, ObligationStatePayload>, Dictionary<string, SystemVmTemplatePayload>)>
     GenerateObligationPayloadsAsync(Node node, CancellationToken ct = default);
@@ -62,7 +63,7 @@ public interface INodeService
     /// </summary>
     Task<NodeLogoutResponse> LogoutNodeAsync(string nodeId, CancellationToken ct = default);
 
-    Task<NodeHeartbeatResponse> ProcessHeartbeatAsync(string nodeId, NodeHeartbeat heartbeat, CancellationToken ct = default);
+    Task<NodeHeartbeatResponse> ProcessHeartbeatAsync(string nodeId, NodeHeartbeat heartbeat, IPAddress? from, CancellationToken ct = default);
     /// <summary>
     /// Process command acknowledgment from node
     /// </summary>

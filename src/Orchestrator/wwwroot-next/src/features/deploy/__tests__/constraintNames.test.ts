@@ -4,13 +4,14 @@ import { countryName, describeConstraint, describeRejection, operatorChoices, ta
 import type { ConstraintVocabulary } from "../deploySubmit";
 
 const VOCAB: ConstraintVocabulary = {
-  targets: ["node.brandNew", "node.country", "node.cpu.cores", "node.locality.country"],
+  targets: ["node.brandNew", "node.country", "node.cpu.cores", "node.locality.country", "node.locality.locationMismatch"],
   targetTypes: { "node.brandNew": "String", "node.country": "String", "node.cpu.cores": "Numeric", "node.locality.country": "String" },
   operators: ["eq", "gt", "gte", "in", "lte", "not_in"],
   operatorTargetTypes: { eq: ["String", "Numeric"], gt: ["Numeric"], gte: ["Numeric"], lte: ["Numeric"], in: ["String"], not_in: ["String"] },
 };
 const NODES: NodeAdvertisement[] = [
-  { nodeId: "1", country: "TR" }, { nodeId: "2", country: "DE" }, { nodeId: "3", country: "DE" }, { nodeId: "4", country: "ZZ" },
+  { nodeId: "1", country: "TR", countryConfirmed: true }, { nodeId: "2", country: "DE", countryConfirmed: true },
+  { nodeId: "3", country: "DE", countryConfirmed: true }, { nodeId: "4", country: "ZZ" }, { nodeId: "5", country: "FR", countryConfirmed: false },
 ];
 
 describe("constraint names", () => {
@@ -21,7 +22,7 @@ describe("constraint names", () => {
       ["Other", ["node.brandNew"]],       // no name yet: still offered, under its own
     ]);
   });
-  it("offers only countries that have a node, once each", () => {
+  it("offers only confirmed countries that have a node, once each", () => {
     expect(valueChoices("node.locality.country", NODES, [])?.map((c) => c.label)).toEqual(["Germany", "Türkiye"]);
     expect(countryName("ZZ")).toBeNull();
   });
@@ -33,6 +34,8 @@ describe("constraint names", () => {
   it("says which constraint left a node out", () => {
     const sent = [{ target: "node.locality.country", operator: "in", value: ["DE"] }];
     expect(describeRejection("Constraint #0 failed: node.locality.country in [DE]", sent)).toBe("Country is one of Germany");
+    expect(describeRejection("Constraint #0 failed: node.locality.country: the node's country is not confirmed", sent))
+      .toBe("Country is one of Germany (country not confirmed)");
     expect(describeRejection("Constraint #1 failed: node.cpu.architecture eq x86_64", sent)).toBe("another processor type");
     expect(describeRejection("Load average too high: 9.5", sent)).toBe("Load average too high: 9.5");
   });

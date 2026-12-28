@@ -6,6 +6,7 @@ import {
     useMyNodes, useMyNodeEarnings, useNodeSearch, nodeStatus, updatesWaiting, SORT_OPTIONS,
     type OrchNode, type NodeEarnings, type NodeAdvertisement, type NodeSearchCriteria,
 } from "./useNodes";
+import { AddressListCredit, Place } from "./Place";
 import { cores } from "../vms/VmSpec";
 
 // Phase 5 · Nodes (slice 1). Tabbed: "My nodes" (owner view over the fleet) and
@@ -83,13 +84,12 @@ function MyNodes({ wallet }: { wallet?: string }) {
 
 function AdCard({ a }: { a: NodeAdvertisement }) {
     const cap = a.capabilities;
-    const place = [a.region, a.country].filter(Boolean).join(" · ");
     return (
         <Link to={`/nodes/${a.nodeId}`} style={{ ...card, display: "block", textDecoration: "none", color: "inherit" }}>
             <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
                 <strong style={{ fontSize: "var(--text-md)", minWidth: 0 }}>{a.operatorName || "Node"}</strong>
                 <span style={{ color: a.isOnline ? "var(--success)" : "var(--text-tertiary)", fontSize: "var(--text-xs)", fontWeight: "var(--fw-medium)" }}>● {a.isOnline ? "Online" : "Offline"}</span>
-                {place && <span style={{ color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>{place}</span>}
+                <span style={{ color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}><Place at={a} /></span>
             </div>
             {a.description && <p style={{ margin: "4px 0 0", color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>{a.description}</p>}
             <div style={{ ...metaRow, marginTop: 6 }}>
@@ -132,6 +132,7 @@ function NodeSearch() {
                     {ads.map((a) => <AdCard key={a.nodeId} a={a} />)}
                 </div>
             )}
+            {ads?.some((a) => a.countryConfirmed) && <AddressListCredit />}
         </div>
     );
 }

@@ -2,6 +2,7 @@ import { useParams, useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import { useNode, useRemoveNode, nodeStatus } from "./useNodes";
 import { NodeFullSections, NodeEarnings } from "./NodeSections";
+import { AddressListCredit, LocationNotConfirmed } from "./Place";
 
 // Phase 5 · Admin node inspect (/admin/nodes/:id). Full detail regardless of
 // ownership, plus admin control. Remove is the only admin-callable node action
@@ -47,6 +48,7 @@ export function AdminNodeInspectPage() {
                     <div style={{ fontFamily: "var(--font-mono)", color: "var(--text-tertiary)", fontSize: "var(--text-xs)", marginTop: 4 }}>{n.id}</div>
                     <div style={{ fontFamily: "var(--font-mono)", color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>owner {n.walletAddress}</div>
                     {n.description && <p style={{ margin: "var(--space-1) 0 0", color: "var(--text-secondary)" }}>{n.description}</p>}
+                    <LocationNotConfirmed at={n.locality} />
                 </div>
                 <button className="btn-ghost" style={{ color: "var(--danger)", whiteSpace: "nowrap" }} disabled={remove.isPending} onClick={onRemove}>Remove</button>
             </div>
@@ -55,6 +57,7 @@ export function AdminNodeInspectPage() {
 
             <NodeFullSections node={n} />
             <NodeEarnings />
+            {n.locality?.ipDerivedCountry && <AddressListCredit />}
         </div>
     );
 }

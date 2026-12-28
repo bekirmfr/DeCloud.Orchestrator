@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import { credits } from "../billing/useBalance";
 import { ConstraintBuilder, MatchCount } from "../deploy/ConstraintBuilder";
 import { isComplete } from "../deploy/constraintPresets";
 import { countryName } from "../deploy/constraintNames";
+import { AddressListCredit, CountryCheck } from "../nodes/Place";
 import type { Constraint } from "../deploy/deploySubmit";
 import { useConstraintVocabulary } from "../deploy/useDeploy";
 import { useOnlineNodes } from "../nodes/useNodes";
@@ -81,6 +82,7 @@ function MigrateForm({ id, vm }: { id: string; vm: VmDetail }) {
               ))}
             </div>
           )}
+          {nodes.some((n) => n.countryConfirmed) && <AddressListCredit />}
         </section>
 
         <section className="migration-card">
@@ -124,13 +126,13 @@ function MigrateForm({ id, vm }: { id: string; vm: VmDetail }) {
   );
 }
 
-function describeNode(n: MigrationNode): string {
+function describeNode(n: MigrationNode): ReactNode {
   const gbps = n.networkBitsPerSecond ? n.networkBitsPerSecond / 1e9 : 0;
-  return [
-    countryName(n.country) ?? "country not given",
+  const rest = [
     `uptime ${n.uptimePercentage.toFixed(1)}%`,
     gbps >= 1 && `${gbps.toLocaleString("en", { maximumFractionDigits: 1 })} Gbps network card`,
   ].filter(Boolean).join(" · ");
+  return <>{countryName(n.country) ?? "country not given"}{n.countryConfirmed && <CountryCheck />} · {rest}</>;
 }
 
 function priceAfter(nodes: MigrationNode[], chosen?: MigrationNode): string {
@@ -141,7 +143,7 @@ function priceAfter(nodes: MigrationNode[], chosen?: MigrationNode): string {
 }
 
 function Choice({ name, checked, onChoose, title, detail, price }: {
-  name: string; checked: boolean; onChoose: () => void; title: string; detail: string; price?: string;
+  name: string; checked: boolean; onChoose: () => void; title: string; detail: ReactNode; price?: string;
 }) {
   return (
     <label className="migrate-choice">

@@ -333,23 +333,8 @@ builder.Services.AddRateLimiter(options =>
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.AddPolicy("abuse-intake", ctx =>
     {
-        // Real client IP. Trust X-Forwarded-For only when the direct peer is loopback (Caddy
-        // reverse-proxies from the same host) and take the rightmost entry — the one the
-        // nearest trusted proxy appended, which a client cannot forge. Otherwise the direct
-        // connection IP. Keeps the per-IP bucket honest instead of bucketing everyone under
-        // the proxy's address. (Assumes a single same-host Caddy hop; see the doc's note.)
-        var peer = ctx.Connection.RemoteIpAddress;
-        string key;
-        if (peer != null && System.Net.IPAddress.IsLoopback(peer))
-        {
-            var xff = ctx.Request.Headers["X-Forwarded-For"].ToString();
-            var parts = xff.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            key = parts.Length > 0 ? parts[^1] : peer.ToString();
-        }
-        else
-        {
-            key = peer?.ToString() ?? "unknown";
-        }
+        // Per client, not everyone under the proxy's address.
+        var key = ctx.ClientAddress()?.ToString() ?? "unknown";
 
         return RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
         {

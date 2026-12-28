@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Orchestrator.Extensions;
 using Orchestrator.Interfaces;
 using Orchestrator.Models;
 using Orchestrator.Persistence;
@@ -128,7 +129,7 @@ public class NodesController : ControllerBase
     {
         try
         {
-            var response = await _nodeService.RegisterNodeAsync(request);
+            var response = await _nodeService.RegisterNodeAsync(request, HttpContext.ClientAddress());
 
             // ✅ NO TOKEN RETURNED! Just acknowledgment
             // Node will authenticate future requests with wallet signatures
@@ -261,7 +262,7 @@ public class NodesController : ControllerBase
         }
 
         // Process heartbeat
-        var response = await _nodeService.ProcessHeartbeatAsync(nodeId, heartbeat);
+        var response = await _nodeService.ProcessHeartbeatAsync(nodeId, heartbeat, HttpContext.ClientAddress());
 
         if (!response.Acknowledged)
         {

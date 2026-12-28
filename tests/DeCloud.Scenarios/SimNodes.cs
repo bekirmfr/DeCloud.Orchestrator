@@ -28,6 +28,18 @@ public static class SimNodes
     public static async Task RunOrchestratorAsync(bool run) =>
         Assert.NotNull(await DockerAsync(run ? "start" : "stop", Orchestrator));
 
+    /// <summary>
+    /// A request with a node's token as the orchestrator gets it on the real server: from the web
+    /// server on its own machine, which adds the caller's address at the end of X-Forwarded-For.
+    /// </summary>
+    public static async Task ThroughWebServerAsync(string forwardedFor, string token, string path, string json)
+    {
+        var request = $"POST {path} HTTP/1.0\r\nX-Forwarded-For: {forwardedFor}\r\nAuthorization: Bearer {token}\r\n" +
+                      $"Content-Type: application/json\r\nContent-Length: {json.Length}\r\n\r\n{json}";
+        Assert.Contains(" 200 ", await DockerAsync("exec", Orchestrator, "bash", "-c",
+            "exec 3<>/dev/tcp/127.0.0.1/5000 && printf %s \"$1\" >&3 && head -1 <&3", "bash", request));
+    }
+
     /// <summary>The node makes a new version of the VM's disk copy, with other blocks than before.</summary>
     public static async Task ChangeDiskAsync(string container, string vmId) =>
         Assert.NotNull(await DockerAsync("exec", container, "sh", "-c", $"rm $(find / -xdev -path '*/{vmId}/lazysync.json')"));
