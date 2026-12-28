@@ -587,7 +587,27 @@ builder.Services.AddHealthChecks()
 
 var app = builder.Build();
 
-// No other website may show DeCloud inside its own page and trick a customer into clicking.
+// What our own pages may load. Scripts only from this server: no inline script, no eval, so a
+// script smuggled into a page does not run. The other hosts are what the wallet window (Reown
+// AppKit: WalletConnect, Coinbase) needs; check them when updating it:
+// https://docs.reown.com/advanced/security/content-security-policy
+var contentSecurityPolicy = string.Join("; ",
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'", // React and the wallet window style elements directly
+    "img-src 'self' https: data: blob:", // template authors link icons from their own servers
+    "font-src 'self' data: https://fonts.reown.com",
+    "connect-src 'self'"
+        + " https://*.walletconnect.org wss://*.walletconnect.org"
+        + " https://*.walletconnect.com wss://*.walletconnect.com"
+        + " https://api.web3modal.org"
+        + " https://www.walletlink.org wss://www.walletlink.org https://rpc.wallet.coinbase.com",
+    "frame-src https://*.walletconnect.org https://*.walletconnect.com",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'"); // no other website may show DeCloud inside its own page
+
 // First in line, so that it covers every answer. Customers' own sites pass through here too
 // (SubdomainProxyMiddleware) and decide for themselves.
 app.Use((context, next) =>
@@ -595,7 +615,24 @@ app.Use((context, next) =>
     if (!context.Request.Headers.ContainsKey("X-DeCloud-Subdomain"))
     {
         var headers = context.Response.Headers;
-        headers.ContentSecurityPolicy = "frame-ancestors 'none'";
+
+        // Caddy tells which way the visitor came. Its own redirect to HTTPS never runs, because
+        // our route listens on port 80 too. Direct calls on this machine carry no such header.
+        var scheme = context.Request.Headers["X-Forwarded-Proto"].ToString();
+        if (scheme == "http")
+        {
+            var request = context.Request;
+            headers.Location = Microsoft.AspNetCore.Http.Extensions.UriHelper.BuildAbsolute(
+                "https", new HostString(request.Host.Host), request.PathBase, request.Path, request.QueryString);
+            context.Response.StatusCode = StatusCodes.Status308PermanentRedirect;
+            return Task.CompletedTask;
+        }
+        if (scheme == "https")
+            headers.StrictTransportSecurity = "max-age=2592000"; // 30 days; this host only
+
+        // Development has no pages of its own here, only Swagger, which needs inline scripts.
+        if (!app.Environment.IsDevelopment())
+            headers.ContentSecurityPolicy = contentSecurityPolicy;
         headers.XFrameOptions = "DENY"; // the same, for old browsers
         headers.XContentTypeOptions = "nosniff";
         headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
@@ -927,17 +964,19 @@ else
     }
 
     Log.Information("  Application:   {Url}", app.Urls.FirstOrDefault() ?? "http://localhost:5050");
-    Log.Information("  Swagger UI:    {Url}/swagger", app.Urls.FirstOrDefault() ?? "http://localhost:5050");
     Log.Information("");
 }
 
-// Swagger enabled in all environments
-app.UseSwagger();
-app.UseSwaggerUI(c =>
+// Swagger lists every endpoint and lets anyone try them: development only.
+if (app.Environment.IsDevelopment())
 {
-    c.SwaggerEndpoint("/swagger/v1/swagger.json", "Orchestrator API v1");
-    c.RoutePrefix = "swagger";
-});
+    app.UseSwagger();
+    app.UseSwaggerUI(c =>
+    {
+        c.SwaggerEndpoint("/swagger/v1/swagger.json", "Orchestrator API v1");
+        c.RoutePrefix = "swagger";
+    });
+}
 
 app.UseRequestLogging();
 app.UseErrorHandling();
@@ -1055,9 +1094,6 @@ if (!app.Environment.IsDevelopment())
         <p><code>npm run build</code></p>
         <p>4. Restart this server</p>
     </div>
-    <p style='margin-top: 20px; color: #888;'>
-        API is still available at <a href='/swagger' style='color: #10b981;'>/swagger</a>
-    </p>
 </body>
 </html>
 ");

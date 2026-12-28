@@ -58,7 +58,6 @@ public class SubdomainProxyMiddleware
         var path = context.Request.Path.Value ?? "";
         if (path.StartsWith("/api/") ||
             path.StartsWith("/hub/") ||
-            path.StartsWith("/swagger") ||
             path.StartsWith("/health"))
         {
             await _next(context);
