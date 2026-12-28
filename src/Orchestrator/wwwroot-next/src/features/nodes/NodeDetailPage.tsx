@@ -25,7 +25,7 @@ export function NodeDetailPage() {
         </div>
     );
 
-    const st = nodeStatus(n.status);
+    const st = nodeStatus(n.status, n.isSchedulingReady);
     const owner = sameAddress(n.walletAddress, wallet);
 
     return (
@@ -42,9 +42,16 @@ export function NodeDetailPage() {
                     </div>
                     {owner && <div style={{ fontFamily: "var(--font-mono)", color: "var(--text-tertiary)", fontSize: "var(--text-xs)", marginTop: 4 }}>{n.id}</div>}
                     {n.description && <p style={{ margin: "var(--space-1) 0 0", color: "var(--text-secondary)" }}>{n.description}</p>}
+                    {st.label === "Maintenance" && (
+                        <p style={{ margin: "var(--space-1) 0 0", color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
+                            This node takes no new VMs for now. VMs that already run on it keep running.
+                        </p>
+                    )}
                     <LocationNotConfirmed at={n.locality} />
                 </div>
-                <Link className="btn-primary" to={`/deploy?node=${n.id}`} style={{ whiteSpace: "nowrap" }}>Deploy here</Link>
+                {st.label === "Maintenance"
+                    ? <button className="btn-primary" disabled title="This node takes no new VMs during maintenance" style={{ whiteSpace: "nowrap" }}>Deploy here</button>
+                    : <Link className="btn-primary" to={`/deploy?node=${n.id}`} style={{ whiteSpace: "nowrap" }}>Deploy here</Link>}
             </div>
 
             {owner ? (

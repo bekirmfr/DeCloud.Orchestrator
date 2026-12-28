@@ -32,7 +32,7 @@ export function AdminNodeInspectPage() {
         </div>
     );
 
-    const st = nodeStatus(n.status);
+    const st = nodeStatus(n.status, n.isSchedulingReady);
 
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-4)", maxWidth: 820 }}>

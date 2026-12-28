@@ -41,7 +41,7 @@ function TabBtn({ active, onClick, children }: { active: boolean; onClick: () =>
 }
 
 function MyNodeCard({ n, earn }: { n: OrchNode; earn?: NodeEarnings }) {
-    const st = nodeStatus(n.status);
+    const st = nodeStatus(n.status, n.isSchedulingReady);
     const updates = updatesWaiting(n);
     return (
         <Link to={`/nodes/${n.id}`} style={{ ...card, display: "block", textDecoration: "none", color: "inherit" }}>
@@ -84,11 +84,12 @@ function MyNodes({ wallet }: { wallet?: string }) {
 
 function AdCard({ a }: { a: NodeAdvertisement }) {
     const cap = a.capabilities;
+    const st = nodeStatus(a.isOnline ? "online" : "offline", a.schedulingReady);
     return (
         <Link to={`/nodes/${a.nodeId}`} style={{ ...card, display: "block", textDecoration: "none", color: "inherit" }}>
             <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
                 <strong style={{ fontSize: "var(--text-md)", minWidth: 0 }}>{a.operatorName || "Node"}</strong>
-                <span style={{ color: a.isOnline ? "var(--success)" : "var(--text-tertiary)", fontSize: "var(--text-xs)", fontWeight: "var(--fw-medium)" }}>● {a.isOnline ? "Online" : "Offline"}</span>
+                <span style={{ color: st.tone, fontSize: "var(--text-xs)", fontWeight: "var(--fw-medium)" }}>● {st.label}</span>
                 <span style={{ color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}><Place at={a} /></span>
             </div>
             {a.description && <p style={{ margin: "4px 0 0", color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>{a.description}</p>}
