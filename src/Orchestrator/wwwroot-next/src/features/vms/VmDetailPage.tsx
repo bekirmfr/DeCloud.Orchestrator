@@ -5,7 +5,7 @@ import { revealPassword } from "./walletPassword";
 import { useVm, useVmAction, useDeleteVm, useVmMetrics, type VmDetail, type VmMetrics } from "./useVms";
 import { allowedActions, normalizeStatus, unpaidStopTime, wasStoppedUnpaid, type BadgeTone, type VmAction } from "./vmStatus";
 import { copySummary } from "./vmCopies";
-import { ActivityList } from "./ActivityList";
+import { ActivityCard } from "./ActivityCard";
 import { canMigrate, isSwitchingOver, vmBadge } from "./migration";
 import { MigrationCard } from "./MigrationCard";
 import { countryName } from "../deploy/constraintNames";
@@ -274,6 +274,15 @@ export function VmDetailPage() {
 
         <CopiesCard vm={vm} />
 
+        {!!vm.messages?.length && (
+          <ActivityCard
+            title="Activity"
+            entries={[...vm.messages].reverse()}
+            isOwner={wallet.kind === "connected" && wallet.address.toLowerCase() === vm.ownerId?.toLowerCase()}
+            style={{ background: "var(--surface-1)", borderColor: "var(--border-subtle)", padding: "var(--space-5)" }}
+          />
+        )}
+
         {normalizeStatus(vm.status) === "Running" && metrics && <MetricsPanel metrics={metrics} />}
       </div>
 
@@ -282,15 +291,6 @@ export function VmDetailPage() {
           {vm.services.map((svc, i) => (
             <Row key={i} k={svc.name} v={String(svc.status)} />
           ))}
-        </Card>
-      )}
-
-      {!!vm.messages?.length && (
-        <Card title="Activity">
-          <ActivityList
-            entries={[...vm.messages].reverse()}
-            isOwner={wallet.kind === "connected" && wallet.address.toLowerCase() === vm.ownerId?.toLowerCase()}
-          />
         </Card>
       )}
 

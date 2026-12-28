@@ -2,7 +2,7 @@ import { Link } from "react-router-dom";
 import type { ReactNode } from "react";
 import { useAuth } from "../../auth/AuthProvider";
 import { useVms } from "../vms/useVms";
-import { ActivityList } from "../vms/ActivityList";
+import { ActivityCard } from "../vms/ActivityCard";
 import { useRecentActivity } from "../vms/vmActivity";
 import { normalizeStatus, unpaidStopTime, type BadgeTone } from "../vms/vmStatus";
 import { vmBadge, isSwitchingOver } from "../vms/migration";
@@ -98,6 +98,7 @@ export function DashboardPage() {
 
             {/* Primary row: workloads (wide) + balance (narrow); stacks on mobile. */}
             <div style={{ display: "grid", gridTemplateColumns: mobile ? "minmax(0, 1fr)" : "1.7fr 1fr", gap: "var(--space-4)", alignItems: "start" }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-4)", minWidth: 0 }}>
                 {/* ── Running workloads ─────────────────────────────────────────── */}
                 <section className="card">
                     <CardHead title="Active virtual machines" cap={vms ? `${active.length} shown of ${vms.totalCount}` : undefined} />
@@ -160,6 +161,9 @@ export function DashboardPage() {
                     )}
                 </section>
 
+                {!!activity?.length && <ActivityCard title="Recent activity" entries={activity} />}
+                </div>
+
                 {/* ── Balance ───────────────────────────────────────────────────── */}
                 <section className="card">
                     <CardHead title="Credits" />
@@ -192,13 +196,6 @@ export function DashboardPage() {
                     )}
                 </section>
             </div>
-
-            {!!activity?.length && (
-                <section className="card">
-                    <CardHead title="Recent activity" />
-                    <div style={{ padding: "4px 18px 10px" }}><ActivityList entries={activity} /></div>
-                </section>
-            )}
 
             {/* Secondary row: nodes + templates summaries; stacks on mobile. */}
             <div style={{ display: "grid", gridTemplateColumns: mobile ? "minmax(0, 1fr)" : "1fr 1fr", gap: "var(--space-4)" }}>

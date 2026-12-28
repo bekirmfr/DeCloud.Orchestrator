@@ -30,10 +30,18 @@ export function activityBy(source: string, isOwner: boolean): string {
   return "System";
 }
 
+/** The time for something of today, the day for anything older. */
+export function shortTime(timestamp: string, now = new Date()): string {
+  const at = new Date(timestamp);
+  return at.toDateString() === now.toDateString()
+    ? at.toLocaleTimeString(undefined, { timeStyle: "short" })
+    : at.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
 /** The newest lines over all of the user's VMs. A status change reloads them (useUserRealtime). */
 export function useRecentActivity(api: Api) {
   return useQuery({
     queryKey: ["vm-activity"],
-    queryFn: () => api<VmActivity[]>("/api/vms/activity?limit=5"),
+    queryFn: () => api<VmActivity[]>("/api/vms/activity?limit=100"),
   });
 }

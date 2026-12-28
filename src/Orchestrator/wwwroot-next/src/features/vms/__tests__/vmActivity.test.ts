@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activityBy, activityTone } from "../vmActivity";
+import { activityBy, activityTone, shortTime } from "../vmActivity";
 import { vmBadge } from "../migration";
 import { allowedActions } from "../vmStatus";
 
@@ -14,6 +14,12 @@ describe("a VM's log", () => {
     expect(activityBy("user", false)).toBe("Owner");
     expect(activityBy("compliance", true)).toBe("Administrator");
     expect(activityBy("reconciler", true)).toBe("System");
+  });
+
+  it("shows the time today and the day before that", () => {
+    const now = new Date(2026, 11, 28, 9, 0);
+    expect(shortTime(new Date(2026, 11, 28, 8, 25).toISOString(), now)).toContain("25");
+    expect(shortTime(new Date(2026, 11, 27, 8, 25).toISOString(), now)).toContain("27");
   });
 });
 
