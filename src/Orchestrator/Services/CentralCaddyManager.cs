@@ -48,6 +48,13 @@ public class CentralCaddyManager : ICentralCaddyManager
     // Orchestrator upstream — set by EnsureOrchestratorRouteAsync, defaults to localhost:5050
     private string _orchestratorUpstream = "localhost:5050";
 
+    /// <summary>
+    /// The visitor's address, for X-Real-IP. Not {http.request.remote.host}: Caddy 2.10 leaves that
+    /// empty on HTTPS when only HTTP/1.1 is on, as here. X-Forwarded-For is Caddy's own work:
+    /// it always sends the address it sees and drops what the caller claims.
+    /// </summary>
+    private static readonly string[] ClientAddress = ["{http.vars.client_ip}"];
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -695,10 +702,9 @@ public class CentralCaddyManager : ICentralCaddyManager
                         set = WithAgentKey(upstream.Key, new Dictionary<string, string[]>
                         {
                             ["Host"] = new[] { "{http.request.host}" },
-                            ["X-Forwarded-For"] = new[] { "{http.request.remote.host}" },
                             ["X-Forwarded-Proto"] = new[] { "{http.request.scheme}" },
                             ["X-Forwarded-Host"] = new[] { "{http.request.host}" },
-                            ["X-Real-IP"] = new[] { "{http.request.remote.host}" }
+                            ["X-Real-IP"] = ClientAddress
                         })
                     }
                 },
@@ -743,10 +749,9 @@ public class CentralCaddyManager : ICentralCaddyManager
                         set = WithAgentKey(upstream.Key, new Dictionary<string, string[]>
                         {
                             ["Host"] = new[] { "{http.request.host}" },
-                            ["X-Forwarded-For"] = new[] { "{http.request.remote.host}" },
                             ["X-Forwarded-Proto"] = new[] { "{http.request.scheme}" },
                             ["X-Forwarded-Host"] = new[] { "{http.request.host}" },
-                            ["X-Real-IP"] = new[] { "{http.request.remote.host}" }
+                            ["X-Real-IP"] = ClientAddress
                         })
                     }
                 },
@@ -861,8 +866,7 @@ public class CentralCaddyManager : ICentralCaddyManager
                             set = new Dictionary<string, string[]>
                             {
                                 ["X-Forwarded-Proto"] = new[] { "{http.request.scheme}" },
-                                ["X-Forwarded-For"]   = new[] { "{http.request.remote.host}" },
-                                ["X-Real-IP"]         = new[] { "{http.request.remote.host}" }
+                                ["X-Real-IP"]         = ClientAddress
                             }
                         }
                     },

@@ -278,6 +278,36 @@ public sealed class Tenant
         return created.GetProperty("data").GetProperty("vmId").GetString()!;
     }
 
+    /// <summary>As an author: publish a template, approved by the stack's administrator; returns its id.</summary>
+    public async Task<string> PublishTemplateAsync(decimal price)
+    {
+        using var api = Api();
+        var spec = new { virtualCpuCores = 1, memoryBytes = 1L << 30, diskBytes = 10L << 30 };
+        var created = await ReadAsync(await api.PostAsJsonAsync("/api/marketplace/templates/create", new
+        {
+            name = "Scenario template",
+            slug = "scenario-" + Guid.NewGuid().ToString("N")[..8],
+            description = "Test template",
+            category = "dev-tools",
+            minimumSpec = spec,
+            recommendedSpec = spec,
+            roleCloudInit = "#cloud-config\nruncmd:\n  - echo hello\n",
+            pricingModel = price > 0 ? 1 : 0, // PerDeploy : Free
+            templatePrice = price,
+            // The same address without checksum capitals, as people often paste it.
+            authorRevenueWallet = Address.ToLowerInvariant(),
+        }), "create template");
+        var templateId = created.GetProperty("data").GetProperty("template").GetProperty("id").GetString()!;
+
+        await ReadAsync(await api.PatchAsync($"/api/marketplace/templates/{templateId}/publish", null), "submit template");
+
+        var admin = Admin(_stack);
+        await admin.SignInAsync();
+        using var adminApi = admin.Api();
+        await ReadAsync(await adminApi.PostAsync($"/api/marketplace/templates/{templateId}/approve", null), "approve template");
+        return templateId;
+    }
+
     public async Task<HttpResponseMessage> TryStartVmAsync(string vmId)
     {
         using var api = Api();

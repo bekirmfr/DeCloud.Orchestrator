@@ -720,7 +720,8 @@ Bandwidth limits enforced at the hypervisor level via libvirt QoS `<bandwidth>` 
 
 **Review system:**
 - Universal: covers both nodes and templates (1–5 stars, title, comment)
-- Eligibility-verified: proof of deployment/usage required before submission
+- Only who really used it can review: the server looks for a VM of theirs on record, also a failed, stopped or deleted one. Authors can't review their own template
+- One review per user, which its writer can change
 - Denormalized aggregates on templates: `AverageRating`, `TotalReviews`, `RatingDistribution`
 - API: submit review, get reviews, check user's own review
 
