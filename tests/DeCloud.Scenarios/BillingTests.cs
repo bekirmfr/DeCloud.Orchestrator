@@ -121,7 +121,7 @@ public sealed class BillingTests
     {
         // Credit for about two and a half minutes of this VM. The stack warns when less than two
         // are left (Billing__LowCreditWarning in dev/compose.yml), and needs as much to create it.
-        const decimal credit = 0.0019m;
+        const decimal credit = 0.0011m; // at 0.0255 per hour
         var tenant = await Tenant.ReadyWithCreditsAsync(_stack, credit);
         var vmId = await tenant.CreateVmAsync(cpuCores: 4, memoryGb: 4);
         await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
