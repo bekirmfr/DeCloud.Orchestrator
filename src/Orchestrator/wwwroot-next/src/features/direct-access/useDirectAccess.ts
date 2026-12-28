@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Api } from "../../api/client";
+import { reloadVm } from "../vms/useVms";
 import { protocolOrdinal, type PortProtocol } from "./portProtocol";
 
 // Server data = TanStack Query, keyed by resource (DESIGN §6.3). Endpoints
@@ -91,7 +92,7 @@ export function useAllocatePort(api: Api, vmId: string) {
           label: input.label ?? null,
         }),
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: key(vmId) }),
+    onSuccess: () => reloadVm(qc, vmId, key(vmId)),
   });
 }
 
@@ -103,7 +104,7 @@ export function useQuickAddService(api: Api, vmId: string) {
         method: "POST",
         body: JSON.stringify({ serviceName }),
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: key(vmId) }),
+    onSuccess: () => reloadVm(qc, vmId, key(vmId)),
   });
 }
 
@@ -113,6 +114,6 @@ export function useRemovePort(api: Api, vmId: string) {
     // Returns 204 No Content on success — api() unwraps that to undefined.
     mutationFn: (vmPort: number) =>
       api<void>(`/api/vms/${vmId}/direct-access/ports/${vmPort}`, { method: "DELETE" }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: key(vmId) }),
+    onSuccess: () => reloadVm(qc, vmId, key(vmId)),
   });
 }

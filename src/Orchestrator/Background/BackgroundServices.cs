@@ -461,8 +461,8 @@ public class VmSchedulerService : BackgroundService
             if (deferred != null)
             {
                 deferred.PushMessage(
-                    "Pre-flight check failed: too many block CIDs have no remote providers. " +
-                    "The blockstore mesh may not have repaired in time. Retrying next cycle.",
+                    "Too many parts of this VM's copy can't be reached right now. " +
+                    "Rebuilding it is tried again shortly.",
                     VmMessageLevel.Warning, "scheduler");
                 deferred.UpdatedAt = DateTime.UtcNow;
                 await dataStore.SaveVmAsync(deferred);
@@ -834,11 +834,13 @@ public class CleanupService : BackgroundService
                 var vmAfterTimeout = await dataStore.GetVmAsync(command.TargetResourceId);
                 if (vmAfterTimeout != null && vmAfterTimeout.ActiveCommandId == command.CommandId)
                 {
-                    vmAfterTimeout.ActiveCommandId = null;
-                    vmAfterTimeout.ActiveCommandType = null;
-                    vmAfterTimeout.ActiveCommandIssuedAt = null;
+                    var restarting = vmAfterTimeout.IsRestarting;
+                    vmAfterTimeout.ExpireActiveCommand();
                     vmAfterTimeout.UpdatedAt = DateTime.UtcNow;
                     await dataStore.SaveVmAsync(vmAfterTimeout);
+                    if (restarting)
+                        await _serviceProvider.GetRequiredService<IVmNotificationService>().BroadcastStatusAsync(
+                            vmAfterTimeout.Id, vmAfterTimeout.OwnerId, vmAfterTimeout.Status, vmAfterTimeout.StatusMessage);
                     _logger.LogDebug(
                         "Cleared ActiveCommandId on VM {VmId} after timeout",
                         command.TargetResourceId);

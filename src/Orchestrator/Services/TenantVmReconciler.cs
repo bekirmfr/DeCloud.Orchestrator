@@ -261,14 +261,10 @@ public class TenantVmReconciler : BackgroundService
                 var staleCommandId = fresh.ActiveCommandId;
                 var staleAge = DateTime.UtcNow - freshIssuedAt;
 
-                fresh.ActiveCommandId = null;
-                fresh.ActiveCommandType = null;
-                fresh.ActiveCommandIssuedAt = null;
+                if (!fresh.IsRestarting)
+                    fresh.PushMessage("The VM's node didn't answer the last command.", VmMessageLevel.Warning, "reconciler");
+                fresh.ExpireActiveCommand();
                 fresh.UpdatedAt = DateTime.UtcNow;
-                fresh.PushMessage(
-                    $"Cleared stale command marker ({staleCommandId}, " +
-                    $"{staleAge.TotalMinutes:F0}min old) — no ack or expiry ever landed.",
-                    VmMessageLevel.Warning, "reconciler");
 
                 // SaveVmAsync, not a raw Mongo update — see class doc,
                 // invariant 1. A Mongo-only clear here would be silently
@@ -320,7 +316,7 @@ public class TenantVmReconciler : BackgroundService
         fresh.ActiveCommandIssuedAt = DateTime.UtcNow;
         fresh.UpdatedAt = DateTime.UtcNow;
         fresh.PushMessage(
-            "Auto-resume: VM is down but desired state is Running — issuing start.",
+            "The VM was off, so it is being started again.",
             VmMessageLevel.Info, "reconciler");
 
         await dataStore.SaveVmAsync(fresh);

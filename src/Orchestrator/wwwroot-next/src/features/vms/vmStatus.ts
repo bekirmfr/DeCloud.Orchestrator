@@ -114,7 +114,8 @@ export function vmStatusBadge(status: VmStatus | number, isRecovering = false): 
  */
 export function allowedActions(
   status: VmStatus | number,
-  complianceHold: boolean
+  complianceHold: boolean,
+  isRestarting = false
 ): VmAction[] {
   if (complianceHold) return [];
 
@@ -122,7 +123,7 @@ export function allowedActions(
   if (s === "Stopped") return ["Start"];
 
   if (s === "Running") {
-    return ["Stop", "Restart", "ForceStop"];
+    return isRestarting ? ["Stop", "ForceStop"] : ["Stop", "Restart", "ForceStop"];
   }
 
   return [];

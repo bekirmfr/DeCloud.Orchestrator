@@ -847,6 +847,16 @@ public class DataStore
     }
 
     /// <summary>
+    /// Adds a line to a VM's log about something done to it, on the VM as it is saved now.
+    /// </summary>
+    public async Task LogVmActivityAsync(string vmId, string text, string source = "user")
+    {
+        if (await GetVmAsync(vmId) is not { } vm) return;
+        vm.LogMessage(text, source: source);
+        await SaveVmAsync(vm);
+    }
+
+    /// <summary>
     /// Save VM - writes to MongoDB and updates hot cache if active
     /// </summary>
     public async Task SaveVmAsync(VirtualMachine vm)

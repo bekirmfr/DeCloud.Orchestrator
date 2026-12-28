@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Api } from "../../api/client";
+import { reloadVm } from "../vms/useVms";
 import type { DomainStatus } from "./domainStatus";
 
 // Server data = TanStack Query. Endpoints GROUNDED against
@@ -38,7 +39,7 @@ export function useAddDomain(api: Api, vmId: string) {
   return useMutation({
     mutationFn: (input: { domain: string; targetPort: number }) =>
       api<CustomDomain>(base(vmId), { method: "POST", body: JSON.stringify(input) }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: key(vmId) }),
+    onSuccess: () => reloadVm(qc, vmId, key(vmId)),
   });
 }
 
@@ -47,7 +48,7 @@ export function useVerifyDomain(api: Api, vmId: string) {
   return useMutation({
     mutationFn: (domainId: string) =>
       api<CustomDomain>(`${base(vmId)}/${domainId}/verify`, { method: "POST" }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: key(vmId) }),
+    onSuccess: () => reloadVm(qc, vmId, key(vmId)),
   });
 }
 
@@ -56,6 +57,6 @@ export function useRemoveDomain(api: Api, vmId: string) {
   return useMutation({
     mutationFn: (domainId: string) =>
       api<boolean>(`${base(vmId)}/${domainId}`, { method: "DELETE" }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: key(vmId) }),
+    onSuccess: () => reloadVm(qc, vmId, key(vmId)),
   });
 }

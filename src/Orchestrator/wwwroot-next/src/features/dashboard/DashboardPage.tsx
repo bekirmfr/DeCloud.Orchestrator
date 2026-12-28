@@ -2,6 +2,8 @@ import { Link } from "react-router-dom";
 import type { ReactNode } from "react";
 import { useAuth } from "../../auth/AuthProvider";
 import { useVms } from "../vms/useVms";
+import { ActivityCard } from "../vms/ActivityCard";
+import { useRecentActivity } from "../vms/vmActivity";
 import { normalizeStatus, unpaidStopTime, type BadgeTone } from "../vms/vmStatus";
 import { vmBadge, isSwitchingOver } from "../vms/migration";
 import { credits, useBalance, runwayDays, formatRunway, LOW_RUNWAY_DAYS } from "../billing/useBalance";
@@ -48,6 +50,7 @@ export function DashboardPage() {
     useUserRealtime(address);
 
     const { data: vms, isLoading, error } = useVms(api, 1);
+    const { data: activity } = useRecentActivity(api);
     const { data: balance } = useBalance(api);
     const { data: nodes } = useMyNodes(api, address || undefined);
     // Whole fleet, from the SAME ["nodes","all"] cache useMyNodes populated — no
@@ -95,6 +98,7 @@ export function DashboardPage() {
 
             {/* Primary row: workloads (wide) + balance (narrow); stacks on mobile. */}
             <div style={{ display: "grid", gridTemplateColumns: mobile ? "minmax(0, 1fr)" : "1.7fr 1fr", gap: "var(--space-4)", alignItems: "start" }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-4)", minWidth: 0 }}>
                 {/* ── Running workloads ─────────────────────────────────────────── */}
                 <section className="card">
                     <CardHead title="Active virtual machines" cap={vms ? `${active.length} shown of ${vms.totalCount}` : undefined} />
@@ -156,6 +160,9 @@ export function DashboardPage() {
                         </div>
                     )}
                 </section>
+
+                {!!activity?.length && <ActivityCard title="Recent activity" entries={activity} />}
+                </div>
 
                 {/* ── Balance ───────────────────────────────────────────────────── */}
                 <section className="card">

@@ -51,6 +51,12 @@ public class VmDirectAccessController : ControllerBase
         return null;
     }
 
+    private async Task LogAsync(string vmId, string text)
+    {
+        var isOwner = (await _dataStore.GetVmAsync(vmId))?.OwnerId == GetUserId();
+        await _dataStore.LogVmActivityAsync(vmId, text, isOwner ? "user" : "admin");
+    }
+
     /// <summary>
     /// Get direct access information for a VM
     /// </summary>
@@ -95,6 +101,7 @@ public class VmDirectAccessController : ControllerBase
         {
             return BadRequest(ApiResponse<AllocatePortResponse>.Fail("PORT_ALLOCATION_FAILED", result.Error ?? "Port allocation failed"));
         }
+        await LogAsync(vmId, $"Port {result.VmPort} opened.");
 
         return Ok(ApiResponse<AllocatePortResponse>.Ok(result));
     }
@@ -116,6 +123,7 @@ public class VmDirectAccessController : ControllerBase
         {
             return NotFound(ApiResponse<object>.Fail("NOT_FOUND", "Port mapping not found"));
         }
+        await LogAsync(vmId, $"Port {vmPort} closed.");
 
         return NoContent();
     }
@@ -144,6 +152,7 @@ public class VmDirectAccessController : ControllerBase
         {
             return BadRequest(ApiResponse<AllocatePortResponse>.Fail("QUICK_ADD_FAILED", result.Error ?? "Quick-add failed"));
         }
+        await LogAsync(vmId, $"Port {result.VmPort} opened, for {request.ServiceName}.");
 
         return Ok(ApiResponse<AllocatePortResponse>.Ok(result));
     }

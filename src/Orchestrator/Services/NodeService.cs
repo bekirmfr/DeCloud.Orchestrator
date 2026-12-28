@@ -1856,9 +1856,15 @@ public class NodeService : INodeService
         // CLEAR COMMAND TRACKING ON VM
         // ====================================================================
 
-        affectedVm.ActiveCommandId = null;
-        affectedVm.ActiveCommandType = null;
-        affectedVm.ActiveCommandIssuedAt = null;
+        // Only its own: a restart is answered minutes later, and by then its owner may have
+        // stopped the VM. An answer to a port command says nothing about a restart either.
+        var isActiveCommand = affectedVm.ActiveCommandId == commandId;
+        if (isActiveCommand)
+        {
+            affectedVm.ActiveCommandId = null;
+            affectedVm.ActiveCommandType = null;
+            affectedVm.ActiveCommandIssuedAt = null;
+        }
 
         // Go by the command, not by the status: a VM deleted while it was being created may
         // have been set to Running again by the answer to its creation. What its owner deleted
@@ -1875,6 +1881,13 @@ public class NodeService : INodeService
         // unblock the VM regardless of which branch fires.
         affectedVm.UpdatedAt = DateTime.UtcNow;
         await _dataStore.SaveVmAsync(affectedVm);
+
+        // The answer to a restart never touches the status: the VM counts as running all along.
+        if (registration?.CommandType == NodeCommandType.RestartVm)
+        {
+            if (isActiveCommand) await FinishRestartAsync(affectedVm, ack);
+            return true;
+        }
 
         // ====================================================================
         // SCAN RESULT — route to the report, never to the VM-status machine
@@ -2084,15 +2097,6 @@ public class NodeService : INodeService
                 await MarkVmMissingOnNodeAsync(affectedVm, nodeId, commandId, failLifecycleManager);
             }
 
-            else if (registration?.CommandType == NodeCommandType.RestartVm)
-            {
-                // The VM still runs, so its status doesn't change. Its owner is told.
-                affectedVm.PushMessage(
-                    $"The VM was not restarted: {ack.ErrorMessage ?? "its node refused the command"}",
-                    VmMessageLevel.Error, "command");
-                await _dataStore.SaveVmAsync(affectedVm);
-            }
-
             // Event is now emitted by lifecycle manager, but keep command-specific error event
             await _eventService.EmitAsync(new OrchestratorEvent
             {
@@ -2229,8 +2233,7 @@ public class NodeService : INodeService
                     postMigration.MigrationSourceNodeId = null;
                     postMigration.UpdatedAt = DateTime.UtcNow;
                     postMigration.PushMessage(
-                        "Migration complete — manifest re-audit and reseed triggered. " +
-                        "Waiting for external replication confirmation.",
+                        "The VM was rebuilt on another node. New copies are being made.",
                         VmMessageLevel.Info, "migration");
                     await _dataStore.SaveVmAsync(postMigration);
 
@@ -2311,6 +2314,35 @@ public class NodeService : INodeService
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// The node's answer to a restart. It comes once the node has seen the VM boot again, and
+    /// then carries "booted". Without that the node only passed the restart on: an older agent,
+    /// or a VM that doesn't let its node look inside.
+    /// </summary>
+    private async Task FinishRestartAsync(VirtualMachine vm, CommandAcknowledgment ack)
+    {
+        if (!ack.Success)
+        {
+            _logger.LogWarning("VM {VmId} was not restarted: {Error}", vm.Id, ack.ErrorMessage);
+            vm.PushMessage(
+                $"The VM was not restarted: {ack.ErrorMessage ?? "its node refused the command"}",
+                VmMessageLevel.Error, "command");
+        }
+        else if (ack.Data == "booted")
+        {
+            vm.StartedAt = ack.CompletedAt;
+            vm.PushMessage("The VM has restarted.", VmMessageLevel.Info, "command");
+        }
+        else
+        {
+            vm.PushMessage(
+                "The restart was passed on to the VM. Its node can't see whether it booted again.",
+                VmMessageLevel.Info, "command");
+        }
+        await _dataStore.SaveVmAsync(vm);
+        await _notifications.BroadcastStatusAsync(vm.Id, vm.OwnerId, vm.Status, vm.StatusMessage);
     }
 
     // CompleteVmDeletionAsync moved to VmLifecycleManager.OnVmDeletedAsync

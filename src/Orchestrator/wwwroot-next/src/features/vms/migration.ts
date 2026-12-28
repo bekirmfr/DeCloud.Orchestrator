@@ -3,7 +3,7 @@ import type { Api } from "../../api/client";
 import type { Constraint, SchedulingPreview } from "../deploy/deploySubmit";
 import { useDebounced } from "../deploy/useDeploy";
 import type { VmDetail } from "./useVms";
-import { normalizeStatus, vmStatusBadge } from "./vmStatus";
+import { normalizeStatus, vmStatusBadge, type BadgeTone } from "./vmStatus";
 
 // Migrating a VM to another node on its owner's request (VmMigrationController). How far
 // it is comes with the VM itself, as vm.move; the server does every step on its own.
@@ -41,8 +41,10 @@ export const isSwitchingOver = (move?: VmMove | null) =>
   !!move && (move.step === "Stopping" || move.step === "LastCopy" || move.step === "Starting");
 
 /** What a VM's badge says. Its own status only tells what the old or new node does with it. */
-export const vmBadge = (vm: Pick<VmDetail, "status" | "isRecovering" | "move">) =>
-  isSwitchingOver(vm.move) ? vmStatusBadge("Migrating") : vmStatusBadge(vm.status, vm.isRecovering);
+export const vmBadge = (vm: Pick<VmDetail, "status" | "isRecovering" | "move" | "isRestarting">): { label: string; tone: BadgeTone } =>
+  isSwitchingOver(vm.move) ? vmStatusBadge("Migrating")
+    : vm.isRestarting ? { label: "Restarting", tone: "transitional" }
+    : vmStatusBadge(vm.status, vm.isRecovering);
 
 /** Whether to offer it. The server decides (VmMover.StartAsync). A container has no disk to copy. */
 export function canMigrate(vm: Pick<VmDetail, "status" | "complianceHold" | "move" | "spec">): boolean {

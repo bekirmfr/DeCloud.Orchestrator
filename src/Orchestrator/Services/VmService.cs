@@ -286,6 +286,7 @@ public class VmService : IVmService
                 Hostname = canonicalName
             },
         };
+        vm.LogMessage("The VM was created.", source: isSystemVm ? "system" : "user");
 
         // ════════════════════════════════════════════════════════════════════════
         // Cloud-Init Processing (Priority: Custom > Template > None)
@@ -604,7 +605,8 @@ public class VmService : IVmService
                 HourlyRateCrypto: v.BillingInfo?.HourlyRateCrypto ?? 0m,
                 UnpaidStopAt: v.BillingInfo?.UnpaidStopAt,
                 IsRecovering: v.IsRecovering,
-                Move: v.Move
+                Move: v.Move,
+                IsRestarting: v.IsRestarting
             );
         });
 
@@ -689,12 +691,19 @@ public class VmService : IVmService
             vm.PushMessage("The move was cancelled, because the VM is being stopped.", VmMessageLevel.Info, "move");
         }
 
-        vm.PushMessage($"{action} command sent to node.", VmMessageLevel.Info, "user");
+        var message = action switch
+        {
+            VmAction.Start => "Starting the VM.",
+            VmAction.Stop => "Shutting the VM down.",
+            VmAction.ForceStop => "Force-stopping the VM.",
+            _ => "Restarting the VM."
+        };
+        vm.PushMessage(message, VmMessageLevel.Info, userId != null ? "user" : "system");
 
         // Saved before the command goes out and not after: the node may answer at once,
         // and that it started the VM only counts for a VM that is Provisioning.
         await _dataStore.SaveVmAsync(vm);
-        await _notifications.BroadcastStatusAsync(vmId, vm.OwnerId, vm.Status, $"{action} command sent to node.");  // ← optimistic in-flight
+        await _notifications.BroadcastStatusAsync(vmId, vm.OwnerId, vm.Status, message);  // ← optimistic in-flight
         await _commandService.DeliverCommandAsync(vm.NodeId, command);
 
         _logger.LogInformation(
@@ -811,7 +820,7 @@ public class VmService : IVmService
         vm.Status = VmStatus.Deleting;
         vm.Status = VmStatus.Deleting;
         vm.UpdatedAt = DateTime.UtcNow;
-        vm.PushMessage("Deletion initiated, waiting for node confirmation", VmMessageLevel.Info, "user");
+        vm.PushMessage("Deleting the VM.", VmMessageLevel.Info, userId != null ? "user" : "system");
         await _dataStore.SaveVmAsync(vm);
 
         _logger.LogInformation(
@@ -841,7 +850,6 @@ public class VmService : IVmService
             vm.ActiveCommandId = command.CommandId;
             vm.ActiveCommandType = NodeCommandType.DeleteVm;
             vm.ActiveCommandIssuedAt = DateTime.UtcNow;
-            vm.PushMessage($"Delete command sent to node {vm.NodeId}.", VmMessageLevel.Info, "user");
 
             // Saved before the command goes out and not after: the node may confirm at once,
             // and saving this copy then would turn Deleted back into Deleting for good.

@@ -271,6 +271,8 @@ in_vm() { # in_vm <node container> <vm id> <shell command>
 vm_answers() { in_vm "$1" "$2" true; }
 boot_id() { in_vm "$1" "$2" 'cat /proc/sys/kernel/random/boot_id'; }
 booted_again() { local now; now="$(boot_id "$1" "$2")" && [ -n "$now" ] && [ "$now" != "$3" ]; }
+# The node saw the VM boot again; the texts for "it can't tell" and "it didn't" are others.
+restart_done() { api GET "/api/vms/$1" | jq -e '.vm | (.isRestarting | not) and any(.messages[]; .text == "The VM has restarted.")' >/dev/null; }
 # While a round reads the frozen disk, the VM writes to this file instead.
 copy_round_on() { docker exec "$1" sh -c "ls /var/lib/decloud/vms/$2/lazysync-overlay-*" >/dev/null 2>&1; }
 # The port of a VM's screen on its node (virsh prints <address>:<port - 5900>).
@@ -541,6 +543,7 @@ recipe_migration() {
     api POST "/api/vms/$vm/action" '{"action":2}' >/dev/null || die "the restart was refused"
     copy_round_on "$NODE_B" "$vm" || die "the copy round was over before the restart reached VM $vm"
     wait_for 300 "VM $vm to boot again" booted_again "$NODE_B" "$vm" "$boot"
+    wait_for 120 "node B to say that VM $vm has restarted" restart_done "$vm"
     [ "$(api GET "/api/vms/$vm" | jq -r '.vm.stoppedAt')" = null ] || die "the restart of VM $vm counted as a stop"
     wait_for 2400 "node A to have a copy again" move_at "$vm" Ready
     in_vm "$NODE_B" "$vm" 'echo late >/root/late' || die "writing into VM $vm failed"

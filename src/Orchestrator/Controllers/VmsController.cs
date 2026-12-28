@@ -107,6 +107,23 @@ public class VmsController : ControllerBase
     }
 
     /// <summary>
+    /// The newest lines of the logs of all the user's VMs, newest first.
+    /// </summary>
+    [HttpGet("activity")]
+    public async Task<ActionResult<ApiResponse<List<VmActivity>>>> Activity([FromQuery] int limit = 5)
+    {
+        var userId = GetUserId();
+        var newest = (await _dataStore.GetAllVMsAsync())
+            .Where(vm => vm.OwnerId == userId && vm.Status != VmStatus.Deleted)
+            .SelectMany(vm => vm.Messages.ToArray(), (vm, m) =>
+                new VmActivity(vm.Id, vm.Name, m.Timestamp, m.Level, m.Source, m.Text))
+            .OrderByDescending(a => a.Timestamp)
+            .Take(Math.Clamp(limit, 1, 100))
+            .ToList();
+        return Ok(ApiResponse<List<VmActivity>>.Ok(newest));
+    }
+
+    /// <summary>
     /// Get a specific VM
     /// </summary>
     [HttpGet("{vmId}")]
@@ -180,6 +197,11 @@ public class VmsController : ControllerBase
             return BadRequest(ApiResponse<bool>.Fail(
                 "INVALID_ACTION",
                 $"Cannot {request.Action} a VM in {vm.Status} state"));
+        }
+
+        if (request.Action == VmAction.Restart && vm.IsRestarting)
+        {
+            return BadRequest(ApiResponse<bool>.Fail("INVALID_ACTION", "This VM is already restarting."));
         }
 
         // Billing resumes at the same amount (BillingService).
@@ -286,9 +308,10 @@ public class VmsController : ControllerBase
         }
 
         vm.Spec.Constraints = incoming.Count > 0 ? incoming : null;
-        vm.StatusMessage = incoming.Count == 0
-            ? "Scheduling constraints cleared — migrating to any eligible node."
-            : $"Scheduling constraints updated ({incoming.Count} constraint(s)) — awaiting eligible node.";
+        vm.PushMessage(incoming.Count == 0
+            ? "The rules for where this VM may run were removed. Any suitable node can take it."
+            : $"The rules for where this VM may run were changed ({incoming.Count}). Waiting for a suitable node.",
+            source: vm.OwnerId == userId ? "user" : "admin");
         vm.UpdatedAt = DateTime.UtcNow;
 
         await _dataStore.SaveVmAsync(vm);

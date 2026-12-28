@@ -128,6 +128,7 @@ public class CentralIngressController : ControllerBase
             return StatusCode(500, ApiResponse<VmIngressResponse>.Fail(
                 "REGISTRATION_FAILED", "Failed to register VM for ingress"));
         }
+        await _dataStore.LogVmActivityAsync(vmId, $"Web address turned on, for port {route.TargetPort}.");
 
         string? nodePublicIp = null;
         var node = await _dataStore.GetNodeAsync(vm.NodeId);
@@ -172,6 +173,7 @@ public class CentralIngressController : ControllerBase
         _logger.LogInformation("Disabling central ingress for VM {VmId}", vmId);
 
         await _ingressService.UnregisterVmAsync(vmId);
+        await _dataStore.LogVmActivityAsync(vmId, "Web address turned off.");
 
         var response = new VmIngressResponse(
             VmId: vm.Id,
@@ -217,6 +219,7 @@ public class CentralIngressController : ControllerBase
         _logger.LogInformation("Updating ingress port for VM {VmId} to {Port}", vmId, request.Port);
 
         var success = await _ingressService.UpdatePortAsync(vmId, request.Port);
+        if (success) await _dataStore.LogVmActivityAsync(vmId, $"The web address now leads to port {request.Port}.");
         var route = await _ingressService.GetRouteAsync(vmId);
 
         var response = new VmIngressResponse(
@@ -343,6 +346,7 @@ public class CentralIngressController : ControllerBase
                 "ADD_FAILED",
                 "Failed to add custom domain. It may be invalid, already in use, or the per-VM limit (5) reached."));
         }
+        await _dataStore.LogVmActivityAsync(vmId, $"Domain {cd.Domain} added.");
 
         var baseDomain = _ingressService.BaseDomain ?? "your-platform.com";
 
@@ -419,10 +423,13 @@ public class CentralIngressController : ControllerBase
 
         _logger.LogInformation("Verifying DNS for domain {DomainId} on VM {VmId}", domainId, vmId);
 
+        var wasActive = vm.IngressConfig?.CustomDomains?.Any(d => d.Id == domainId && d.Status == CustomDomainStatus.Active) == true;
         var cd = await _ingressService.VerifyCustomDomainDnsAsync(vmId, domainId);
 
         if (cd == null)
             return NotFound(ApiResponse<CustomDomainResponse>.Fail("DOMAIN_NOT_FOUND", "Custom domain not found"));
+        if (cd.Status == CustomDomainStatus.Active && !wasActive)
+            await _dataStore.LogVmActivityAsync(vmId, $"Domain {cd.Domain} now leads to the VM.");
 
         var baseDomain = _ingressService.BaseDomain ?? "your-platform.com";
 
@@ -461,10 +468,12 @@ public class CentralIngressController : ControllerBase
 
         _logger.LogInformation("Removing custom domain {DomainId} from VM {VmId}", domainId, vmId);
 
+        var domain = vm.IngressConfig?.CustomDomains?.FirstOrDefault(d => d.Id == domainId)?.Domain;
         var success = await _ingressService.RemoveCustomDomainAsync(vmId, domainId);
 
         if (!success)
             return NotFound(ApiResponse<bool>.Fail("DOMAIN_NOT_FOUND", "Custom domain not found"));
+        await _dataStore.LogVmActivityAsync(vmId, $"Domain {domain} removed.");
 
         return Ok(ApiResponse<bool>.Ok(true));
     }

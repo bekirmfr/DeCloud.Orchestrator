@@ -293,6 +293,14 @@ public class VirtualMachine
     public DateTime? ActiveCommandIssuedAt { get; set; }
 
     /// <summary>
+    /// Its owner asked for a restart, and the node hasn't answered yet: it does once the VM
+    /// has booted again. Status stays Running, so billing, copies and auto-resume go on.
+    /// </summary>
+    [BsonIgnore]
+    public bool IsRestarting =>
+        Status == VmStatus.Running && ActiveCommandType == NodeCommandType.RestartVm;
+
+    /// <summary>
     /// Bounded chronological log of significant VM lifecycle events.
     /// Capped at 100 — oldest dropped when full. Persisted to MongoDB.
     /// </summary>
@@ -749,7 +757,18 @@ public record VmSummaryDto(
     decimal HourlyRateCrypto = 0m,
     DateTime? UnpaidStopAt = null,  // when it will be stopped because the balance ran out
     bool IsRecovering = false,      // down, and going to be rebuilt from its confirmed copy
-    VmMove? Move = null             // set while it is migrated to another node
+    VmMove? Move = null,            // set while it is migrated to another node
+    bool IsRestarting = false       // running, but its restart isn't finished yet
+);
+
+/// <summary>One line of a VM's log, for the list over all VMs of an owner.</summary>
+public record VmActivity(
+    string VmId,
+    string VmName,
+    DateTime Timestamp,
+    VmMessageLevel Level,
+    string Source,
+    string Text
 );
 
 public record VmDetailResponse(

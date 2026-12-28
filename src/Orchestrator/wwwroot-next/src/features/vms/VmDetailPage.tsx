@@ -5,6 +5,7 @@ import { revealPassword } from "./walletPassword";
 import { useVm, useVmAction, useDeleteVm, useVmMetrics, type VmDetail, type VmMetrics } from "./useVms";
 import { allowedActions, normalizeStatus, unpaidStopTime, wasStoppedUnpaid, type BadgeTone, type VmAction } from "./vmStatus";
 import { copySummary } from "./vmCopies";
+import { ActivityCard } from "./ActivityCard";
 import { canMigrate, isSwitchingOver, vmBadge } from "./migration";
 import { MigrationCard } from "./MigrationCard";
 import { countryName } from "../deploy/constraintNames";
@@ -24,7 +25,7 @@ const TONE_STYLE: Record<BadgeTone, { bg: string; fg: string }> = {
   error:        { bg: "var(--danger-soft)",  fg: "var(--danger)" },
 };
 
-function StatusBadge({ vm }: { vm: Pick<VmDetail, "status" | "isRecovering" | "move"> }) {
+function StatusBadge({ vm }: { vm: Pick<VmDetail, "status" | "isRecovering" | "move" | "isRestarting"> }) {
   const { label, tone } = vmBadge(vm);
   const s = TONE_STYLE[tone];
   return (
@@ -167,7 +168,7 @@ function RevealPasswordButton({ vmId }: { vmId: string }) {
 
 export function VmDetailPage() {
   const { id = "" } = useParams();
-  const { api } = useAuth();
+  const { api, wallet } = useAuth();
   const navigate = useNavigate();
   const { data, isLoading, error } = useVm(api, id);
   useVmRealtime(id); // live status/access-info via SignalR (subscribe on mount)
@@ -182,7 +183,7 @@ export function VmDetailPage() {
   const vm = data.vm;
   const stopTime = unpaidStopTime(vm.status, vm.billingInfo?.unpaidStopAt);
   const switchingOver = isSwitchingOver(vm.move);
-  const actions = switchingOver ? [] : allowedActions(vm.status, vm.complianceHold);
+  const actions = switchingOver ? [] : allowedActions(vm.status, vm.complianceHold, vm.isRestarting);
 
   function onAction(a: VmAction) {
     if (a === "ForceStop" && !window.confirm(`Force stop "${vm.name}"? It is like pulling the plug: unsaved data can be lost.`)) return;
@@ -282,6 +283,15 @@ export function VmDetailPage() {
             <Row key={i} k={svc.name} v={String(svc.status)} />
           ))}
         </Card>
+      )}
+
+      {!!vm.messages?.length && (
+        <ActivityCard
+          title="Activity"
+          entries={[...vm.messages].reverse()}
+          isOwner={wallet.kind === "connected" && wallet.address.toLowerCase() === vm.ownerId?.toLowerCase()}
+          style={{ background: "var(--surface-1)", borderColor: "var(--border-subtle)", padding: "var(--space-4) var(--space-5)" }}
+        />
       )}
 
       {(action.error || del.error) && (
