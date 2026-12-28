@@ -598,7 +598,8 @@ offered() { # offered <node container> <role name>: the node has the newest vers
 update_system_vms() { docker exec "$1" /usr/local/bin/decloud system-vms update; }
 blocks_are_there() { # blocks_are_there <node container> <vm id>
     manifest "$2" 'm.ConfirmedChunkMap.map(c => c[1]).join("\n")' | sort -u \
-        | docker exec -i "$1" python3 -c "$(cat "$HERE/check-blocks.py")" "$(blockstore_vm "$1")"
+        | docker exec -i "$1" python3 -c "$(cat "$HERE/check-blocks.py")" "$(blockstore_vm "$1")" \
+        | tail -5  # a store that is still starting would fill the log with every block
 }
 
 # System VMs change their version only when the operator says so, during
