@@ -58,7 +58,7 @@ public sealed class CreditLimit(DataStore dataStore, IBalanceService balance, IO
             Math.Max(v.BillingInfo.HourlyRateCrypto, v.Move?.HourlyRate ?? 0m));
         var fees = 0m;
         foreach (var v in others.Append(vm))
-            if (!string.IsNullOrEmpty(v.TemplateId) && await dataStore.GetTemplateByIdAsync(v.TemplateId) is { } template)
+            if (await dataStore.GetTemplateOfVmAsync(v) is { } template)
                 fees += template.FeeDue(v);
 
         var needed = perHour * (decimal)_duration.TotalHours + fees;

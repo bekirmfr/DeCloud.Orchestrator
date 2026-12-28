@@ -120,7 +120,6 @@ public class VmLifecycleManager : IVmLifecycleManager
 {
     private readonly DataStore _dataStore;
     private readonly ICentralIngressService _ingressService;
-    private readonly ITemplateService _templateService;
     private readonly IEventService _eventService;
     private readonly IVmNotificationService _notifications;
     private readonly IServiceProvider _serviceProvider;
@@ -151,7 +150,6 @@ public class VmLifecycleManager : IVmLifecycleManager
     public VmLifecycleManager(
         DataStore dataStore,
         ICentralIngressService ingressService,
-        ITemplateService templateService,
         IEventService eventService,
         IVmNotificationService notifications,
         IServiceProvider serviceProvider,
@@ -159,7 +157,6 @@ public class VmLifecycleManager : IVmLifecycleManager
     {
         _dataStore = dataStore;
         _ingressService = ingressService;
-        _templateService = templateService;
         _eventService = eventService;
         _notifications = notifications;
         _serviceProvider = serviceProvider;
@@ -545,7 +542,7 @@ public class VmLifecycleManager : IVmLifecycleManager
         if (string.IsNullOrEmpty(vm.TemplateId))
             return;
 
-        var template = await _templateService.GetTemplateByIdAsync(vm.TemplateId);
+        var template = await _dataStore.GetTemplateOfVmAsync(vm);
         if (template?.ExposedPorts == null || !template.ExposedPorts.Any())
         {
             _logger.LogDebug("VM {VmId} template has no exposed ports", vm.Id);
@@ -623,7 +620,7 @@ public class VmLifecycleManager : IVmLifecycleManager
         if (string.IsNullOrEmpty(vm.TemplateId) || string.IsNullOrEmpty(vm.OwnerId))
             return;
 
-        var template = await _templateService.GetTemplateByIdAsync(vm.TemplateId);
+        var template = await _dataStore.GetTemplateOfVmAsync(vm);
         if (template == null)
             return;
 

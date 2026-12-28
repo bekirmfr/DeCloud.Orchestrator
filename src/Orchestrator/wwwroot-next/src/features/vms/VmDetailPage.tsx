@@ -265,6 +265,7 @@ export function VmDetailPage() {
         </Card>
 
         <Card title="Details">
+          {vm.templateName && <Row k="Template" v={<><Link to={`/marketplace/${vm.templateId}`}>{vm.templateName}</Link> {vm.templateVersion}</>} />}
           <Row k="Node" v={data.hostNode?.name ?? vm.nodeId} />
           {countryName(data.hostNode?.country) && <Row k="Country" v={<>{countryName(data.hostNode?.country)}{data.hostNode?.countryConfirmed && <CountryCheck />}</>} />}
           {!!vm.billingInfo?.hourlyRateCrypto && <Row k="Price" v={`${credits(vm.billingInfo.hourlyRateCrypto.toFixed(4))}/h`} />}

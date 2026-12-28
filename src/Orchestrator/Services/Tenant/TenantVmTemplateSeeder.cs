@@ -252,6 +252,7 @@ public sealed partial class TenantVmTemplateSeeder
         if (existing is not null)
         {
             template.Id = existing.Id; // preserve MongoDB _id — update in-place
+            template.KeepHistoryOf(existing);
             _logger.LogInformation(
                 "Updating tenant template '{Slug}': r{Old} → r{New}",
                 template.Slug, existing.Revision, template.Revision);
@@ -2900,7 +2901,7 @@ final_message: |
     //   2. Adds a {RoleUrl, TemplateRevision} pair near the top of this file.
     //   3. Adds a Build*TemplateAsync method here that fetches + composes +
     //      declares Variables, returning a VmTemplate.
-    //   4. Calls UpsertComposeTemplateAsync from SeedComposeTenantTemplatesAsync.
+    //   4. Calls SeedTemplateAsync from SeedComposeTenantTemplatesAsync.
     //
     // Legacy templates (inline string CloudInitTemplate, no declared Variables)
     // continue to live in GetSeedTemplates() above and use the legacy
@@ -2934,7 +2935,7 @@ final_message: |
     {
         try
         {
-            await UpsertComposeTemplateAsync(await build(), ct);
+            await SeedTemplateAsync(await build(), ct);
         }
         catch (Exception ex)
         {
@@ -2946,47 +2947,6 @@ final_message: |
         }
     }
 
-    /// <summary>
-    /// Revision-aware upsert for compose-pipeline tenant templates. Mirrors
-    /// TenantVmTemplateSeeder.SeedTemplateAsync — skip if stored revision is
-    /// ≥ seeder revision; preserve MongoDB _id on update so deployments using
-    /// this template see the new revision via the normal cache invalidation.
-    /// </summary>
-    private async Task UpsertComposeTemplateAsync(VmTemplate template, CancellationToken ct)
-    {
-        var existing = await _dataStore.GetTemplateBySlugAsync(template.Slug);
-
-        if (existing is not null && existing.Revision >= template.Revision)
-        {
-            _logger.LogDebug(
-                "Compose tenant template '{Slug}' r{Stored} ≥ seeder r{New} — skipping",
-                template.Slug, existing.Revision, template.Revision);
-            return;
-        }
-
-        if (existing is not null)
-        {
-            template.Id = existing.Id;  // preserve MongoDB _id — update in-place
-            _logger.LogInformation(
-                "Updating compose tenant template '{Slug}': r{Old} → r{New}",
-                template.Slug, existing.Revision, template.Revision);
-        }
-        else
-        {
-            _logger.LogInformation(
-                "Seeding new compose tenant template '{Slug}' r{Rev}",
-                template.Slug, template.Revision);
-        }
-
-        await _dataStore.SaveTemplateAsync(template);
-
-        _logger.LogInformation(
-            "✓ Compose tenant template '{Slug}' seeded " +
-            "(r{Rev}, {VarCount} declared variables)",
-            template.Slug,
-            template.Revision,
-            template.Variables.Count);
-    }
 
     // ── AI Chatbot (Ollama + Open WebUI) ─────────────────────────────────
 
@@ -3253,7 +3213,7 @@ nginx (:8080) → Open WebUI (:3000) → Ollama (:11434)",
             // Bumped to 2.0.0 from the legacy 1.0.0 — major version because
             // the pipeline changed (inline → compose). Behaviour to the user
             // is the same. The legacy 1.0.0 record's MongoDB _id is preserved
-            // by UpsertComposeTemplateAsync's slug-based upsert.
+            // by SeedTemplateAsync's slug-based upsert.
             Version = "1.0.0",
             Revision = MinecraftPaperTemplateRevision,
             Category = "gaming",

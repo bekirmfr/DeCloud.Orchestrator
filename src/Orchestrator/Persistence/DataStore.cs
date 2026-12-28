@@ -82,6 +82,8 @@ public class DataStore
         _database?.GetCollection<UsageRecord>("usageRecords");
     private IMongoCollection<VmTemplate>? TemplatesCollection =>
         _database?.GetCollection<VmTemplate>("vmTemplates");
+    private IMongoCollection<TemplateVersion>? TemplateVersionsCollection =>
+        _database?.GetCollection<TemplateVersion>("vmTemplateVersions");
     private IMongoCollection<TemplateCategory>? CategoriesCollection =>
         _database?.GetCollection<TemplateCategory>("templateCategories");
     private IMongoCollection<MarketplaceReview>? ReviewsCollection =>
@@ -234,6 +236,13 @@ public class DataStore
                 new CreateIndexOptions { Name = "idx_settlement_tx" })
             };
             TryCreateIndexesAsync(UsageRecordsCollection!, "usageRecords", usageIndexes).Wait();
+
+            TryCreateIndexesAsync(TemplateVersionsCollection!, "vmTemplateVersions",
+            [
+                new CreateIndexModel<TemplateVersion>(
+                    Builders<TemplateVersion>.IndexKeys.Ascending(v => v.TemplateId).Descending(v => v.Number),
+                    new CreateIndexOptions { Name = "idx_template_number" })
+            ]).Wait();
 
             // Template indexes
             var templateIndexes = new[]
@@ -1923,6 +1932,9 @@ public class DataStore
         {
             template.UpdatedAt = DateTime.UtcNow;
 
+            // Before it goes live: a published version without its copy can't exist.
+            if (template.Status == TemplateStatus.Published) await KeepVersionAsync(template);
+
             await TemplatesCollection!.ReplaceOneAsync(
                 t => t.Id == template.Id,
                 template,
@@ -1938,6 +1950,75 @@ public class DataStore
             _logger.LogError(ex, "Failed to save template: {TemplateName}", template.Name);
             throw;
         }
+    }
+
+    /// <summary>Keeps a copy of what is published, unless the newest copy already is the same.</summary>
+    private async Task KeepVersionAsync(VmTemplate template)
+    {
+        // Nodes keep their own system VMs current; customers never deploy those templates.
+        if (template.AuthorId == "system" && template.Slug.StartsWith("system-")) return;
+
+        var newest = await GetNewestTemplateVersionAsync(template.Id);
+        if (newest?.HasContentOf(template) == true) return;
+
+        // Two at the same moment: the second gets a duplicate key and fails, nothing is overwritten.
+        await TemplateVersionsCollection!.InsertOneAsync(TemplateVersion.Of(template, (newest?.Number ?? 0) + 1));
+    }
+
+    public async Task<TemplateVersion?> GetNewestTemplateVersionAsync(string templateId) =>
+        _useMongoDB
+            ? await TemplateVersionsCollection!.Find(v => v.TemplateId == templateId)
+                .SortByDescending(v => v.Number).FirstOrDefaultAsync()
+            : null;
+
+    /// <summary>All published versions, the newest first.</summary>
+    public async Task<List<TemplateVersionSummary>> GetTemplateVersionsAsync(string templateId) =>
+        _useMongoDB
+            ? await TemplateVersionsCollection!.Find(v => v.TemplateId == templateId)
+                .SortByDescending(v => v.Number)
+                .Project(v => new TemplateVersionSummary(v.Number, v.Template.Version, v.PublishedAt))
+                .ToListAsync()
+            : [];
+
+    /// <summary>Whether an earlier version with other content already has this one's name.</summary>
+    public async Task<bool> IsVersionNameTakenAsync(VmTemplate template)
+    {
+        if (!_useMongoDB) return false;
+        var templateId = template.ParentTemplateId ?? template.Id;
+        var earlier = await TemplateVersionsCollection!.Find(v => v.TemplateId == templateId).ToListAsync();
+        return earlier.Any(v =>
+            string.Equals(v.Template.Version.Trim(), template.Version.Trim(), StringComparison.OrdinalIgnoreCase)
+            && !v.HasContentOf(template));
+    }
+
+    /// <summary>
+    /// The template that this VM was deployed from, as it was then. VMs from before versions were
+    /// kept, and those from an author's draft, have only the template as it is now.
+    /// </summary>
+    public async Task<VmTemplate?> GetTemplateOfVmAsync(VirtualMachine vm)
+    {
+        if (string.IsNullOrEmpty(vm.TemplateId)) return null;
+        if (vm.TemplateVersionNumber == 0 || !_useMongoDB) return await GetTemplateByIdAsync(vm.TemplateId);
+
+        var id = $"{vm.TemplateId}:{vm.TemplateVersionNumber}";
+        return (await TemplateVersionsCollection!.Find(v => v.Id == id).FirstOrDefaultAsync())?.Template;
+    }
+
+    /// <summary>Copies of what was published before versions were kept.</summary>
+    public async Task KeepPublishedTemplatesAsync()
+    {
+        foreach (var template in await GetTemplatesByStatusAsync(TemplateStatus.Published))
+            await KeepVersionAsync(template);
+    }
+
+    /// <summary>Only the rating: saving a whole template here could undo a version published meanwhile.</summary>
+    public async Task SetTemplateRatingAsync(string templateId, double average, int total, int[] distribution)
+    {
+        if (!_useMongoDB) return;
+        await TemplatesCollection!.UpdateOneAsync(t => t.Id == templateId, Builders<VmTemplate>.Update
+            .Set(t => t.AverageRating, average)
+            .Set(t => t.TotalReviews, total)
+            .Set(t => t.RatingDistribution, distribution));
     }
 
     public async Task<bool> IncrementTemplateDeploymentCountAsync(string templateId)
