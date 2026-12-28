@@ -764,7 +764,12 @@ recipe_security() {
     serve_site "$private" lab-private-home
     wait_for 300 "the orchestrator to know the shop's address" vm_has_address "$shop"
     host="$(site_host "$shop")" || die "VM $shop has no web address"
-    wait_for 300 "https://$host to show the shop" site_answers "$host" lab-shop-home
+    ( wait_for 300 "https://$host to show the shop" site_answers "$host" lab-shop-home ) || {
+        echo "lab: the address answered: $(visit "$host" /marker.txt 2>&1 | head -c 600)" >&2
+        echo "lab: the VM itself answers on its node: $(in_vm "$NODE_B" "$shop" 'curl -s -m 5 http://127.0.0.1/marker.txt; ss -ltn | grep -c ":80 "' 2>&1)" >&2
+        echo "lab: node B through the tunnel: $(docker exec "$ORCH" curl -sk -m 8 -o /dev/null -w '%{http_code}' "https://$TIP:5443/api/vms/$shop/proxy/http/80/marker.txt" 2>&1)" >&2
+        die "https://$host does not show the shop"
+    }
 
     local shop_token="$TENANT_TOKEN"
     TENANT_TOKEN="$private_token"
