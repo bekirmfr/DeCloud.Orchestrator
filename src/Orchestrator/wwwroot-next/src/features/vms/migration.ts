@@ -1,3 +1,4 @@
+import type { NetworkSpeed } from "../nodes/networkSpeed";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Api } from "../../api/client";
 import type { Constraint, SchedulingPreview } from "../deploy/deploySubmit";
@@ -29,7 +30,7 @@ export interface MigrationNode {
   region?: string | null;
   hourlyRate: number;
   uptimePercentage: number;
-  networkBitsPerSecond?: number | null; // of the network card, not a measurement
+  networkSpeed?: NetworkSpeed | null;
 }
 
 export interface MigrationOptions {

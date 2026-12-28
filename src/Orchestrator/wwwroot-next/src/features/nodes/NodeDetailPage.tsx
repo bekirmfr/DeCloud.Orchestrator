@@ -2,7 +2,7 @@ import { useParams, Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import { sameAddress } from "../../auth/deriveStatus";
 import { useNode, useMyNodeEarnings, nodeStatus } from "./useNodes";
-import { NodeFullSections, NodeAvailability, NodeEarnings, Section, pct } from "./NodeSections";
+import { NodeFullSections, NodeAvailability, NodeEarnings, MeasuredSpeed, Section, pct } from "./NodeSections";
 import { AddressListCredit, LocationNotConfirmed, Place } from "./Place";
 
 // Phase 5 · Node detail (owner-aware). The owner sees the full breakdown +
@@ -62,6 +62,7 @@ export function NodeDetailPage() {
             ) : (
                 <>
                     <NodeAvailability node={n} />
+                    <Section title="Network"><MeasuredSpeed node={n} /></Section>
                     <Section title="Reliability">
                         <div style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>Uptime {pct(n.uptimePercentage)}</div>
                     </Section>

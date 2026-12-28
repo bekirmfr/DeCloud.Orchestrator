@@ -633,7 +633,8 @@ country is confirmed by its internet address, whatever the operator. See
 | `ConstraintTargets.Node.HasActiveBlockStore` | `node.hasActiveBlockStore` | `Node.BlockStoreInfo?.Status == BlockStoreStatus.Active` | bool |
 | `ConstraintTargets.Node.Hardware.HasGpu` | `node.hardware.hasGpu` | `Node.HardwareInventory.SupportsGpu` | bool |
 | `ConstraintTargets.Node.Hardware.HasNvme` | `node.hardware.hasNvme` | `Node.HardwareInventory.Storage.Any(s => s.Type == StorageType.NVMe)` | bool |
-| `ConstraintTargets.Node.Hardware.HighBandwidth` | `node.hardware.highBandwidth` | `Node.HardwareInventory.Network.BandwidthBitsPerSecond > 1_000_000_000` | bool |
+| `ConstraintTargets.Node.Hardware.HighBandwidth` | `node.hardware.highBandwidth` | Outdated, kept for stored rules: the network card's claim. Use `node.network.speedMbps` | bool |
+| (see ConstraintVocabulary.cs) | `node.network.speedMbps` | `Node.NetworkSpeed.SlowerBitsPerSecond / 1_000_000`: the slower direction, measured by the orchestrator during `decloud evaluate`; no match without a measurement | numeric |
 | `ConstraintTargets.Node.Hardware.CpuCores` | `node.hardware.cpuCores` | `Node.HardwareInventory.Cpu.PhysicalCores` | numeric |
 | `ConstraintTargets.Node.Hardware.GpuVramBytes` | `node.hardware.gpuVramBytes` | `Node.HardwareInventory.Gpus.Sum(g => g.MemoryBytes)` | numeric |
 | `ConstraintTargets.Node.Tier` | `node.tier` | `Node.PerformanceEvaluation.EligibleTiers` | string[] |
@@ -1273,7 +1274,7 @@ deploy.
 
 - **Resource-threshold constraints (live counters).** The vocabulary
   exposes static node attributes — physical CPU cores, total GPU VRAM,
-  declared bandwidth class. It does *not* expose
+  measured network speed. It does *not* expose
   `availableComputePoints` or `freeMemoryBytes` as constraint targets,
   even though these fields exist on `Node`. The v1 "static fields only"
   principle (Constraint.cs) prevents tenants from writing

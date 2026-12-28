@@ -149,7 +149,7 @@ export function RepoDeployPage() {
         Point at a Git repository and the port your app listens on; the platform builds your code
         — a Dockerfile wins, then a compose file, then Nixpacks — and runs it.
       </p>
-      {pinnedNodeId && <DeployTarget api={api} nodeId={pinnedNodeId} />}
+      {pinnedNodeId && <DeployTarget api={api} nodeId={pinnedNodeId} bandwidthTier={customSpec.bandwidthTier ?? 3} />}
 
       <label className="field">
         <span>VM name</span>

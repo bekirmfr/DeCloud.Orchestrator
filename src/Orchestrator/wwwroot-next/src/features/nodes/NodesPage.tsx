@@ -6,6 +6,7 @@ import {
     useMyNodes, useMyNodeEarnings, useNodeSearch, nodeStatus, updatesWaiting, SORT_OPTIONS,
     type OrchNode, type NodeEarnings, type NodeAdvertisement, type NodeSearchCriteria,
 } from "./useNodes";
+import { mbps } from "./networkSpeed";
 import { AddressListCredit, Place } from "./Place";
 import { cores } from "../vms/VmSpec";
 
@@ -97,6 +98,7 @@ function AdCard({ a }: { a: NodeAdvertisement }) {
                 {cap?.cpuCores != null && <span>{cores(cap.cpuCores)}{cap.cpuModel ? ` · ${cap.cpuModel}` : ""}</span>}
                 {cap?.hasGpu && <span>GPU{cap.gpuModel ? ` · ${cap.gpuModel}` : ""}</span>}
                 {cap?.hasNvmeStorage && <span>NVMe</span>}
+                {cap?.networkSpeed && <span>{mbps(cap.networkSpeed.downloadBitsPerSecond)} down, {mbps(cap.networkSpeed.uploadBitsPerSecond)} up</span>}
                 <span>Uptime {pct(a.uptimePercentage)}</span>
                 <span>VMs hosted {num(a.totalVmsHosted)}</span>
             </div>

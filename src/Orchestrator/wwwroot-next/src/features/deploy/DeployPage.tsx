@@ -243,7 +243,7 @@ export function DeployPage() {
                 {template.description && (
                     <p style={{ color: "var(--text-secondary)", marginTop: 4 }}>{template.description}</p>
                 )}
-                {pinnedNodeId && <DeployTarget api={api} nodeId={pinnedNodeId} />}
+                {pinnedNodeId && <DeployTarget api={api} nodeId={pinnedNodeId} bandwidthTier={effBwTier} />}
             </header>
 
             <Card title="What you’ll get">
