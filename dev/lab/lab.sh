@@ -742,7 +742,7 @@ status_of() { tail -n 1 <<<"$1"; }
 site_answers() { [ "$(visit "$1" /marker.txt | head -n 1)" = "$2" ]; }
 serve_site() { # serve_site <vm id> <text>: a page of our own on the VM's website (port 80)
     # The VM's image may bring a web server of its own on port 80: then the page goes into its folder.
-    in_vm "$NODE_B" "$1" "pid=\$(pgrep -f http.server | head -n 1)
+    in_vm "$NODE_B" "$1" "pid=\$(ss -Hltnp 'sport = :80' | sed -n 's/.*pid=\\([0-9]*\\).*/\\1/p' | head -n 1)
         if [ -n \"\$pid\" ]; then cd \"\$(readlink /proc/\$pid/cwd)\" && echo $2 >marker.txt; exit; fi
         mkdir -p /srv/site && cd /srv/site && echo $2 >marker.txt &&
         { setsid python3 -m http.server 80 >/dev/null 2>&1 </dev/null & sleep 2; }" || die "no website in VM $1"
