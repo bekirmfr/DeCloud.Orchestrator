@@ -572,7 +572,7 @@ public class VmsController : ControllerBase
                 "The node hosting this VM is no longer registered"));
         }
 
-        var baseUrl = GetNodeAgentUrl(node);
+        var baseUrl = Orchestrator.Services.NodeAgentTls.AddressOf(node);
         if (baseUrl == null)
         {
             return StatusCode(503, ApiResponse<DiagnosticsResult>.Fail(
@@ -659,24 +659,6 @@ public class VmsController : ControllerBase
                 "PROXY_ERROR",
                 "Unexpected error retrieving logs"));
         }
-    }
-
-    /// <summary>
-    /// Returns the node agent HTTP base URL for a node, handling CGNAT.
-    /// Mirrors <c>LazysyncManager.GetNodeAgentUrl</c>. When this helper
-    /// appears in a fourth place across the orchestrator, it should be
-    /// extracted to a shared utility — premature extraction now would
-    /// widen the PR for no compounding benefit.
-    /// </summary>
-    private static string? GetNodeAgentUrl(Node node)
-    {
-        if (string.IsNullOrEmpty(node.PublicIp)) return null;
-        var port = node.AgentPort > 0 ? node.AgentPort : 5100;
-
-        if (node.CgnatInfo != null && !string.IsNullOrEmpty(node.CgnatInfo.TunnelIp))
-            return Orchestrator.Services.NodeAgentTls.BaseUrl(node, node.CgnatInfo.TunnelIp, port);
-
-        return Orchestrator.Services.NodeAgentTls.BaseUrl(node, node.PublicIp, port);
     }
 
     /// <summary>

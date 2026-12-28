@@ -11,8 +11,8 @@
 #   node C        198.51.100.22  public, a second relay; only for the network recipe
 #
 #   dev/decloud-dev up        first, the usual stack
-#   dev/lab/lab.sh up <recipe>   then this: isolation, network, lost-node or
-#                             migration;
+#   dev/lab/lab.sh up <recipe>   then this: isolation, network, lost-node,
+#                             migration, export or system-vm-update;
 #                             needs /dev/kvm and WireGuard in the kernel
 #   dev/lab/lab.sh logs       nodes, VMs, tunnels
 #   dev/lab/lab.sh down       remove the lab (then dev/decloud-dev down)
@@ -251,15 +251,26 @@ manifest() { # manifest <vm id> <mongosh expression on m>
 manifest_exists() { [ -n "$(manifest "$1" m.Version)" ]; }
 by_the_stores() { [ "$(manifest "$1" m.ConfirmedByStores)" = true ]; }
 confirmed_from() { local v; v="$(manifest "$1" m.ConfirmedVersion)"; [ "${v:-0}" -ge "$2" ]; }
+# ask_guest <node container> <vm id> <command>: asks the guest agent of a VM, or of a machine
+# that DeCloud knows nothing of (a path to its agent's socket instead of the id).
+ask_guest() {
+    if [[ "$2" == /* ]]; then
+        docker exec "$1" python3 -c '
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(20); s.connect(sys.argv[1])
+s.sendall(sys.argv[2].encode() + b"\n"); print(s.makefile().readline())' "$2" "$3" 2>/dev/null
+    else
+        docker exec "$1" virsh qemu-agent-command "$2" "$3" 2>/dev/null
+    fi
+}
 # Run a command as root inside a VM, through its guest agent, and print its output.
 in_vm() { # in_vm <node container> <vm id> <shell command>
     local pid out
-    pid="$(docker exec "$1" virsh qemu-agent-command "$2" "$(jq -cn --arg c "$3" \
-        '{execute:"guest-exec",arguments:{path:"/bin/sh",arg:["-c",$c],"capture-output":true}}')" 2>/dev/null \
+    pid="$(ask_guest "$1" "$2" "$(jq -cn --arg c "$3" \
+        '{execute:"guest-exec",arguments:{path:"/bin/sh",arg:["-c",$c],"capture-output":true}}')" \
         | jq -er '.return.pid')" || return 1
     for _ in $(seq 150); do
-        out="$(docker exec "$1" virsh qemu-agent-command "$2" \
-            "{\"execute\":\"guest-exec-status\",\"arguments\":{\"pid\":$pid}}" 2>/dev/null)" || return 1
+        out="$(ask_guest "$1" "$2" "{\"execute\":\"guest-exec-status\",\"arguments\":{\"pid\":$pid}}")" || return 1
         if jq -e '.return.exited' <<<"$out" >/dev/null; then
             jq -r '.return["out-data"] // ""' <<<"$out" | base64 -d
             jq -e '.return.exitcode == 0' <<<"$out" >/dev/null
@@ -297,7 +308,7 @@ blockstore_vm() {
 
 # --- The recipes. Each starts from a fresh, ready lab (cmd_up) and may leave it
 # broken: a recipe is free to lose a node for good.
-RECIPES=(isolation network lost-node migration system-vm-update)
+RECIPES=(isolation network lost-node migration export system-vm-update)
 
 # customer_vm <name> <copies>: a VM on node B, running; its id in VM.
 customer_vm() {
@@ -618,6 +629,75 @@ recipe_migration() {
     [ "$(in_vm "$NODE_A" "$vm" "$SAME_FILES")" = "$files" ] || die "files of VM $vm changed in the failed migration"
 
     say "$(head -n 1 <<<"$files") files are the same"
+}
+
+# export_of <vm id> <file>: has the image made and downloads it into node A, with one break.
+export_state() { api GET "/api/vms/$1/export" | jq -r '.state + " " + (.error // "")'; }
+export_ready() {
+    local state; state="$(export_state "$1")" || return 1
+    [[ "$state" != Failed* ]] || die "the image of VM $1 failed: $state"
+    [[ "$state" == Ready* ]]
+}
+export_of() {
+    local url about; api POST "/api/vms/$1/export" >/dev/null || die "the export of VM $1 was refused"
+    wait_for 1800 "the image of VM $1" export_ready "$1"
+    about="$(api GET "/api/vms/$1/export")"
+    url="$ORCH_URL$(api POST "/api/vms/$1/export/link" | jq -r .url)"
+    curl -sS "$url" | head -c 50000000 >"$RUN_DIR/export.qcow2" || true  # broken off
+    curl -fsS -C - -o "$RUN_DIR/export.qcow2" "$url" || die "the download of VM $1 did not go on"
+    [ "$(sha256sum <"$RUN_DIR/export.qcow2" | cut -d' ' -f1)" = "$(jq -r .sha256 <<<"$about")" ] || die "the image of VM $1 arrived damaged"
+    say "Image of $(stat -c %s "$RUN_DIR/export.qcow2") bytes"
+    docker exec -i "$NODE_A" sh -c "cat >$2" <"$RUN_DIR/export.qcow2"
+    rm -f "$RUN_DIR/export.qcow2"
+    MAC="$(jq -r .macAddress <<<"$about")"
+}
+# plain_machine <name> <image> <mac>: plain QEMU, with what the VM's page tells the owner to set.
+plain_machine() {
+    docker exec "$NODE_A" qemu-system-x86_64 -name "$1" -daemonize -display none -enable-kvm -cpu host -M q35 -m 1024 \
+        -drive "file=$2,format=qcow2,if=virtio" -netdev user,id=net -device "virtio-net-pci,netdev=net,mac=$3" \
+        -device virtio-serial -chardev "socket,path=/tmp/$1.agent,server=on,wait=off,id=agent" \
+        -device virtserialport,chardev=agent,name=org.qemu.guest_agent.0 -pidfile "/tmp/$1.pid" || die "plain QEMU did not start"
+    wait_for 600 "the image to start on plain QEMU" vm_answers "$NODE_A" "/tmp/$1.agent"
+}
+
+# An owner takes their VM elsewhere: the image starts on a machine without DeCloud.
+recipe_export() {
+    say "Export: a VM on node B, behind the NAT box"
+    new_tenant
+    local vm files boot; customer_vm lab-exported-vm 0; vm="$VM"
+    wait_for 900 "VM $vm to finish its first boot" vm_settled "$NODE_B" "$vm"
+    files="$(in_vm "$NODE_B" "$vm" "$NOTE_FILES")" || die "noting the files of VM $vm failed"
+    [ "$(head -n 1 <<<"$files")" -gt 1000 ] || die "too few files to compare in VM $vm: $files"
+    boot="$(boot_id "$NODE_B" "$vm")"
+
+    say "Export: while the VM runs and writes"
+    in_vm "$NODE_B" "$vm" 'nohup sh -c "while sleep 0.2; do date +%s%N >>/root/ticks; done" >/dev/null 2>&1 &' || die "VM $vm does not write"
+    export_of "$vm" /tmp/running.qcow2
+    [ "$(boot_id "$NODE_B" "$vm")" = "$boot" ] || die "the export restarted VM $vm"
+    if copy_round_on "$NODE_B" "$vm"; then die "VM $vm still writes beside its disk"; fi
+    plain_machine running /tmp/running.qcow2 "$MAC"
+    [ "$(in_vm "$NODE_A" /tmp/running.agent "$SAME_FILES")" = "$files" ] || die "files changed in the image"
+    wait_for 120 "the image to have a network" in_vm "$NODE_A" /tmp/running.agent 'ip -4 addr | grep -q "inet 10\.0\.2\."'
+
+    say "Export: once more when it is stopped, with a change made after the first"
+    in_vm "$NODE_B" "$vm" 'echo late >/root/late; sync' || die "writing into VM $vm failed"
+    sign_in; api POST "/api/vms/$vm/action" '{"action":1}' >/dev/null || die "the stop was refused"
+    wait_for 600 "VM $vm to stop" vm_is "$vm" 7
+    export_of "$vm" /tmp/stopped.qcow2
+    plain_machine stopped /tmp/stopped.qcow2 "$MAC"
+    [ "$(in_vm "$NODE_A" /tmp/stopped.agent "$SAME_FILES")" = "$files" ] || die "files changed in the second image"
+    [ "$(in_vm "$NODE_A" /tmp/stopped.agent 'cat /root/late')" = late ] || die "the second image lacks the last change"
+    # What the VM wrote while its first image was made is on its disk, without a gap.
+    in_vm "$NODE_A" /tmp/stopped.agent 'awk "NR>1 && \$1-p > 5e9 {exit 1} {p=\$1} END {if (NR<20) exit 1}" /root/ticks' \
+        || die "VM $vm lost what it wrote during the export"
+
+    say "Export: the VM itself starts again, and its image goes with it"
+    api POST "/api/vms/$vm/action" '{"action":0}' >/dev/null || die "the start was refused"
+    wait_for 600 "VM $vm to run again" vm_answers "$NODE_B" "$vm"
+    delete_vm "$vm"
+    if docker exec "$NODE_B" test -e "/var/lib/decloud/vms/$vm/export.qcow2"; then die "the image of the deleted VM $vm is still there"; fi
+
+    say "$(head -n 1 <<<"$files") files are the same in both images"
 }
 
 # --- System VM updates. A version is the template in the orchestrator's database,

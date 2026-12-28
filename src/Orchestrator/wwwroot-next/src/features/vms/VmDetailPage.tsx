@@ -8,6 +8,7 @@ import { copySummary } from "./vmCopies";
 import { ActivityCard } from "./ActivityCard";
 import { canMigrate, isSwitchingOver, vmBadge } from "./migration";
 import { MigrationCard } from "./MigrationCard";
+import { ExportCard } from "./ExportCard";
 import { countryName } from "../deploy/constraintNames";
 import { AddressListCredit, CountryCheck } from "../nodes/Place";
 import { credits } from "../billing/useBalance";
@@ -275,6 +276,8 @@ export function VmDetailPage() {
         </Card>
 
         <CopiesCard vm={vm} />
+
+        <ExportCard vm={vm} />
 
         {normalizeStatus(vm.status) === "Running" && metrics && <MetricsPanel metrics={metrics} />}
       </div>
