@@ -234,6 +234,7 @@ relay_vm() {
 relay_replaced() { local now; now="$(relay_vm)" && [ "$now" != "$1" ]; }
 # From outside (the NAT box's side of the lab internet) to node A's public address.
 from_internet() { docker exec "$NAT" timeout 8 bash -c "exec 3<>/dev/tcp/198.51.100.21/$1 && $2" 2>/dev/null; }
+no_rule() { ! docker exec "$1" iptables -C $2 2>/dev/null; } # no_rule <node container> <rule>
 # The SSH server of the tenant VM greets on its custom port.
 custom_port_answers() { [ "$(from_internet "$1" 'head -c 4 <&3')" = SSH- ]; }
 
@@ -429,6 +430,14 @@ recipe_network() {
     port="$(api POST "/api/vms/$vm/direct-access/ports" '{"vmPort":22,"label":"ssh"}' | jq -er .publicPort)" \
         || die "no custom port was opened"
     wait_for 600 "the tenant VM's SSH server on 198.51.100.21:$port" custom_port_answers "$port"
+
+    # As releases up to v2.2.85 left them: the port rule of a VM that is gone.
+    say "Network: a port rule left behind goes when node A's agent starts; the open port stays"
+    local old_rule="FORWARD -p tcp -d 192.168.122.239 --dport 22 -j ACCEPT"
+    docker exec "$NODE_A" iptables -I $old_rule
+    docker exec "$NODE_A" systemctl restart decloud-node-agent
+    wait_for 300 "the old port rule to go" no_rule "$NODE_A" "$old_rule"
+    wait_for 120 "the custom port to answer after the restart" custom_port_answers "$port"
 
     say "Network: losing the relay (node A cut off from the lab internet)"
     docker network disconnect "$NET_INTERNET" "$NODE_A"
