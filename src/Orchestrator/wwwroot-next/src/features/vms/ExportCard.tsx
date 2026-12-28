@@ -43,6 +43,14 @@ export function ExportCard({ vm }: { vm: VmDetail }) {
   );
 }
 
+/** As a download, so that a refusal doesn't replace this page. */
+function download(url: string) {
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "";
+  link.click();
+}
+
 function ReadyImage({ vm, image }: { vm: VmDetail; image: VmExport }) {
   const { api } = useAuth();
   const link = useExportLink(api, vm.id);
@@ -54,12 +62,12 @@ function ReadyImage({ vm, image }: { vm: VmDetail; image: VmExport }) {
       <dl>
         <dt>Made</dt><dd>{image.createdAt && new Date(image.createdAt).toLocaleString()}</dd>
         <dt>Size</dt><dd>{formatSize(image.sizeBytes)}</dd>
-        <dt>Deleted</dt><dd>{image.expiresAt && new Date(image.expiresAt).toLocaleString()}</dd>
+        <dt>Kept until</dt><dd>{image.expiresAt && new Date(image.expiresAt).toLocaleString()}</dd>
         <dt>SHA-256</dt><dd>{image.sha256}</dd>
       </dl>
       <div className="export-buttons">
         <button type="button" className="btn-primary" disabled={link.isPending}
-          onClick={() => link.mutate(undefined, { onSuccess: (url) => window.location.assign(url) })}>
+          onClick={() => link.mutate(undefined, { onSuccess: download })}>
           Download
         </button>
         <button type="button" className="btn-ghost" disabled={remove.isPending} onClick={() => remove.mutate()}>Delete image</button>
