@@ -20,7 +20,7 @@ const ago = (iso?: string) => {
 };
 
 function Row({ n, onRemove, busy }: { n: OrchNode; onRemove: () => void; busy: boolean }) {
-  const st = nodeStatus(n.status);
+  const st = nodeStatus(n.status, n.isSchedulingReady);
   return (
     <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-3)", padding: "var(--space-3)", border: "1px solid var(--border)", borderRadius: "var(--radius)", background: "var(--surface-1)" }}>
       <div style={{ flex: "1 1 260px", minWidth: 0, overflowWrap: "anywhere" }}>

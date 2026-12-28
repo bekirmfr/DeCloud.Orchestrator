@@ -97,8 +97,13 @@ const STATUS: Record<string, { label: string; tone: string }> = {
 };
 const NUM: Record<number, string> = { 0: "offline", 1: "online", 2: "maintenance", 3: "draining", 4: "suspended" };
 
-export function nodeStatus(status?: string | number): { label: string; tone: string } {
-  const key = typeof status === "number" ? (NUM[status] ?? "") : String(status ?? "").toLowerCase();
+/**
+ * What to show for a node. An online node whose operator logged it out is in
+ * maintenance: its VMs keep running, but it takes no new ones.
+ */
+export function nodeStatus(status?: string | number, takesVms?: boolean): { label: string; tone: string } {
+  let key = typeof status === "number" ? (NUM[status] ?? "") : String(status ?? "").toLowerCase();
+  if (key === "online" && takesVms === false) key = "maintenance";
   return STATUS[key] ?? { label: String(status ?? "—"), tone: "var(--text-secondary)" };
 }
 
