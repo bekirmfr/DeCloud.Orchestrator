@@ -85,6 +85,9 @@ public sealed class ReplicationTests
         var vmId = await tenant.CreateVmAsync(cpuCores: 1, memoryGb: 1, replicationFactor: 1);
         await tenant.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.FromMinutes(3));
         await Stack.Eventually("the copy to be confirmed", TimeSpan.FromMinutes(3), () => IsConfirmedAsync(vmId));
+        // A count from while it was still being copied stays until the next one.
+        await Stack.Eventually("the progress to end with it", TimeSpan.FromMinutes(1),
+            async () => await CopyProgressAsync(tenant, vmId) == null);
 
         var host = await HostOfAsync(vmId);
         var holder = SimNodes.Containers.Single(c => c != host);
