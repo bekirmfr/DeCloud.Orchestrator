@@ -8,19 +8,17 @@
 # - MongoDB connection
 # - WireGuard tunnel interface (peers added dynamically during relay registration)
 # - Caddy central ingress with golden master config persistence
-# - Attestation system for VM verification (NEW v3.0)
 # - Payment system with blockchain integration (NEW v3.0)
 # - Automatic recovery and backup timers
 # - fail2ban SSH protection
 #
 # MAJOR CHANGES IN v3.0:
-# - Attestation configuration with security validation
 # - Payment/blockchain configuration with secure secret management
 # - Environment variable file for sensitive data (NEVER in config files)
 # - Pre-deployment validation with helpful error messages
 # - Support for production blockchain integration (Polygon)
 #
-# Version: 3.1.0 (Adaptive Attestation)
+# Version: 3.1.0
 #
 # Usage:
 #   sudo ./install.sh \
@@ -342,7 +340,7 @@ init_logging() {
 show_help() {
     cat << EOF
 DeCloud Orchestrator Installer v${VERSION}
-With attestation verification and blockchain payment integration
+With blockchain payment integration
 
 Usage: $0 --mongodb <uri> --orchestrator-wallet <address> --orchestrator-private-key <key> [options]
 
@@ -415,16 +413,10 @@ ${RED}Security Notes:${NC}
   - Rotate keys periodically
   - Use separate wallets for testnet and mainnet
 
-${GREEN}Attestation System:${NC}
-  - Automatically configured for secure VM verification
-  - MaxResponseTime: ${ATTESTATION_MAX_RESPONSE_MS}ms (prevents key extraction)
-  - Billing pauses automatically on attestation failures
-  - No manual configuration needed
-
 ${GREEN}Payment System:${NC}
   - Blockchain integration for deposits and settlements
   - Automatic deposit monitoring
-  - Attestation-aware billing (only bill verified runtime)
+  - Billing pauses when a node's heartbeat goes stale
   - Smart contract escrow for security
 EOF
 }
@@ -1408,8 +1400,8 @@ Jwt__Key=$JWT_SECRET_KEY
 # ORCHESTRATOR PUBLIC URL
 # Used by the cloud-init renderer (P2.4) to bake the
 # orchestrator's public URL into tenant VM cloud-init.
-# VMs use this URL to call back for attestation /
-# heartbeats / dynamic variable polling.
+# VMs use this URL to call back for heartbeats /
+# dynamic variable polling.
 # Same value as appsettings.Production.json's OrchestratorClient.BaseUrl
 # — env var wins per ASP.NET Core config layering, kept in sync at
 # install time. Edit this file post-install to override.
@@ -1730,16 +1722,18 @@ validate_installation() {
         return 1
     fi
     
-    # Wait for startup
-    sleep 10
-    
-    # Check health endpoint
+    # The first start after an update can take a while on a small server.
     local health_url="http://localhost:${API_PORT}/health"
-    if curl -s --max-time 5 "$health_url" | grep -q "Healthy"; then
-        log_success "Health check passed"
-    else
-        log_warn "Health check failed - service may still be starting up"
-    fi
+    local give_up=$((SECONDS + 120))
+    until curl -s --max-time 5 "$health_url" | grep -q "Healthy"; do
+        if [ "$SECONDS" -ge "$give_up" ]; then
+            log_error "The Orchestrator does not answer as healthy after 2 minutes ($health_url)"
+            log_error "Check: journalctl -u decloud-orchestrator -n 100"
+            return 1
+        fi
+        sleep 2
+    done
+    log_success "Health check passed"
     
     # Check for configuration errors in logs
     if journalctl -u decloud-orchestrator --since "5 minutes ago" | grep -qi "configuration.*invalid\|configuration.*error"; then
@@ -1748,15 +1742,8 @@ validate_installation() {
         return 1
     fi
     
-    # Check for attestation service startup
-    if journalctl -u decloud-orchestrator --since "5 minutes ago" | grep -q "Attestation.*started\|AttestationScheduler.*started"; then
-        log_success "Attestation system started"
-    else
-        log_warn "Attestation system may not have started"
-    fi
-    
     # Check for billing service startup
-    if journalctl -u decloud-orchestrator --since "5 minutes ago" | grep -q "Billing.*started\|AttestationAwareBillingService.*started"; then
+    if journalctl -u decloud-orchestrator --since "5 minutes ago" | grep -q "Billing.*started"; then
         log_success "Billing system started"
     else
         log_warn "Billing system may not have started"
@@ -1804,7 +1791,6 @@ print_summary() {
     echo "    Confirmations:   ${REQUIRED_CONFIRMATIONS} blocks"
     echo ""
     echo "    ${GREEN}✓ Deposit monitoring active${NC}"
-    echo "    ${GREEN}✓ Attestation-aware billing enabled${NC}"
     echo "    ${GREEN}✓ Smart contract escrow configured${NC}"
     echo ""
     
@@ -1905,7 +1891,6 @@ print_summary() {
     echo "    3. Seed marketplace templates (admin only)"
     echo "    4. Monitor logs for any errors"
     echo "    5. Test deposit flow with small amount"
-    echo "    6. Verify attestation system is working"
     echo ""
     
     if [ -n "$BLOCKCHAIN_CHAIN_ID" ] && [ "$BLOCKCHAIN_CHAIN_ID" == "137" ]; then
@@ -1925,7 +1910,6 @@ main() {
     echo ""
     echo "╔══════════════════════════════════════════════════════════════╗"
     echo "║      DeCloud Orchestrator Installer v${VERSION}               ║"
-    echo "║      (Attestation + Payment Integration)                     ║"
     echo "╚══════════════════════════════════════════════════════════════╝"
     echo ""
     

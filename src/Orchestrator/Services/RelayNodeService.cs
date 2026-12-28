@@ -382,7 +382,6 @@ public class RelayNodeService : IRelayNodeService
             var config = $@"[Interface]
 PrivateKey = {privateKey}
 Address = {tunnelIp}/24
-DNS = 8.8.8.8
 
 # Enable IP forwarding for routing traffic between tunnel and VMs
 PostUp = sysctl -w net.ipv4.ip_forward=1
