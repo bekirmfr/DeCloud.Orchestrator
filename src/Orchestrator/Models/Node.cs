@@ -135,6 +135,12 @@ public class Node
     public DateTime? LastHeartbeat { get; set; } = null;
     public string AgentVersion { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Roles whose system VM runs an older version than the node has received,
+    /// from the last heartbeat. Only the operator updates them, while logged out.
+    /// </summary>
+    public List<string> SystemVmUpdatesWaiting { get; set; } = new();
+
     // Capabilities
     public List<string> SupportedImages { get; set; } = new();
 

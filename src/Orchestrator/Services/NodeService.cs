@@ -1284,6 +1284,7 @@ public class NodeService : INodeService
         {
             node.AgentVersion = heartbeat.AgentVersion;
         }
+        node.SystemVmUpdatesWaiting = heartbeat.SystemVmUpdatesWaiting ?? [];
 
         // The agent's HTTPS port and certificate. The heartbeat is signed in with
         // the node's token, so this is the node's own word; pin what it says.

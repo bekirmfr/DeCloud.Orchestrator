@@ -1,6 +1,6 @@
 import type { ReactNode, CSSProperties } from "react";
 import { Link } from "react-router-dom";
-import type { OrchNode, NodeResources } from "./useNodes";
+import { updatesWaiting, type OrchNode, type NodeResources } from "./useNodes";
 
 // Shared node-detail building blocks, used by the user detail page (owner sees
 // NodeFullSections + NodeEarnings; a non-owner sees only NodeAvailability) and by
@@ -60,6 +60,7 @@ export function NodeAvailability({ node }: { node: OrchNode }) {
 /** Owner / admin view: the full resource breakdown across all pools. */
 export function NodeFullSections({ node: n }: { node: OrchNode }) {
     const roles = [n.relayInfo ? "Relay" : null, n.dhtInfo ? "DHT" : null, n.blockStoreInfo ? "Block store" : null].filter(Boolean) as string[];
+    const updates = updatesWaiting(n);
     const loc = n.locality;
     const place = [loc?.region, loc?.country, loc?.zone].filter(Boolean).join(" · ");
     const rows: [string, NodeResources | undefined][] = [
@@ -115,6 +116,13 @@ export function NodeFullSections({ node: n }: { node: OrchNode }) {
             {roles.length > 0 && (
                 <Section title="Roles">
                     <div style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>{roles.join(" · ")}</div>
+                    {updates && (
+                        <p style={{ margin: 0, color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
+                            <span style={{ color: "var(--warning)" }}>Update ready: {updates}.</span>{" "}
+                            To install it, run these on the node, one after the other: <code>sudo decloud logout</code>,{" "}
+                            <code>sudo decloud system-vms update</code>, <code>sudo decloud login</code>.
+                        </p>
+                    )}
                 </Section>
             )}
         </>
