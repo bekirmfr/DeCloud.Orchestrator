@@ -197,12 +197,6 @@ builder.Services.AddSingleton<IVmLifecycleManager, VmLifecycleManager>();
 builder.Services.AddSingleton<INodeCommandService, NodeCommandService>();
 builder.Services.AddSingleton<IVmNotificationService, VmNotificationService>();
 
-// HttpClient for push commands
-builder.Services.AddHttpClient<NodeCommandService>()
-    .ConfigureHttpClient(client =>
-    {
-        client.Timeout = TimeSpan.FromSeconds(5);  // Fast timeout for push attempts
-    });
 // UserService needs IWebHostEnvironment for dev mode signature validation
 builder.Services.AddSingleton<IUserService, UserService>();
 builder.Services.AddSingleton<IEventService, EventService>();

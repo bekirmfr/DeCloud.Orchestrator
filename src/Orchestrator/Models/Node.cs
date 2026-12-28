@@ -1,3 +1,4 @@
+using MongoDB.Bson.Serialization.Attributes;
 using DeCloud.Shared.Contracts;
 using DeCloud.Shared.Dtos;
 using DeCloud.Shared.Enums;
@@ -9,6 +10,7 @@ namespace Orchestrator.Models;
 /// <summary>
 /// Represents a compute node in the decentralized network
 /// </summary>
+[BsonIgnoreExtraElements] // stored ones may still have fields of an earlier release
 public class Node
 {
     public string Id { get; set; } = Guid.NewGuid().ToString();
@@ -207,15 +209,9 @@ public class Node
     public int ConsecutivePushSuccesses { get; set; } = 0;
 
     /// <summary>
-    /// Consecutive failed push deliveries (triggers fallback to pull-only)
+    /// Consecutive failed push deliveries
     /// </summary>
     public int ConsecutivePushFailures { get; set; } = 0;
-
-    /// <summary>
-    /// If true, node can receive pushed commands
-    /// Automatically disabled after multiple consecutive push failures
-    /// </summary>
-    public bool PushEnabled { get; set; } = true;
 
     // ============================================================================
     // Marketplace & Discovery

@@ -28,8 +28,13 @@ public interface INodeCommandService
 public class NodeCommandService : INodeCommandService
 {
     private readonly DataStore _dataStore;
-    private readonly HttpClient _httpClient;
     private readonly ILogger<NodeCommandService> _logger;
+
+    // A command that isn't answered in time follows with the node's next heartbeat, which holds
+    // it up but does no harm: the node carries out each command id once. Most are tiny, but one
+    // that builds a VM from its blocks can have megabytes, so it gets time for a slow line.
+    private static readonly TimeSpan PushPatience = TimeSpan.FromSeconds(3);
+    private const int SlowLineBytesPerSecond = 5_000;
 
     // Statistics
     private long _pushAttempts = 0;
@@ -42,7 +47,6 @@ public class NodeCommandService : INodeCommandService
 
     public NodeCommandService(
         DataStore dataStore,
-        HttpClient httpClient,
         ILogger<NodeCommandService> logger,
         NodeAgentKeys agentKeys,
         NodeAgentTls agentTls)
@@ -50,7 +54,6 @@ public class NodeCommandService : INodeCommandService
         _agentKeys = agentKeys;
         _agentTls = agentTls;
         _dataStore = dataStore;
-        _httpClient = httpClient;
         _logger = logger;
     }
 
@@ -91,20 +94,6 @@ public class NodeCommandService : INodeCommandService
         // STEP 2: Queue empty - attempt direct push if node is reachable
         // ================================================================
 
-        // Check if push is disabled for this node
-        if (!node.PushEnabled)
-        {
-            _logger.LogDebug(
-                "Push disabled for node {NodeId}, queuing command {CommandId}",
-                nodeId, command.CommandId);
-
-            _dataStore.AddPendingCommand(nodeId, command);
-            Interlocked.Increment(ref _queueFallbacks);
-
-            return new CommandDeliveryResult(true, DeliveryMethod.Queued,
-                "Node push disabled, using pull");
-        }
-
         var pushResult = await TryPushCommandAsync(node, command, ct);
 
         if (pushResult.Success)
@@ -142,15 +131,6 @@ public class NodeCommandService : INodeCommandService
         // Track consecutive failures
         node.ConsecutivePushFailures++;
         node.ConsecutivePushSuccesses = 0;
-
-        // Disable push if too many consecutive failures
-        if (node.ConsecutivePushFailures >= 5)
-        {
-            node.PushEnabled = false;
-            _logger.LogWarning(
-                "Node {NodeId} push disabled after {Failures} consecutive failures",
-                nodeId, node.ConsecutivePushFailures);
-        }
 
         await _dataStore.SaveNodeAsync(node);
 
@@ -205,16 +185,16 @@ public class NodeCommandService : INodeCommandService
                 "Push URL for node {NodeId}: {Url} ({Method})",
                 node.Id, pushUrl, connectionMethod);
 
-            // Create request with fast timeout (3 seconds)
+            var patience = PushPatience + TimeSpan.FromSeconds((double)command.Payload.Length / SlowLineBytesPerSecond);
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(3));
+            cts.CancelAfter(patience);
 
             using var request = new HttpRequestMessage(HttpMethod.Post, pushUrl)
             {
                 Content = JsonContent.Create(command)
             };
             _agentKeys.Apply(request.Headers, node);
-            using var agentClient = _agentTls.Client(node, _httpClient.Timeout);
+            using var agentClient = _agentTls.Client(node, patience);
             var response = await agentClient.SendAsync(request, cts.Token);
 
             if (response.IsSuccessStatusCode)

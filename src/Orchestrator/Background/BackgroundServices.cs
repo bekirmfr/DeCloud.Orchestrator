@@ -559,8 +559,13 @@ public class VmSchedulerService : BackgroundService
         // Authoritative ground truth: the target's blockstore knows what it has.
         // Short-circuits the DHT walk in cases where the DHT view is degraded
         // but Phase B/C replication has already placed the blocks on the target.
+        // A sample, as below: the whole list of a big disk takes too long over a slow line.
+        var cids = allCids
+            .OrderBy(_ => Random.Shared.Next())
+            .Take(SampleSize)
+            .ToList();
         var localOk = await TryDirectBlockstorePreflightAsync(
-            targetNode, allCids, vmId, MinPassRate, ct);
+            targetNode, cids, vmId, MinPassRate, ct);
         if (localOk == true)
         {
             return true;
@@ -577,11 +582,6 @@ public class VmSchedulerService : BackgroundService
 
         var ip = targetNode.DhtInfo.ListenAddress.Split(':')[0];
         var dhtApiUrl = $"http://{ip}:8080"; // dht-dashboard.py proxy
-
-        var cids = allCids
-            .OrderBy(_ => Random.Shared.Next())
-            .Take(SampleSize)
-            .ToList();
 
         using var httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(35) };
         var passed = 0;
