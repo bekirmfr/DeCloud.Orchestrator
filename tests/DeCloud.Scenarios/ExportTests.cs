@@ -27,7 +27,14 @@ public sealed class ExportTests(Stack stack)
 
         Assert.Equal("None", (await ExportAsync(api, vmId)).GetProperty("state").GetString());
         Assert.Equal(HttpStatusCode.Conflict, (await api.PostAsync($"{export}/link", null)).StatusCode);
-        await Tenant.ReadAsync(await api.PostAsync(export, null), "export");
+        // The Orchestrator calls a VM running once it is made; its node refuses until it has started.
+        await Stack.Eventually("the VM to have started", TimeSpan.FromMinutes(1), async () =>
+        {
+            using var answer = await api.PostAsync(export, null);
+            if (answer.StatusCode == HttpStatusCode.Conflict) return false;
+            await Tenant.ReadAsync(answer, "export");
+            return true;
+        });
         JsonElement image = default;
         await Stack.Eventually("the image", TimeSpan.FromMinutes(1), async () =>
             (image = await ExportAsync(api, vmId)).GetProperty("state").GetString() == "Ready");
