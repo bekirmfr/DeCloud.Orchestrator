@@ -1,6 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Api } from "../../api/client";
-import type { PagedResult, VmSummary } from "../vms/useVms";
 
 // Marketplace browse. GROUNDED against the ORCHESTRATOR MarketplaceController:
 //   GET /api/marketplace/templates?category=&requiresGpu=&tags=&search=&featured=&sortBy=&limit=
@@ -91,6 +90,7 @@ export interface MarketplaceReview {
   title?: string | null;
   comment?: string | null;
   createdAt: string;
+  updatedAt: string;           // later than createdAt once its writer changed it
 }
 
 export function useReviews(api: Api, resourceId: string | undefined) {
@@ -102,50 +102,27 @@ export function useReviews(api: Api, resourceId: string | undefined) {
   });
 }
 
-/** My own review of this template, or null. The server omits null data, so the
- *  missing value is turned back into null (a query may not return undefined). */
+/** My own review of this template, and why I can't write one (null if I can). */
 export function useMyReview(api: Api, templateId: string) {
   return useQuery({
     queryKey: ["my-review", templateId],
-    queryFn: async () => (await api<MarketplaceReview | undefined>(`/api/marketplace/reviews/template/${templateId}/my`)) ?? null,
+    queryFn: () => api<{ review?: MarketplaceReview | null; refusal?: string | null }>(`/api/marketplace/reviews/template/${templateId}/my`),
   });
 }
 
-/** A VM of mine made from this template (the proof the server asks for), or null.
- *  Walks every page: the proof may be an old VM. */
-export async function findProofVm(api: Api, templateId: string): Promise<string | null> {
-  const pageSize = 100;
-  for (let page = 1; ; page++) {
-    const res = await api<PagedResult<VmSummary>>(`/api/vms?page=${page}&pageSize=${pageSize}`);
-    const hit = res.items.find((v) => v.templateId === templateId);
-    if (hit) return hit.id;
-    if (res.items.length === 0 || page * pageSize >= res.totalCount) return null;
-  }
-}
-
-export function useReviewProof(api: Api, templateId: string, enabled: boolean) {
-  return useQuery({
-    queryKey: ["review-proof", templateId],
-    queryFn: () => findProofVm(api, templateId),
-    enabled,
-  });
-}
-
+/** Writes my review, or changes the one I wrote before. */
 export function useSubmitReview(api: Api, templateId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { vmId: string; rating: number; comment: string }) =>
+    mutationFn: (v: { rating: number; comment: string }) =>
       api<MarketplaceReview>("/api/marketplace/reviews", {
         method: "POST",
-        body: JSON.stringify({
-          resourceType: "template", resourceId: templateId, rating: v.rating,
-          comment: v.comment || null, proofType: "deployment", proofReferenceId: v.vmId,
-        }),
+        body: JSON.stringify({ resourceType: "template", resourceId: templateId, rating: v.rating, comment: v.comment || null }),
       }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["my-review", templateId] });
       qc.invalidateQueries({ queryKey: ["marketplace-reviews", "template", templateId] });
       qc.invalidateQueries({ queryKey: ["marketplace-templates"] });   // card rating
+      return qc.invalidateQueries({ queryKey: ["my-review", templateId] });
     },
   });
 }

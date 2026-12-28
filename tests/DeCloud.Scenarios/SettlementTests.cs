@@ -72,7 +72,7 @@ public sealed class SettlementTests
         var author = new Tenant(_stack);
         await author.SignInAsync();
         await author.AcceptTosAsync();
-        var templateId = await PublishTemplateAsync(author, price);
+        var templateId = await author.PublishTemplateAsync(price);
 
         // The fee alone is not enough: the VM must be able to run too.
         using (var poor = (await Tenant.ReadyWithCreditsAsync(_stack, price)).Api())
@@ -364,33 +364,4 @@ public sealed class SettlementTests
     private static BigInteger HighestGasPrice(string transactions) =>
         Regex.Matches(transactions, "\"(?:gasPrice|maxFeePerGas)\":\\s*\"(0x[0-9a-fA-F]+)\"")
             .Max(m => new HexBigInteger(m.Groups[1].Value).Value);
-
-    private async Task<string> PublishTemplateAsync(Tenant author, decimal price)
-    {
-        using var api = author.Api();
-        var spec = new { virtualCpuCores = 1, memoryBytes = 1L << 30, diskBytes = 10L << 30 };
-        var created = await Tenant.ReadAsync(await api.PostAsJsonAsync("/api/marketplace/templates/create", new
-        {
-            name = "Scenario paid template",
-            slug = "scenario-" + Guid.NewGuid().ToString("N")[..8],
-            description = "Test template with a price",
-            category = "dev-tools",
-            minimumSpec = spec,
-            recommendedSpec = spec,
-            roleCloudInit = "#cloud-config\nruncmd:\n  - echo hello\n",
-            pricingModel = 1, // PerDeploy
-            templatePrice = price,
-            // The same address without checksum capitals, as people often paste it.
-            authorRevenueWallet = author.Address.ToLowerInvariant(),
-        }), "create template");
-        var templateId = created.GetProperty("data").GetProperty("template").GetProperty("id").GetString()!;
-
-        await Tenant.ReadAsync(await api.PatchAsync($"/api/marketplace/templates/{templateId}/publish", null), "submit template");
-
-        var admin = Tenant.Admin(_stack);
-        await admin.SignInAsync();
-        using var adminApi = admin.Api();
-        await Tenant.ReadAsync(await adminApi.PostAsync($"/api/marketplace/templates/{templateId}/approve", null), "approve template");
-        return templateId;
-    }
 }

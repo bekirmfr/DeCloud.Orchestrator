@@ -36,7 +36,7 @@ function ReviewRow({ r }: { r: MarketplaceReview }) {
         <span style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
           <Stars rating={r.rating} />
           <span style={{ color: "var(--text-secondary)", fontSize: "var(--text-xs)" }}>
-            {new Date(r.createdAt).toLocaleDateString()}
+            {new Date(r.updatedAt).toLocaleDateString()}
           </span>
         </span>
       </div>
