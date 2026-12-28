@@ -1781,7 +1781,6 @@ print_summary() {
     echo ""
     echo "  Dashboard:       ${site_url}/"
     echo "  API Endpoint:    ${site_url}/api"
-    echo "  Swagger UI:      ${site_url}/swagger"
     echo "  Health Check:    ${site_url}/health"
     echo ""
     

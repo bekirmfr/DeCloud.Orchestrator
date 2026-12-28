@@ -88,11 +88,6 @@
     </footer>
 
     <!-- The chain is the server's setting, so ask it instead of writing it here. -->
-    <script>
-        fetch("/api/payment/deposit-info")
-            .then(function (r) { return r.json(); })
-            .then(function (r) { if (r.data && String(r.data.chainId) === "80002") document.getElementById("testnet").hidden = false; })
-            .catch(function () { /* the page works without it */ });
-    </script>
+    <script src="/testnet.js"></script>
 </body>
 </html>

@@ -8,20 +8,9 @@
 
   <!-- Pre-paint theme: set data-theme BEFORE first paint so there is no flash of
        the wrong theme. Reads the persisted choice, else system preference.
-       Kept inline and tiny on purpose — it must run before the bundle loads. -->
-  <script>
-    (function () {
-      try {
-        var t = localStorage.getItem("dc-theme");
-        if (t !== "light" && t !== "dark") {
-          t = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-        }
-        document.documentElement.setAttribute("data-theme", t);
-      } catch (e) {
-        document.documentElement.setAttribute("data-theme", "light");
-      }
-    })();
-  </script>
+       A file of its own because the server allows no inline scripts; no `defer`,
+       it must run before the bundle loads. -->
+  <script src="/theme.js"></script>
 </head>
 <body>
   <div id="root"></div>
