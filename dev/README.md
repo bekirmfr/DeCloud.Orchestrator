@@ -95,7 +95,7 @@ run everything; recipes are for working on one area. On GitHub: Actions, *stack-
 
 | `dev/decloud-dev test ...` | What it covers | Tests take about |
 |---|---|---|
-| `security` | sign-in, node tokens, who may open a VM's terminal and files | 1 min |
+| `security` | sign-in, node tokens, which country a node is in, who may open a VM's terminal and files | 1 min |
 | `ops` | buying credits, creating, restarting and deleting a VM, templates, a VM its node lost | 3 min |
 | `copies` | confirmed copies, rebuilding a lost VM | 12 min |
 | `migration` | moving a VM, and its web address, to another node: by itself, on its owner's word, cancelled, with the new node lost | 9 min |

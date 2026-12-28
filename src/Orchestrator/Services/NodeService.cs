@@ -16,6 +16,7 @@ using Orchestrator.Services.SystemVm;
 using Orchestrator.Services.VmScheduling;
 using System.Collections.Concurrent;
 using System.IdentityModel.Tokens.Jwt;
+using System.Net;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -28,6 +29,7 @@ public class NodeService : INodeService
     private readonly ISchedulingConfigService _configService;
     private readonly IConstraintEvaluator _constraintEvaluator;
     private readonly ILocalityService _locality;
+    private readonly IpCountryList _ipCountries;
     private readonly IEventService _eventService;
     private readonly IVmNotificationService _notifications;
     private readonly ICentralIngressService _ingressService;
@@ -51,6 +53,7 @@ public class NodeService : INodeService
         ISchedulingConfigService configService,
         IConstraintEvaluator constraintEvaluator,
         ILocalityService locality,
+        IpCountryList ipCountries,
         IEventService eventService,
         ICentralIngressService ingressService,
         ILogger<NodeService> logger,
@@ -71,6 +74,7 @@ public class NodeService : INodeService
         _configService = configService;
         _constraintEvaluator = constraintEvaluator;
         _locality = locality;
+        _ipCountries = ipCountries;
         _eventService = eventService;
         _ingressService = ingressService;
         _logger = logger;
@@ -229,7 +233,7 @@ public class NodeService : INodeService
     // Implements deterministic node ID validation and registration
 
     public async Task<NodeRegistrationResponse> RegisterNodeAsync(
-    NodeRegistrationRequest request, CancellationToken ct = default)
+    NodeRegistrationRequest request, IPAddress? from, CancellationToken ct = default)
     {
         // =====================================================
         // STEP 1: Validate Wallet Address
@@ -446,8 +450,7 @@ public class NodeService : INodeService
             JurisdictionTags = jurisdictionTags,
             Region = region == "default" ? "unknown" : region,
             Zone = zone == "default" ? null : zone,
-            IpDerivedCountry = null,
-            LocationMismatch = false,
+            IpDerivedCountry = _ipCountries.CountryOf(from),
         };
 
         // =====================================================
@@ -1264,7 +1267,7 @@ public class NodeService : INodeService
     /// <summary>
     /// Process heartbeat without overwriting orchestrator resource tracking
     /// </summary>
-    public async Task<NodeHeartbeatResponse> ProcessHeartbeatAsync(string nodeId, NodeHeartbeat heartbeat,
+    public async Task<NodeHeartbeatResponse> ProcessHeartbeatAsync(string nodeId, NodeHeartbeat heartbeat, IPAddress? from,
     CancellationToken ct = default)
     {
         var node = await _dataStore.GetNodeAsync(nodeId);
@@ -1280,6 +1283,14 @@ public class NodeService : INodeService
         node.LastHeartbeat = DateTime.UtcNow;
         node.LatestMetrics = heartbeat.Metrics;
         node.LastSeenAt = DateTime.UtcNow;
+        if (_ipCountries.IsReady)
+        {
+            var country = _ipCountries.CountryOf(from);
+            if (country != node.Locality.IpDerivedCountry)
+                _logger.LogInformation("Node {NodeId}: its internet address is now in {Country} (was {Before}), declared {Declared}",
+                    nodeId, country ?? "no known country", node.Locality.IpDerivedCountry ?? "unknown", node.Locality.Country);
+            node.Locality.IpDerivedCountry = country;
+        }
         if (!string.IsNullOrEmpty(heartbeat.AgentVersion))
         {
             node.AgentVersion = heartbeat.AgentVersion;
@@ -3961,7 +3972,7 @@ public class NodeService : INodeService
             Zone = node.Locality.Zone ?? "default",
             Country = node.Locality.Country,
             JurisdictionTags = node.Locality.JurisdictionTags,
-            LocationMismatch = node.Locality.LocationMismatch,
+            CountryConfirmed = node.Locality.CountryConfirmed,
             Tags = node.Tags,
             Capabilities = new NodeCapabilities
             {

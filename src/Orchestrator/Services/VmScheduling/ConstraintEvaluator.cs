@@ -65,6 +65,11 @@ public class ConstraintEvaluator : IConstraintEvaluator
             return ConstraintEvaluation.Reject(validationError);
         }
 
+        // Where a node is counts only if its internet address says the same as its operator. Else
+        // no location rule passes, "never in" included: nobody knows that the node isn't there.
+        if (ConstraintTargets.Node.IsLocation(constraint.Target) && node.Locality?.CountryConfirmed != true)
+            return ConstraintEvaluation.Reject($"{constraint.Target}: the node's country is not confirmed");
+
         var targetDesc = _targets[constraint.Target];
         var opDesc = _operators[constraint.Operator];
 

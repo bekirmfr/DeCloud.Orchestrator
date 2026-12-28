@@ -21,7 +21,8 @@ export interface NodeLocalityInfo {
   country?: string;
   zone?: string;
   jurisdictionTags?: string[];
-  locationMismatch?: boolean;
+  countryConfirmed?: boolean;      // the node's internet address is in that country too
+  ipDerivedCountry?: string | null; // where that address is, if known
 }
 
 // Subset of the backend Node model we actually render (owner-facing).
@@ -75,6 +76,7 @@ export interface NodeAdvertisement {
   region?: string;
   zone?: string;
   country?: string;
+  countryConfirmed?: boolean;
   tags?: string[];
   capabilities?: NodeCapabilities;
   uptimePercentage?: number;

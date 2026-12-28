@@ -3,6 +3,7 @@ import { useAuth } from "../../auth/AuthProvider";
 import { sameAddress } from "../../auth/deriveStatus";
 import { useNode, useMyNodeEarnings, nodeStatus } from "./useNodes";
 import { NodeFullSections, NodeAvailability, NodeEarnings, Section, pct } from "./NodeSections";
+import { AddressListCredit, LocationNotConfirmed, Place } from "./Place";
 
 // Phase 5 · Node detail (owner-aware). The owner sees the full breakdown +
 // earnings; anyone else sees only what a prospective tenant needs — status,
@@ -26,8 +27,6 @@ export function NodeDetailPage() {
 
     const st = nodeStatus(n.status);
     const owner = sameAddress(n.walletAddress, wallet);
-    const loc = n.locality;
-    const place = [loc?.region, loc?.country].filter(Boolean).join(" · ");
 
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-4)", maxWidth: 820 }}>
@@ -39,10 +38,11 @@ export function NodeDetailPage() {
                         <h1 style={{ margin: 0 }}>{n.name}</h1>
                         <span style={{ color: st.tone, fontSize: "var(--text-xs)", fontWeight: "var(--fw-medium)" }}>● {st.label}</span>
                         {n.isSchedulingReady && <span style={{ color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>scheduling ready</span>}
-                        {place && <span style={{ color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>{place}</span>}
+                        <span style={{ color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}><Place at={n.locality} /></span>
                     </div>
                     {owner && <div style={{ fontFamily: "var(--font-mono)", color: "var(--text-tertiary)", fontSize: "var(--text-xs)", marginTop: 4 }}>{n.id}</div>}
                     {n.description && <p style={{ margin: "var(--space-1) 0 0", color: "var(--text-secondary)" }}>{n.description}</p>}
+                    <LocationNotConfirmed at={n.locality} />
                 </div>
                 <Link className="btn-primary" to={`/deploy?node=${n.id}`} style={{ whiteSpace: "nowrap" }}>Deploy here</Link>
             </div>
@@ -60,6 +60,7 @@ export function NodeDetailPage() {
                     </Section>
                 </>
             )}
+            {n.locality?.ipDerivedCountry && <AddressListCredit />}
         </div>
     );
 }

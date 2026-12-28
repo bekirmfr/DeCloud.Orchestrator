@@ -236,7 +236,7 @@ public class NodeMarketplaceService : INodeMarketplaceService
             Zone = node.Locality.Zone ?? "default",
             Country = node.Locality.Country,
             JurisdictionTags = node.Locality.JurisdictionTags,
-            LocationMismatch = node.Locality.LocationMismatch,
+            CountryConfirmed = node.Locality.CountryConfirmed,
             Tags = node.Tags,
 
             Capabilities = new NodeCapabilities

@@ -10,7 +10,7 @@ export interface ConstraintPreset {
 }
 
 export const CONSTRAINT_PRESETS: ConstraintPreset[] = [
-  { label: "EU only", hint: "Node owners declare their own country; it is not independently verified.",
+  { label: "EU only", hint: "The node's owner says it is in the EU and its internet address agrees. A strong hint, not a proof.",
     constraint: { target: "node.locality.jurisdictionTags", operator: "contains", value: "EU" } },
   { label: "Has a GPU", hint: "The node has at least one GPU.",
     constraint: { target: "node.gpu.present", operator: "eq", value: true } },

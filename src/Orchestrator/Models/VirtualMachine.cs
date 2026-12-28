@@ -789,8 +789,9 @@ public record HostNodeSummary(
     string Id,
     string Name,
     string? Country,
+    bool CountryConfirmed,
     string? Region)
 {
     public static HostNodeSummary From(Node node) =>
-        new(node.Id, node.Name, node.Locality?.Country, node.Locality?.Region);
+        new(node.Id, node.Name, node.Locality?.Country, node.Locality?.CountryConfirmed == true, node.Locality?.Region);
 }

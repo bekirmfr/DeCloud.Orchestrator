@@ -11,7 +11,8 @@ namespace Orchestrator.Extensions;
 public static class LocalityServiceExtensions
 {
     /// <summary>
-    /// Registers <see cref="ILocalityService"/> as a singleton.
+    /// Registers <see cref="ILocalityService"/> as a singleton, and the list of countries by
+    /// internet address (<see cref="IpCountryList"/>).
     ///
     /// <para>
     /// The implementation loads four embedded JSON resources at construction
@@ -30,6 +31,8 @@ public static class LocalityServiceExtensions
         this IServiceCollection services)
     {
         services.AddSingleton<ILocalityService, LocalityService>();
+        services.AddSingleton<IpCountryList>();
+        services.AddHostedService(sp => sp.GetRequiredService<IpCountryList>());
         return services;
     }
 }

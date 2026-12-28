@@ -11,10 +11,13 @@ internal sealed class Operator
     private readonly Stack _stack;
     private readonly EthECKey _key;
     private readonly string _country, _region;
+    private readonly string? _claimedAddress;
     private readonly string _machineId = Guid.NewGuid().ToString("N");
 
-    public Operator(Stack stack, string country = "ZZ", string region = "default", EthECKey? wallet = null)
+    /// <param name="claimedAddress">An internet address that the node says it has, wherever it can.</param>
+    public Operator(Stack stack, string country = "ZZ", string region = "default", EthECKey? wallet = null, string? claimedAddress = null)
     {
+        _claimedAddress = claimedAddress;
         _stack = stack;
         _key = wallet ?? EthECKey.GenerateKey();
         _country = country;
@@ -25,6 +28,11 @@ internal sealed class Operator
     public async Task<(string NodeId, string Token)> RegisterAsync()
     {
         using var http = _stack.NewClient();
+        if (_claimedAddress != null)
+        {
+            http.DefaultRequestHeaders.Add("X-Forwarded-For", _claimedAddress);
+            http.DefaultRequestHeaders.Add("X-Real-IP", _claimedAddress);
+        }
         var tos = (await http.GetFromJsonAsync<JsonElement>("/api/tos", Stack.Json)).GetProperty("data");
         var wallet = _key.GetPublicAddress();
 
@@ -57,6 +65,7 @@ workloads.
             hardwareInventory = new { },
             agentVersion = "scenario-test",
             supportedImages = Array.Empty<string>(),
+            publicIp = _claimedAddress ?? "",
             country = _country,
             region = _region,
             signature = new EthereumMessageSigner().EncodeUTF8AndSign(message, _key),

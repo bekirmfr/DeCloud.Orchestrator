@@ -421,16 +421,15 @@ public class NodeLocality
     public string? Zone { get; set; }
 
     /// <summary>
-    /// Best-effort country code derived from request IP at registration.
-    /// Used for corroboration only; not authoritative.
+    /// Country of the internet address that the node calls from.
+    /// Looked up at registration and at every heartbeat.
     /// </summary>
     public string? IpDerivedCountry { get; set; }
 
     /// <summary>
-    /// True if Country and IpDerivedCountry disagree.
-    /// Surfaced in marketplace listings and admin views.
+    /// Country and IpDerivedCountry agree. Needed for every location rule.
     /// </summary>
-    public bool LocationMismatch { get; set; }
+    public bool CountryConfirmed { get; }
 }
 ```
 
@@ -483,7 +482,7 @@ A registered node:
     "region":           "eu-east",
     "zone":             "eu-east-1",
     "ipDerivedCountry": "TR",
-    "locationMismatch": false
+    "countryConfirmed": true
   },
   ...
 }
@@ -606,7 +605,6 @@ what it says:
 | Country exclusion list | `node.locality.country not_in ["RU", "BY"]` |
 | Specific region | `node.locality.region eq "eu-central"` |
 | Specific zone | `node.locality.zone eq "eu-central-1"` |
-| Jurisdictional certainty | `node.locality.locationMismatch eq false` |
 
 A node failing any constraint is excluded from scheduling
 consideration — a categorical reject, not a score penalty.
@@ -683,21 +681,25 @@ Zone (format: <region>-<n>) [eu-east-1]:
 Defaults to `<region>-1`. Operator with multiple nodes increments the
 number for each.
 
-### Server-side mismatch detection
+### Server-side check of the country
 
-The orchestrator records `IpDerivedCountry` from the request's source
-IP (best-effort GeoIP lookup) at registration time. If declared
-`Country` and `IpDerivedCountry` differ:
+At registration and at every heartbeat the orchestrator looks up the country
+of the address that the node really calls from (`ClientAddress()`, never the
+`publicIp` that the node sends). The list is DB-IP's free country list,
+downloaded every month and kept in the database; no node's address is sent to
+anyone. The result is `IpDerivedCountry`.
 
-- `LocationMismatch = true` is set on the node
-- A warning is logged
-- The marketplace UI surfaces a "claimed location differs from network
-  location" indicator on the node card
-- Tenants can decide how much weight to give this signal
+- The country is **confirmed** if the declared one is the same.
+- Only a node with a confirmed country passes a location rule (country, region,
+  zone, jurisdiction tags), "never in" included. This holds for VMs and for
+  their copies.
+- A node without it stays usable for everything else. Its page says why it is
+  not confirmed. Confirmed countries have a check mark.
+- When a node's address changes country, running VMs stay. The rule counts for
+  the next placement, move or rebuild.
 
-This is **not** a rejection — VPNs, CGNAT, leased servers in foreign
-datacenters all produce legitimate mismatches. But tenants paying a
-premium for jurisdiction need to see the signal.
+This is a check, not a proof: a VPN can hide the real place, and an owner behind
+one in another country is not confirmed although the declaration is true.
 
 ---
 
@@ -731,7 +733,7 @@ Resulting node locality:
   "region":           "eu-east",
   "zone":             "eu-east-1",
   "ipDerivedCountry": "TR",
-  "locationMismatch": false
+  "countryConfirmed": true
 }
 ```
 

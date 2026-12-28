@@ -25,6 +25,7 @@ export interface MigrationNode {
   nodeId: string;
   name: string;
   country?: string | null;
+  countryConfirmed?: boolean;
   region?: string | null;
   hourlyRate: number;
   uptimePercentage: number;

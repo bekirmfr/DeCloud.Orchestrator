@@ -40,6 +40,9 @@ const found = (values: (string | null | undefined)[], label: (v: string) => stri
 const placeName = (code: string) =>
   code === "unknown" || code === "default" ? null : code.replace(/^[a-z]{2}\b/, (c) => c.toUpperCase()).replace(/-/g, " ");
 
+/** The server counts where a node is only if its internet address is in the country it declares. */
+const confirmed = (nodes: NodeAdvertisement[]) => nodes.filter((n) => n.countryConfirmed);
+
 const YES_NO: Choice[] = [{ value: true, label: "yes" }, { value: false, label: "no" }];
 const AT_LEAST = ["gte", "lte"];
 const ONE_OF = ["in", "not_in"];
@@ -47,11 +50,11 @@ const INCLUDES = ["contains", "not_contains"];
 
 export const TARGET_NAMES: Record<string, TargetName> = {
   "node.locality.country": { group: "Location", label: "Country", operators: ONE_OF, one: "a country",
-    choices: (nodes) => found(nodes.map((n) => n.country), countryName) },
+    choices: (nodes) => found(confirmed(nodes).map((n) => n.country), countryName) },
   "node.locality.region": { group: "Location", label: "Region", operators: ONE_OF, one: "a region",
-    choices: (nodes) => found(nodes.map((n) => n.region), placeName) },
+    choices: (nodes) => found(confirmed(nodes).map((n) => n.region), placeName) },
   "node.locality.zone": { group: "Location", label: "Zone", operators: ONE_OF, one: "a zone",
-    choices: (nodes) => found(nodes.map((n) => n.zone), placeName) },
+    choices: (nodes) => found(confirmed(nodes).map((n) => n.zone), placeName) },
   "node.locality.jurisdictionTags": { group: "Location", label: "Member of", operators: INCLUDES,
     choices: [
       { value: "EU", label: "European Union" }, { value: "EEA", label: "European Economic Area" },
@@ -60,7 +63,6 @@ export const TARGET_NAMES: Record<string, TargetName> = {
       { value: "AU", label: "African Union" }, { value: "ASEAN", label: "ASEAN" }, { value: "CIS", label: "CIS" },
       { value: "GCC", label: "GCC" }, { value: "Mercosur", label: "Mercosur" }, { value: "USMCA", label: "USMCA" },
     ] },
-  "node.locality.locationMismatch": { group: "Location", label: "Address points to another country", operators: ["eq"], choices: [...YES_NO].reverse() },
   "node.cpu.cores": { group: "Hardware", label: "CPU cores of the node", operators: AT_LEAST, choices: amounts([2, 4, 8, 16, 32, 64], "") },
   "node.cpu.architecture": { group: "Hardware", label: "Processor type", operators: ["eq"],
     choices: [{ value: "x86_64", label: "x86-64 (Intel, AMD)" }, { value: "aarch64", label: "ARM 64-bit" }] },
@@ -91,8 +93,11 @@ const OPERATOR_NAMES: Record<string, string> = {
   starts_with: "starts with", ends_with: "ends with", includes: "contains the text",
 };
 
-/** Older name of node.locality.country, still understood by the server. */
-const isAlias = (target: string) => target === "node.country";
+/**
+ * Not offered, but still understood by the server for stored rules: the older name of
+ * node.locality.country, and a check that every location rule now includes.
+ */
+const isOutdated = (target: string) => target === "node.country" || target === "node.locality.locationMismatch";
 
 export const targetName = (target: string) => TARGET_NAMES[target]?.label ?? target;
 export const operatorName = (operator: string) => OPERATOR_NAMES[operator] ?? operator;
@@ -102,7 +107,7 @@ export function targetGroups(vocab: ConstraintVocabulary | undefined): [string, 
   const groups = new Map<string, string[]>();
   const add = (group: string, target: string) => groups.set(group, [...(groups.get(group) ?? []), target]);
   for (const [t, name] of Object.entries(TARGET_NAMES)) if (vocab?.targets.includes(t)) add(name.group, t);
-  for (const t of vocab?.targets ?? []) if (!TARGET_NAMES[t] && !isAlias(t)) add("Other", t);
+  for (const t of vocab?.targets ?? []) if (!TARGET_NAMES[t] && !isOutdated(t)) add("Other", t);
   return [...groups];
 }
 
@@ -152,7 +157,8 @@ export function describeRejection(reason: string, sent: Constraint[]): string {
   const place = /^Constraint #(\d+) failed/.exec(reason)?.[1];
   if (place === undefined) return reason;
   const constraint = sent[Number(place)];
-  return constraint ? describeConstraint(constraint) : "another processor type"; // added by a migration
+  if (!constraint) return "another processor type"; // added by a migration
+  return describeConstraint(constraint) + (reason.endsWith("country is not confirmed") ? " (country not confirmed)" : "");
 }
 
 /** "Country is one of Germany, France". */

@@ -607,6 +607,10 @@ new Constraint { Target = "node.locality.cuntry", Operator = "in", ... }
 
 ### Target vocabulary
 
+A location target (`node.country`, `node.locality.*`) passes only on a node whose declared
+country is confirmed by its internet address, whatever the operator. See
+`LOCALITY_STANDARDS.md`, "Server-side check of the country".
+
 | Constant | Wire value | Node source | Type |
 |---|---|---|---|
 | `ConstraintTargets.Node.Country` | `node.country` | `Node.Locality.Country` | string (alias) |
@@ -614,7 +618,7 @@ new Constraint { Target = "node.locality.cuntry", Operator = "in", ... }
 | `ConstraintTargets.Node.Locality.Region` | `node.locality.region` | `Node.Locality.Region` | string |
 | `ConstraintTargets.Node.Locality.Zone` | `node.locality.zone` | `Node.Locality.Zone` | string |
 | `ConstraintTargets.Node.Locality.JurisdictionTags` | `node.locality.jurisdictionTags` | `Node.Locality.JurisdictionTags` | string[] |
-| `ConstraintTargets.Node.Locality.LocationMismatch` | `node.locality.locationMismatch` | `Node.Locality.LocationMismatch` | bool |
+| `ConstraintTargets.Node.Locality.LocationMismatch` | `node.locality.locationMismatch` | `Node.Locality.LocationMismatch` | bool (kept for stored rules) |
 | `ConstraintTargets.Node.Architecture` | `node.architecture` | `Node.Architecture` | string |
 | `ConstraintTargets.Node.KvmAvailable` | `node.kvmAvailable` | `Node.HardwareInventory.KvmAvailable` | bool |
 | `ConstraintTargets.Node.GpuModel` | `node.gpuModel` | `Node.HardwareInventory.Gpus[0].Model` | string |
@@ -1103,13 +1107,7 @@ var constraints = new List<Constraint>
         Operator = ConstraintOperators.Gte,
         Value    = 99.0
     },
-    // C3 — jurisdictional certainty (no IP/declared country mismatch)
-    new() {
-        Target   = ConstraintTargets.Node.Locality.LocationMismatch,
-        Operator = ConstraintOperators.Eq,
-        Value    = false
-    },
-    // C4 — region preference as hard requirement
+    // C3 — region preference as hard requirement
     new() {
         Target   = ConstraintTargets.Node.Locality.Region,
         Operator = ConstraintOperators.In,
@@ -1134,7 +1132,6 @@ in `POST /api/vms` is:
       { "target": "node.locality.jurisdictionTags", "operator": "contains",  "value": "EU" },
       { "target": "node.locality.country",          "operator": "not_in",    "value": ["RU", "BY", "CN"] },
       { "target": "node.uptimePercent",             "operator": "gte",       "value": 99.0 },
-      { "target": "node.locality.locationMismatch", "operator": "eq",        "value": false },
       { "target": "node.locality.region",           "operator": "in",        "value": ["eu-central", "eu-west"] }
     ]
   }
@@ -1158,8 +1155,8 @@ in `POST /api/vms` is:
    - C0: `jurisdictionTags contains EU` — drops non-EU nodes.
    - C1: `country not_in [RU, BY, CN]` — drops excluded countries.
    - C2: `uptimePercent gte 99.0` — drops unreliable operators.
-   - C3: `locationMismatch eq false` — drops VPN/leased-foreign nodes.
-   - C4: `region in [eu-central, eu-west]` — restricts to preferred regions.
+   - C0, C1 and C3 also drop nodes whose country is not confirmed.
+   - C3: `region in [eu-central, eu-west]` — restricts to preferred regions.
 
 Eligible survivors are scored (capacity 0.40 + load 0.25 + reputation
 0.20 + locality 0.15 neutral). The node with the highest total score
@@ -1198,11 +1195,6 @@ template.MinimumSpec.Constraints = new()
         Target   = ConstraintTargets.Node.Locality.JurisdictionTags,
         Operator = ConstraintOperators.Contains,
         Value    = "EU"
-    },
-    new() {
-        Target   = ConstraintTargets.Node.Locality.LocationMismatch,
-        Operator = ConstraintOperators.Eq,
-        Value    = false
     },
 };
 ```

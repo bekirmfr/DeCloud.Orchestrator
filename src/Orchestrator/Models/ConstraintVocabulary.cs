@@ -60,9 +60,9 @@ public static class ConstraintTargets
             public const string JurisdictionTags = "node.locality.jurisdictionTags";
 
             /// <summary>
-            /// True when the node's declared country and IP-derived country
-            /// disagree. Use <c>eq false</c> to require jurisdictional
-            /// certainty.
+            /// True when the node's declared country and the country of its
+            /// internet address disagree. Every location rule already asks for
+            /// agreement; this one is kept for rules stored earlier.
             /// </summary>
             public const string LocationMismatch = "node.locality.locationMismatch";
         }

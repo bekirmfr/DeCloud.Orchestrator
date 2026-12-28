@@ -120,6 +120,7 @@ export interface HostNodeSummary {
   id: string;
   name: string;
   country?: string | null;
+  countryConfirmed?: boolean;
   region?: string | null;
 }
 
