@@ -14,7 +14,7 @@ export function ActivityList({ entries, isOwner = true, shown = 10 }: { entries:
     <>
       <ul style={{ listStyle: "none" }}>
         {lines.map((e, i) => (
-          <li key={`${e.timestamp}-${i}`} style={{ borderTop: "1px solid var(--border-subtle)", padding: "8px 0", fontSize: "var(--text-sm)" }}>
+          <li key={`${e.timestamp}-${i}`} style={{ borderTop: i === 0 && e.vmId ? undefined : "1px solid var(--border-subtle)", padding: "8px 0", fontSize: "var(--text-sm)" }}>
             <div style={{ color: COLOR[activityTone(e.level)], overflowWrap: "anywhere" }}>
               {e.vmId && <><Link to={`/vms/${e.vmId}`} style={{ color: "var(--text-accent)" }}>{e.vmName}</Link>{" · "}</>}
               {e.text}

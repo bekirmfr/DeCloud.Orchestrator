@@ -129,9 +129,9 @@ public sealed class TenantJourneyTests
             "the restart counted as a stop");
 
         // The log tells it in order, and the owner's dashboard gets the newest lines.
-        var log = after.GetProperty("messages").EnumerateArray().Select(m => m.GetProperty("text").GetString()).ToList();
+        var log = after.GetProperty("messages").EnumerateArray().Select(m => m.GetProperty("text").GetString()!).ToList();
         Assert.Equal(["The VM was created.", "The VM is running.", "Restarting the VM.", "The VM has restarted."],
-            log.Where(text => text!.StartsWith("The VM ") || text.StartsWith("Restarting")).ToArray());
+            log.Where(text => text.StartsWith("The VM ") || text.StartsWith("Restarting")).ToArray());
         var newest = (await Tenant.ReadAsync(await api.GetAsync("/api/vms/activity?limit=1"), "recent activity")).GetProperty("data")[0];
         Assert.Equal((vmId, "The VM has restarted."), (newest.GetProperty("vmId").GetString(), newest.GetProperty("text").GetString()));
 
