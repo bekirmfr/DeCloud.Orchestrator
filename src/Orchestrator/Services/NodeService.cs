@@ -2858,6 +2858,17 @@ public class NodeService : INodeService
                 var nodeReportsBooting = string.Equals(
                     reported.State, nameof(VmStatus.Provisioning), StringComparison.OrdinalIgnoreCase);
 
+                // The node is still at it, maybe with the download of the operating system on a
+                // slow line. Its command must not count as unanswered.
+                if (nodeReportsBooting && vm.Status == VmStatus.Provisioning && vm.ActiveCommandId is { } creating)
+                {
+                    vm.ActiveCommandIssuedAt = DateTime.UtcNow;
+                    await _dataStore.SaveVmAsync(vm);
+                    if (_dataStore.PendingCommandAcks.TryGetValue(creating, out var waiting))
+                        _dataStore.PendingCommandAcks.TryUpdate(
+                            creating, waiting with { QueuedAt = DateTime.UtcNow }, waiting);
+                }
+
                 if (!isTransitionalStatus && !nodeReportsBooting &&
                     (vm.Status != newStatus || vm.PowerState != newPowerState))
                 {
