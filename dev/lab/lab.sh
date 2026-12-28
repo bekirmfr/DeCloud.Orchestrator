@@ -740,9 +740,12 @@ visit() { # visit <host> <path> [curl options]: prints the answer's body, then i
 }
 status_of() { tail -n 1 <<<"$1"; }
 site_answers() { [ "$(visit "$1" /marker.txt | head -n 1)" = "$2" ]; }
-serve_site() { # serve_site <vm id> <text>: a website on port 80 of a VM on node B
-    in_vm "$NODE_B" "$1" "mkdir -p /srv/site && echo $2 >/srv/site/marker.txt && cd /srv/site &&
-        setsid python3 -m http.server 80 >/dev/null 2>&1 </dev/null & sleep 2" || die "no website in VM $1"
+serve_site() { # serve_site <vm id> <text>: a page of our own on the VM's website (port 80)
+    # The VM's image may bring a web server of its own on port 80: then the page goes into its folder.
+    in_vm "$NODE_B" "$1" "pid=\$(pgrep -f http.server | head -n 1)
+        if [ -n \"\$pid\" ]; then cd \"\$(readlink /proc/\$pid/cwd)\" && echo $2 >marker.txt; exit; fi
+        mkdir -p /srv/site && cd /srv/site && echo $2 >marker.txt &&
+        { setsid python3 -m http.server 80 >/dev/null 2>&1 </dev/null & sleep 2; }" || die "no website in VM $1"
 }
 agent_log_has() { docker exec "$NODE_B" grep -qF "$1" /var/log/decloud/agent.log; }
 
@@ -767,7 +770,7 @@ recipe_security() {
     ( wait_for 300 "https://$host to show the shop" site_answers "$host" lab-shop-home ) || {
         echo "lab: the address answered: $(visit "$host" /marker.txt 2>&1 | head -c 600)" >&2
         echo "lab: the VM itself answers on its node: $(in_vm "$NODE_B" "$shop" 'curl -s -m 5 http://127.0.0.1/marker.txt; ss -ltn | grep -c ":80 "' 2>&1)" >&2
-        echo "lab: node B through the tunnel: $(docker exec "$ORCH" curl -sk -m 8 -o /dev/null -w '%{http_code}' "https://$TIP:5443/api/vms/$shop/proxy/http/80/marker.txt" 2>&1)" >&2
+        echo "lab: node B through the tunnel: $(agent_answers "$TIP" && echo answers)" >&2
         die "https://$host does not show the shop"
     }
 
