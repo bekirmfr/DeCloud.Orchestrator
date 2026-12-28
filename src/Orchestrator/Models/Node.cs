@@ -106,6 +106,21 @@ public class Node
     public ResourceSnapshot AllocatedResources { get; set; } = new();
 
     public ResourceSnapshot ReservedResources { get; set; } = new();
+
+    /// <summary>
+    /// Give back what was held here for a VM. Doing it twice is harmless: the next heartbeat
+    /// works the holds out again from the VMs in Provisioning.
+    /// </summary>
+    public void ReleaseHold(VmSpec spec)
+    {
+        var held = ReservedResources;
+        held.ComputePoints = Math.Max(0, held.ComputePoints - spec.ComputePointCost);
+        held.MemoryBytes = Math.Max(0, held.MemoryBytes - spec.MemoryBytes);
+        held.StorageBytes = Math.Max(0, held.StorageBytes - spec.DiskBytes);
+        if (spec.GpuMode == GpuMode.Proxied && spec.GpuVramBytes > 0)
+            held.GpuVramBytes = Math.Max(0, held.GpuVramBytes - spec.GpuVramBytes.Value);
+    }
+
     /// <summary>
     /// Resource usage computed from heartbeat-reported VMs.
     /// Recomputed every heartbeat cycle from the sum of all active VM specs.

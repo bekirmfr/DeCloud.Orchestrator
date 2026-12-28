@@ -1,6 +1,7 @@
 using DeCloud.Shared.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 using Orchestrator.Models;
 using Orchestrator.Models.Payment;
 using Orchestrator.Persistence;
@@ -24,6 +25,7 @@ public class PaymentController : ControllerBase
     private readonly BooksCheckService _booksCheck;
     private readonly IBalanceService _balanceService;
     private readonly PaymentConfig _paymentConfig;
+    private readonly BillingOptions _billingOptions;
     private readonly ILogger<PaymentController> _logger;
 
     public PaymentController(
@@ -35,6 +37,7 @@ public class PaymentController : ControllerBase
         BooksCheckService booksCheck,
         IBalanceService balanceService,
         PaymentConfig paymentConfig,
+        IOptions<BillingOptions> billingOptions,
         ILogger<PaymentController> logger)
     {
         _dataStore = dataStore;
@@ -45,6 +48,7 @@ public class PaymentController : ControllerBase
         _booksCheck = booksCheck;
         _balanceService = balanceService;
         _paymentConfig = paymentConfig;
+        _billingOptions = billingOptions.Value;
         _logger = logger;
     }
 
@@ -115,6 +119,7 @@ public class PaymentController : ControllerBase
             {
                 Balance = balanceInfo.AvailableBalance,
                 HourlyBurnRate = hourlyBurnRate,
+                MinimumHours = _billingOptions.LowCreditWarning.TotalHours,
                 ConfirmedBalance = balanceInfo.ConfirmedBalance,
                 PendingDeposits = balanceInfo.PendingDeposits,
                 UnpaidUsage = balanceInfo.UnpaidUsage,
@@ -341,6 +346,12 @@ public record BalanceResponse
     /// instead of the host node's, and no knowledge of paused billing).
     /// </summary>
     public decimal HourlyBurnRate { get; init; }
+
+    /// <summary>
+    /// How many hours the credit must last, at the price of everything the user runs,
+    /// before another VM is created (<see cref="Services.CreditLimit"/>).
+    /// </summary>
+    public double MinimumHours { get; init; }
 
     /// <summary>
     /// Confirmed balance from blockchain

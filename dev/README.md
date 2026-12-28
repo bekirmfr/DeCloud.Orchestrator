@@ -99,7 +99,7 @@ run everything; recipes are for working on one area. On GitHub: Actions, *stack-
 | `ops` | buying credits, creating, restarting and deleting a VM, templates, a VM its node lost | 3 min |
 | `copies` | confirmed copies, rebuilding a lost VM | 12 min |
 | `migration` | moving a VM, and its web address, to another node: by itself, on its owner's word, cancelled, with the new node lost | 9 min |
-| `billing` | running time, copies, low credit, stop at zero | 5 min |
+| `billing` | running time, copies, low credit, stop at zero, how much credit a new VM needs | 8 min |
 | `settlement` | payouts on the local chain, and the payout contract's own tests | 4 min |
 
 The scenario tests refuse to run unless the orchestrator is on this machine and the chain is Anvil.

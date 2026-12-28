@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect } from "react";
 import { useParams, useSearchParams, useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import {
-    useTemplate, useImages, useBalance, useDeploy, runwayDays, fundGateBlocks, specFloorErrors, templateFee,
+    useTemplate, useImages, useBalance, useDeploy, creditNeeded, specFloorErrors, templateFee,
     allowedQualityTiers, allowedBandwidthTiers, QUALITY_TIERS, BANDWIDTH_TIERS, GPU_MODES,
     REPLICATION_FACTORS, REPLICATION_VALUES,
     CUSTOMIZE_HINTS, resolveImageId, useConstraintVocabulary, usePlatformVariables,
@@ -11,7 +11,7 @@ import {
 import { ConstraintBuilder, MatchingNodes } from "./ConstraintBuilder";
 import { shouldRevealPassword, type DeployResult, type TemplateSpec, type Constraint } from "./deploySubmit";
 import { DeployTarget } from "./DeployTarget";
-import { BuyCreditsFirst, DeployCost } from "./DeployCost";
+import { DeployCost } from "./DeployCost";
 import { DepositModal } from "../billing/DepositModal";
 import { credits } from "../billing/useBalance";
 import { PasswordReveal } from "./PasswordReveal";
@@ -197,14 +197,9 @@ export function DeployPage() {
 
     const floorErrors = customize ? specFloorErrors(customSpec, template.minimumSpec) : [];
 
-    // Runway and the fund gate run off the SERVER-COMPUTED cost. The template's
-    // own estimatedCostPerHour is frequently unset (platform-general has none),
-    // which is why the page used to say "no hourly cost estimate" for a VM that
-    // does in fact cost money.
-    const costPerHour = price?.hourlyTotal ?? template.estimatedCostPerHour;
     const fee = templateFee(template, userId);
-    const days = runwayDays(balance && balance.balance - fee, costPerHour);
-    const blocked = fundGateBlocks(balance?.balance, costPerHour, fee);
+    const needed = creditNeeded(balance, price, fee);
+    const blocked = !!balance && needed != null && balance.balance < needed;
 
     async function onDeploy() {
         const name = vmName.trim();
@@ -251,254 +246,243 @@ export function DeployPage() {
                 {pinnedNodeId && <DeployTarget api={api} nodeId={pinnedNodeId} />}
             </header>
 
-            {/* Hard fund gate — intercept BEFORE the form (design §: don't let someone
-          configure a deploy they can't pay for). Server also enforces. */}
-            {blocked ? (
-                <Card title="Buy credits to deploy">
-                    <BuyCreditsFirst balance={balance?.balance} costPerHour={costPerHour} fee={fee} onBuy={() => setDepositOpen(true)} />
-                </Card>
-            ) : (
-                <>
-                    <Card title="What you’ll get">
-                        {/* The EFFECTIVE spec — what will actually be deployed — so editing a
+            <Card title="What you’ll get">
+                {/* The EFFECTIVE spec — what will actually be deployed — so editing a
                 Customize field updates this summary and the price together. */}
-                        <p style={{ fontFamily: "var(--font-mono)", fontSize: 13 }}>
-                            <VmSpec cpu={effCpu} memoryGb={effMemGb} diskGb={effDiskGb} />
-                        </p>
-                        <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)", marginTop: 4 }}>
-                            {QUALITY_TIERS[effTier]?.split(" — ")[0] ?? "Standard"} ·{" "}
-                            {BANDWIDTH_TIERS[effBwTier]?.split(" — ")[0] ?? "Unmetered"} bandwidth
-                            {showGpu && effGpuMode !== 0 ? ` · ${GPU_MODES[effGpuMode]?.split(" — ")[0]} GPU` : ""}
-                        </p>
-                        <DeployCost price={price} fee={fee} days={days} />
-                    </Card>
+                <p style={{ fontFamily: "var(--font-mono)", fontSize: 13 }}>
+                    <VmSpec cpu={effCpu} memoryGb={effMemGb} diskGb={effDiskGb} />
+                </p>
+                <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)", marginTop: 4 }}>
+                    {QUALITY_TIERS[effTier]?.split(" — ")[0] ?? "Standard"} ·{" "}
+                    {BANDWIDTH_TIERS[effBwTier]?.split(" — ")[0] ?? "Unmetered"} bandwidth
+                    {showGpu && effGpuMode !== 0 ? ` · ${GPU_MODES[effGpuMode]?.split(" — ")[0]} GPU` : ""}
+                </p>
+                {/* Too little credit is said here and not instead of the form: a smaller VM may fit. */}
+                <DeployCost price={price} fee={fee} balance={balance} needed={needed} onBuy={() => setDepositOpen(true)} />
+            </Card>
 
-                    <Card>
-                        <label className="field">
-                            <span>Name your VM</span>
-                            <input
-                                value={vmName}
-                                onChange={(e) => setVmName(e.target.value)}
-                                placeholder="my-vm"
-                                maxLength={40}
-                            />
-                        </label>
-                        <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-xs)", marginTop: 6 }}>
-                            A unique suffix is appended automatically.
-                        </p>
+            <Card>
+                <label className="field">
+                    <span>Name your VM</span>
+                    <input
+                        value={vmName}
+                        onChange={(e) => setVmName(e.target.value)}
+                        placeholder="my-vm"
+                        maxLength={40}
+                    />
+                </label>
+                <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-xs)", marginTop: 6 }}>
+                    A unique suffix is appended automatically.
+                </p>
 
-                        {userVars.length > 0 && (
-                            <div style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 12 }}>
-                                <strong style={{ fontSize: "var(--text-sm)" }}>Configuration</strong>
-                                {userVars.map((v) => (
-                                    <label key={v.name} className="field">
-                                        <span>{v.name}{v.required ? " *" : ""}</span>
-                                        <input
-                                            value={varValues[v.name] ?? ""}
-                                            onChange={(e) => setVarValues((prev) => ({ ...prev, [v.name]: e.target.value }))}
-                                            placeholder={v.defaultValue || ""}
-                                        />
-                                        {v.description && (
-                                            <span style={{ color: "var(--text-secondary)", fontSize: "var(--text-xs)", lineHeight: 1.4 }}>{v.description}</span>
-                                        )}
-                                    </label>
-                                ))}
-                                {missingRequired.length > 0 && (
-                                    <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-xs)" }}>
-                                        Fill the required fields (*) before deploying.
-                                    </p>
+                {userVars.length > 0 && (
+                    <div style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 12 }}>
+                        <strong style={{ fontSize: "var(--text-sm)" }}>Configuration</strong>
+                        {userVars.map((v) => (
+                            <label key={v.name} className="field">
+                                <span>{v.name}{v.required ? " *" : ""}</span>
+                                <input
+                                    value={varValues[v.name] ?? ""}
+                                    onChange={(e) => setVarValues((prev) => ({ ...prev, [v.name]: e.target.value }))}
+                                    placeholder={v.defaultValue || ""}
+                                />
+                                {v.description && (
+                                    <span style={{ color: "var(--text-secondary)", fontSize: "var(--text-xs)", lineHeight: 1.4 }}>{v.description}</span>
                                 )}
-                            </div>
+                            </label>
+                        ))}
+                        {missingRequired.length > 0 && (
+                            <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-xs)" }}>
+                                Fill the required fields (*) before deploying.
+                            </p>
+                        )}
+                    </div>
+                )}
+
+                {deploy.error && (
+                    <p role="alert" style={{ color: "var(--danger)", fontSize: "var(--text-sm)", marginTop: 12 }}>
+                        {(deploy.error as AppError)?.message ?? "Deployment failed."}
+                    </p>
+                )}
+
+                <div style={{ marginTop: "var(--space-4)" }}>
+                    <button
+                        className="btn-ghost"
+                        onClick={toggleCustomize}
+                        aria-expanded={customize}
+                        style={{ fontSize: "var(--text-sm)" }}
+                    >
+                        {customize ? "Use recommended settings" : "Customize resources"}
+                    </button>
+                </div>
+
+                {customize && (
+                    <div style={{ marginTop: "var(--space-4)", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))", gap: "var(--space-3)", alignItems: "start" }}>
+                        <label className="field">
+                            <span>CPU cores</span>
+                            <input type="number" min={1} max={32} value={effCpu}
+                                onChange={(e) => setCpu(Number(e.target.value))} />
+                            <Hint>{CUSTOMIZE_HINTS.cpu}</Hint>
+                        </label>
+                        <label className="field">
+                            <span>Memory (GB)</span>
+                            <input type="number" min={1} max={128} value={effMemGb}
+                                onChange={(e) => setMemGb(Number(e.target.value))} />
+                            <Hint>{CUSTOMIZE_HINTS.memory}</Hint>
+                        </label>
+                        <label className="field">
+                            <span>Disk (GB)</span>
+                            <input type="number" min={10} max={2000} value={effDiskGb}
+                                onChange={(e) => setDiskGb(Number(e.target.value))} />
+                            <Hint>{CUSTOMIZE_HINTS.disk}</Hint>
+                        </label>
+
+                        <label className="field">
+                            <span>Durability</span>
+                            <select value={effReplication} onChange={(e) => setReplication(Number(e.target.value))}>
+                                {REPLICATION_VALUES.map((r) => (
+                                    <option key={r} value={r}>{REPLICATION_FACTORS[r]}</option>
+                                ))}
+                            </select>
+                            <Hint>{CUSTOMIZE_HINTS.replication}</Hint>
+                        </label>
+
+                        <label className="field">
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                Operating system
+                                {rec?.imageId && (
+                                    <span title="Set by the template — this can't be changed" style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: "var(--text-xs)", fontWeight: "var(--fw-medium)", color: "var(--text-tertiary)" }}>
+                                        🔒 Locked
+                                    </span>
+                                )}
+                            </span>
+                            {rec?.imageId ? (
+                                <>
+                                    {/* Template pins the OS (its cloud-init is OS-specific, and
+                                      * resolveImageId makes the pinned image win) — a disabled
+                                      * select keeps it visually consistent with the other fields
+                                      * while conveying it can't be changed. */}
+                                    <select disabled value={rec.imageId}>
+                                        <option value={rec.imageId}>{images.data?.find((im) => im.id === rec?.imageId)?.name ?? rec?.imageId ?? ""}</option>
+                                    </select>
+                                    <Hint>Set by this template — its setup is specific to this OS.</Hint>
+                                </>
+                            ) : (
+                                <>
+                                    <select value={osImage} onChange={(e) => setOsImage(e.target.value)}>
+                                        <option value="">Recommended default</option>
+                                        {(images.data ?? []).map((im) => (
+                                            <option key={im.id} value={im.id}>
+                                                {im.name || `${im.osName ?? ""} ${im.version ?? ""}`.trim() || im.id}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    <Hint>{CUSTOMIZE_HINTS.os}</Hint>
+                                </>
+                            )}
+                        </label>
+
+                        <label className="field">
+                            <span>Performance tier</span>
+                            <select value={effTier} onChange={(e) => setTier(Number(e.target.value))}>
+                                {qualityOptions.map((t) => (
+                                    <option key={t} value={t}>{QUALITY_TIERS[t]}</option>
+                                ))}
+                            </select>
+                            <Hint>{CUSTOMIZE_HINTS.tier}</Hint>
+                        </label>
+
+                        <label className="field">
+                            <span>Bandwidth</span>
+                            <select value={effBwTier} onChange={(e) => setBwTier(Number(e.target.value))}>
+                                {bandwidthOptions.map((t) => (
+                                    <option key={t} value={t}>{BANDWIDTH_TIERS[t]}</option>
+                                ))}
+                            </select>
+                            <Hint>{CUSTOMIZE_HINTS.bandwidth}</Hint>
+                        </label>
+
+                        {showGpu && (
+                            <>
+                                <label className="field">
+                                    <span>GPU</span>
+                                    <select value={effGpuMode} onChange={(e) => setGpuMode(Number(e.target.value))}>
+                                        {[0, 1, 2].map((m) => (
+                                            <option key={m} value={m}>{GPU_MODES[m]}</option>
+                                        ))}
+                                    </select>
+                                    <Hint>{CUSTOMIZE_HINTS.gpu}</Hint>
+                                </label>
+                                {effGpuMode !== 0 && (
+                                    <label className="field">
+                                        {/* Passthrough dedicates the whole GPU, so VRAM is only a
+                    scheduling/billing estimate; Proxied enforces it as a quota. */}
+                                        <span>
+                                            {effGpuMode === 1 ? "Min. VRAM (GB) — estimate only" : "VRAM (GB)"}
+                                        </span>
+                                        <input type="number" min={1} max={80} value={effGpuVramGb}
+                                            onChange={(e) => setGpuVramGb(Number(e.target.value))} />
+                                    </label>
+                                )}
+                            </>
                         )}
 
-                        {deploy.error && (
-                            <p role="alert" style={{ color: "var(--danger)", fontSize: "var(--text-sm)", marginTop: 12 }}>
-                                {(deploy.error as AppError)?.message ?? "Deployment failed."}
+                        <div style={{ gridColumn: "1 / -1" }}>
+                            <ConstraintBuilder
+                                vocab={vocab.data}
+                                nodes={onlineNodes}
+                                locked={lockedConstraints}
+                                value={userConstraints}
+                                onChange={setUserConstraints}
+                            >
+                                {/* A chosen node is checked on its own at deploy, so a count of
+                                  * all nodes would say nothing about it. */}
+                                {!pinnedNodeId && <MatchingNodes api={api} constraints={allConstraints} qualityTier={effTier} />}
+                            </ConstraintBuilder>
+                        </div>
+
+                        {template.minimumSpec && (
+                            <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-xs)", gridColumn: "1 / -1" }}>
+                                Minimum for this template: {cores(template.minimumSpec.virtualCpuCores ?? 1)} ·{" "}
+                                {gbOf(template.minimumSpec.memoryBytes)} GB RAM · {gbOf(template.minimumSpec.diskBytes)} GB disk
                             </p>
                         )}
 
-                        <div style={{ marginTop: "var(--space-4)" }}>
-                            <button
-                                className="btn-ghost"
-                                onClick={toggleCustomize}
-                                aria-expanded={customize}
-                                style={{ fontSize: "var(--text-sm)" }}
-                            >
-                                {customize ? "Use recommended settings" : "Customize resources"}
-                            </button>
-                        </div>
-
-                        {customize && (
-                            <div style={{ marginTop: "var(--space-4)", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))", gap: "var(--space-3)", alignItems: "start" }}>
-                                <label className="field">
-                                    <span>CPU cores</span>
-                                    <input type="number" min={1} max={32} value={effCpu}
-                                        onChange={(e) => setCpu(Number(e.target.value))} />
-                                    <Hint>{CUSTOMIZE_HINTS.cpu}</Hint>
-                                </label>
-                                <label className="field">
-                                    <span>Memory (GB)</span>
-                                    <input type="number" min={1} max={128} value={effMemGb}
-                                        onChange={(e) => setMemGb(Number(e.target.value))} />
-                                    <Hint>{CUSTOMIZE_HINTS.memory}</Hint>
-                                </label>
-                                <label className="field">
-                                    <span>Disk (GB)</span>
-                                    <input type="number" min={10} max={2000} value={effDiskGb}
-                                        onChange={(e) => setDiskGb(Number(e.target.value))} />
-                                    <Hint>{CUSTOMIZE_HINTS.disk}</Hint>
-                                </label>
-
-                                <label className="field">
-                                    <span>Durability</span>
-                                    <select value={effReplication} onChange={(e) => setReplication(Number(e.target.value))}>
-                                        {REPLICATION_VALUES.map((r) => (
-                                            <option key={r} value={r}>{REPLICATION_FACTORS[r]}</option>
-                                        ))}
-                                    </select>
-                                    <Hint>{CUSTOMIZE_HINTS.replication}</Hint>
-                                </label>
-
-                                <label className="field">
-                                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                                        Operating system
-                                        {rec?.imageId && (
-                                            <span title="Set by the template — this can't be changed" style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: "var(--text-xs)", fontWeight: "var(--fw-medium)", color: "var(--text-tertiary)" }}>
-                                                🔒 Locked
-                                            </span>
-                                        )}
-                                    </span>
-                                    {rec?.imageId ? (
-                                        <>
-                                            {/* Template pins the OS (its cloud-init is OS-specific, and
-                                              * resolveImageId makes the pinned image win) — a disabled
-                                              * select keeps it visually consistent with the other fields
-                                              * while conveying it can't be changed. */}
-                                            <select disabled value={rec.imageId}>
-                                                <option value={rec.imageId}>{images.data?.find((im) => im.id === rec?.imageId)?.name ?? rec?.imageId ?? ""}</option>
-                                            </select>
-                                            <Hint>Set by this template — its setup is specific to this OS.</Hint>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <select value={osImage} onChange={(e) => setOsImage(e.target.value)}>
-                                                <option value="">Recommended default</option>
-                                                {(images.data ?? []).map((im) => (
-                                                    <option key={im.id} value={im.id}>
-                                                        {im.name || `${im.osName ?? ""} ${im.version ?? ""}`.trim() || im.id}
-                                                    </option>
-                                                ))}
-                                            </select>
-                                            <Hint>{CUSTOMIZE_HINTS.os}</Hint>
-                                        </>
-                                    )}
-                                </label>
-
-                                <label className="field">
-                                    <span>Performance tier</span>
-                                    <select value={effTier} onChange={(e) => setTier(Number(e.target.value))}>
-                                        {qualityOptions.map((t) => (
-                                            <option key={t} value={t}>{QUALITY_TIERS[t]}</option>
-                                        ))}
-                                    </select>
-                                    <Hint>{CUSTOMIZE_HINTS.tier}</Hint>
-                                </label>
-
-                                <label className="field">
-                                    <span>Bandwidth</span>
-                                    <select value={effBwTier} onChange={(e) => setBwTier(Number(e.target.value))}>
-                                        {bandwidthOptions.map((t) => (
-                                            <option key={t} value={t}>{BANDWIDTH_TIERS[t]}</option>
-                                        ))}
-                                    </select>
-                                    <Hint>{CUSTOMIZE_HINTS.bandwidth}</Hint>
-                                </label>
-
-                                {showGpu && (
-                                    <>
-                                        <label className="field">
-                                            <span>GPU</span>
-                                            <select value={effGpuMode} onChange={(e) => setGpuMode(Number(e.target.value))}>
-                                                {[0, 1, 2].map((m) => (
-                                                    <option key={m} value={m}>{GPU_MODES[m]}</option>
-                                                ))}
-                                            </select>
-                                            <Hint>{CUSTOMIZE_HINTS.gpu}</Hint>
-                                        </label>
-                                        {effGpuMode !== 0 && (
-                                            <label className="field">
-                                                {/* Passthrough dedicates the whole GPU, so VRAM is only a
-                            scheduling/billing estimate; Proxied enforces it as a quota. */}
-                                                <span>
-                                                    {effGpuMode === 1 ? "Min. VRAM (GB) — estimate only" : "VRAM (GB)"}
-                                                </span>
-                                                <input type="number" min={1} max={80} value={effGpuVramGb}
-                                                    onChange={(e) => setGpuVramGb(Number(e.target.value))} />
-                                            </label>
-                                        )}
-                                    </>
-                                )}
-
-                                <div style={{ gridColumn: "1 / -1" }}>
-                                    <ConstraintBuilder
-                                        vocab={vocab.data}
-                                        nodes={onlineNodes}
-                                        locked={lockedConstraints}
-                                        value={userConstraints}
-                                        onChange={setUserConstraints}
-                                    >
-                                        {/* A chosen node is checked on its own at deploy, so a count of
-                                          * all nodes would say nothing about it. */}
-                                        {!pinnedNodeId && <MatchingNodes api={api} constraints={allConstraints} qualityTier={effTier} />}
-                                    </ConstraintBuilder>
-                                </div>
-
-                                {template.minimumSpec && (
-                                    <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-xs)", gridColumn: "1 / -1" }}>
-                                        Minimum for this template: {cores(template.minimumSpec.virtualCpuCores ?? 1)} ·{" "}
-                                        {gbOf(template.minimumSpec.memoryBytes)} GB RAM · {gbOf(template.minimumSpec.diskBytes)} GB disk
-                                    </p>
-                                )}
-
-                                {price && (
-                                    <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: "var(--space-3)", gridColumn: "1 / -1" }}>
-                                        <Row k="CPU" v={`${credits(price.cpuCost.toFixed(4))}/hr`} />
-                                        <Row k="Memory" v={`${credits(price.memoryCost.toFixed(4))}/hr`} />
-                                        <Row k="Storage" v={`${credits(price.storageCost.toFixed(4))}/hr`} />
-                                        <Row k="Bandwidth" v={`${credits(price.bandwidthCost.toFixed(4))}/hr`} />
-                                        {price.gpuCost > 0 && <Row k="GPU" v={`${credits(price.gpuCost.toFixed(4))}/hr`} />}
-                                        {price.replicationCost > 0 && <Row k="Replication" v={`${credits(price.replicationCost.toFixed(4))}/hr`} />}
-                                        <Row k="Total" v={`${credits(price.hourlyTotal.toFixed(4))}/hr`} />
-                                    </div>
-                                )}
-
-                                {floorErrors.map((err) => (
-                                    <p key={err} role="alert" style={{ color: "var(--danger)", fontSize: "var(--text-sm)", gridColumn: "1 / -1" }}>{err}</p>
-                                ))}
+                        {price && (
+                            <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: "var(--space-3)", gridColumn: "1 / -1" }}>
+                                <Row k="CPU" v={`${credits(price.cpuCost.toFixed(4))}/hr`} />
+                                <Row k="Memory" v={`${credits(price.memoryCost.toFixed(4))}/hr`} />
+                                <Row k="Storage" v={`${credits(price.storageCost.toFixed(4))}/hr`} />
+                                <Row k="Bandwidth" v={`${credits(price.bandwidthCost.toFixed(4))}/hr`} />
+                                {price.gpuCost > 0 && <Row k="GPU" v={`${credits(price.gpuCost.toFixed(4))}/hr`} />}
+                                {price.replicationCost > 0 && <Row k="Replication" v={`${credits(price.replicationCost.toFixed(4))}/hr`} />}
+                                <Row k="Total" v={`${credits(price.hourlyTotal.toFixed(4))}/hr`} />
                             </div>
                         )}
 
-                        <div style={{ display: "flex", gap: 8, marginTop: "var(--space-4)" }}>
-                            <button
-                                className="btn-primary"
-                                onClick={onDeploy}
-                                disabled={!vmName.trim() || deploy.isPending || floorErrors.length > 0 || missingRequired.length > 0}
-                            >
-                                {deploy.isPending
-                                    ? "Deploying…"
-                                    : customize
-                                        ? "Deploy with these settings"
-                                        : "Deploy with recommended settings"}
-                            </button>
-                        </div>
-                        {/* TODO (later): template Variables (user-facing env vars). Needs the
-                platform-vs-user variable discriminator grounded first. */}
-                    </Card>
-                </>
-            )}
+                        {floorErrors.map((err) => (
+                            <p key={err} role="alert" style={{ color: "var(--danger)", fontSize: "var(--text-sm)", gridColumn: "1 / -1" }}>{err}</p>
+                        ))}
+                    </div>
+                )}
 
-            {/* Outside the gate: the gate goes away once the balance arrives, and the
-                deposit confirmation must not vanish with it. */}
+                <div style={{ display: "flex", gap: 8, marginTop: "var(--space-4)" }}>
+                    <button
+                        className="btn-primary"
+                        onClick={onDeploy}
+                        disabled={blocked || !vmName.trim() || deploy.isPending || floorErrors.length > 0 || missingRequired.length > 0}
+                    >
+                        {deploy.isPending
+                            ? "Deploying…"
+                            : customize
+                                ? "Deploy with these settings"
+                                : "Deploy with recommended settings"}
+                    </button>
+                </div>
+                {/* TODO (later): template Variables (user-facing env vars). Needs the
+                platform-vs-user variable discriminator grounded first. */}
+            </Card>
+
             {depositOpen && <DepositModal onClose={() => setDepositOpen(false)} />}
 
             {revealed && (

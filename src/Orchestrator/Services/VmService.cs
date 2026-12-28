@@ -34,7 +34,7 @@ public class VmService : IVmService
     private readonly ICloudInitRenderer _cloudInitRenderer;
     private readonly ITosService _tosService;
     private readonly IWalletBlocklistService _blocklistService;
-    private readonly IBalanceService _balanceService;
+    private readonly CreditLimit _creditLimit;
     private readonly ILogger<VmService> _logger;
     private readonly IServiceProvider _serviceProvider;
 
@@ -54,7 +54,7 @@ public class VmService : IVmService
     ICloudInitRenderer cloudInitRenderer,
     ITosService tosService,
     IWalletBlocklistService blocklistService,
-    IBalanceService balanceService,
+    CreditLimit creditLimit,
     ILogger<VmService> logger,
     IServiceProvider serviceProvider)
     {
@@ -73,7 +73,7 @@ public class VmService : IVmService
         _cloudInitRenderer = cloudInitRenderer;
         _tosService = tosService;
         _blocklistService = blocklistService;
-        _balanceService = balanceService;
+        _creditLimit = creditLimit;
         _logger = logger;
         _serviceProvider = serviceProvider;
     }
@@ -145,34 +145,6 @@ public class VmService : IVmService
             return new CreateVmResponse(string.Empty, VmStatus.Pending,
                 "You must accept the current Terms of Service before deploying.",
                 "TOS_NOT_ACCEPTED");
-        }
-
-        // ── Credit gate (tenant VMs only) ────────────────────────────────────────────
-        // A VM is paid for from credits bought in advance. The web app checks this
-        // too, but only the server can refuse a direct API call. The price is known
-        // once a node is chosen, so this asks only for some credit; billing stops
-        // the VM when it is used up. If the credit cannot be read this throws and
-        // nothing is created.
-        if (!isSystemVm && await _balanceService.GetAvailableBalanceAsync(userId) <= 0m)
-        {
-            return new CreateVmResponse(string.Empty, VmStatus.Pending,
-                "You have no credit. Buy credits to deploy a VM.", "INSUFFICIENT_BALANCE");
-        }
-
-        // Check quotas
-        if (user != null && !isSystemVm)
-        {
-            if (user.Quotas.CurrentVms >= user.Quotas.MaxVms)
-            {
-                return new CreateVmResponse(string.Empty, VmStatus.Pending,
-                    "VM quota exceeded", "QUOTA_EXCEEDED");
-            }
-
-            if (user.Quotas.CurrentVirtualCpuCores + request.Spec.VirtualCpuCores > user.Quotas.MaxVirtualCpuCores)
-            {
-                return new CreateVmResponse(string.Empty, VmStatus.Pending,
-                    "CPU quota exceeded", "QUOTA_EXCEEDED");
-            }
         }
 
         // Generate memorable password
@@ -419,21 +391,23 @@ public class VmService : IVmService
             }
         }
 
-        // A VM exists only once a node has room for it. If none has, this throws with
-        // the reason: nothing is stored and nothing counts toward the user's quota.
+        // A VM exists only once a node has room for it, and its price depends on that node.
+        // If none has room, this throws with the reason and nothing is stored.
         var selectedNode = await ReserveNodeAsync(vm, targetNodeId);
-
-        // Save to DataStore with persistence
-        await _dataStore.SaveVmAsync(vm);
-
-        // Update user quotas
-        if (!isSystemVm && user != null)
+        var stored = false;
+        try
         {
-            user.Quotas.CurrentVms++;
-            user.Quotas.CurrentVirtualCpuCores += request.Spec.VirtualCpuCores;
-            user.Quotas.CurrentMemoryBytes += request.Spec.MemoryBytes;
-            user.Quotas.CurrentStorageBytes += request.Spec.DiskBytes;
-            await _dataStore.SaveUserAsync(user);
+            await AssignToNodeAsync(vm, selectedNode);
+            if (isSystemVm)
+                await _dataStore.SaveVmAsync(vm);
+            else if (await _creditLimit.StartAsync(
+                         vm, vm.BillingInfo.HourlyRateCrypto, () => _dataStore.SaveVmAsync(vm)) is { } refusal)
+                return new CreateVmResponse(string.Empty, VmStatus.Pending, refusal, "INSUFFICIENT_BALANCE");
+            stored = true;
+        }
+        finally
+        {
+            if (!stored) await _schedulingService.ReleaseNodeAsync(vm.Spec, selectedNode.Id);
         }
 
         _logger.LogInformation("VM queued for scheduling: {VmId} ({Name}) for user {UserId}",
@@ -455,7 +429,20 @@ public class VmService : IVmService
             }
         });
 
-        await ProvisionVmAsync(vm, selectedNode, password);
+        try
+        {
+            await ProvisionVmAsync(vm, selectedNode, password);
+        }
+        catch when (vm.ActiveCommandId == null)
+        {
+            // No node will ever report this VM, so nothing else would end it: it would keep
+            // its room on the node and count as one that runs.
+            vm.Status = VmStatus.Error;
+            vm.PushMessage("The VM could not be prepared. Delete it and try again.", VmMessageLevel.Error);
+            await _dataStore.SaveVmAsync(vm);
+            await _schedulingService.ReleaseNodeAsync(vm.Spec, selectedNode.Id);
+            throw;
+        }
 
         return new CreateVmResponse(
             vm.Id,
@@ -965,9 +952,9 @@ public class VmService : IVmService
     }
 
     /// <summary>
-    /// Assigns the VM to the node that holds its resources and sends the create command.
+    /// Assigns the VM to the node that holds its resources, and sets its price there.
     /// </summary>
-    private async Task ProvisionVmAsync(VirtualMachine vm, Node selectedNode, string? password)
+    private async Task AssignToNodeAsync(VirtualMachine vm, Node selectedNode)
     {
         var config = await _configService.GetConfigAsync();
 
@@ -995,7 +982,7 @@ public class VmService : IVmService
         // source of truth for the VM cost formula. Replication is charged for
         // what is confirmed to be stored, so nothing yet for a new VM;
         // BillingService updates that part as the amount changes.
-        // `config` (fetched above for compute-point sizing) also carries the tier
+        // `config` also carries the tier
         // PriceMultiplier — the same value TierCapability advertises. Billing used
         // to hardcode its own copy, which is how the two drifted apart.
         var hourlyRate = HourlyRateCalculator.Calculate(
@@ -1003,7 +990,13 @@ public class VmService : IVmService
             vm.CurrentManifestBlockCount ?? 0);
         vm.BillingInfo.HourlyRateCrypto = hourlyRate.Total;
         vm.BillingInfo.HourlyRateSplit = hourlyRate.ToCostSplit();
+    }
 
+    /// <summary>
+    /// Sends the create command for a VM to the node that it is assigned to.
+    /// </summary>
+    private async Task ProvisionVmAsync(VirtualMachine vm, Node selectedNode, string? password)
+    {
         // Track VM hosting in node reputation
         var reputationService = _serviceProvider.GetService<INodeReputationService>();
         if (reputationService != null)

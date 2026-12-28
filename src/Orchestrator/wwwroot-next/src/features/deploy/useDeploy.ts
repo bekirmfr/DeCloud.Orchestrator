@@ -11,6 +11,7 @@ import {
   type Constraint, type ConstraintVocabulary, type SchedulingPreview,
 } from "./deploySubmit";
 import { cores } from "../vms/VmSpec";
+import type { BalanceResponse } from "../billing/useBalance";
 import { enumNum } from "../templates/templateForm";
 
 export function useTemplate(api: Api, slugOrId: string) {
@@ -88,15 +89,20 @@ export function templateFee(
 }
 
 /**
- * Must the user buy credits before deploying this? The SERVER is the authority
- * (INSUFFICIENT_BALANCE); this is a UX pre-check. It blocks when the balance
- * doesn't cover the one-time fee, or leaves nothing to run the VM on.
+ * The credits needed before this can be deployed: enough for the hours the server asks
+ * for, at the price of everything the user runs with this VM included, plus the one-time
+ * fee. The server decides (CreditLimit, INSUFFICIENT_BALANCE), at the price of the node
+ * it chose; this only says it before the click. Undefined while something isn't known.
  */
-export function fundGateBlocks(balance: number | undefined, costPerHour: number | undefined, fee = 0): boolean {
-  if (balance == null) return false;              // unknown balance → don't false-block
-  if (balance < fee) return true;
-  if (!costPerHour || costPerHour <= 0) return false; // free/unknown → no gate
-  return balance <= fee;                          // has a cost but nothing left for it → gate
+export function creditNeeded(
+  balance: Pick<BalanceResponse, "hourlyBurnRate" | "minimumHours"> | undefined,
+  price: Pick<PriceCalculation, "hourlyTotal" | "replicationCost"> | undefined,
+  fee = 0,
+): number | undefined {
+  if (!balance || !price) return undefined;
+  // Copies are charged once they are stored, so they are not in a new VM's price yet.
+  const perHour = balance.hourlyBurnRate + price.hourlyTotal - price.replicationCost;
+  return perHour * balance.minimumHours + fee;
 }
 
 /**

@@ -131,7 +131,7 @@ export function SettingsPage() {
       <section style={card}>
         <span style={sectionLabel}>Account</span>
         <Link to="/profile" style={{ ...rowLink, borderTop: "none" }}>
-          <span>Profile &amp; quotas</span>
+          <span>Profile</span>
           <span style={muted}>View →</span>
         </Link>
         <Link to="/settings/ssh-keys" style={rowLink}>

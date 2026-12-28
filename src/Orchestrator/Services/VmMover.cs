@@ -68,6 +68,7 @@ public sealed class VmMover : BackgroundService
     private readonly IVmLifecycleManager _lifecycle;
     private readonly IVmNotificationService _notifications;
     private readonly VmRebuilder _rebuilder;
+    private readonly CreditLimit _creditLimit;
     private readonly HttpClient _http;
     private readonly MoveOptions _options;
     private readonly ILogger<VmMover> _logger;
@@ -86,7 +87,7 @@ public sealed class VmMover : BackgroundService
 
     public VmMover(
         DataStore dataStore, IVmSchedulingService scheduling, IVmService vms, IVmLifecycleManager lifecycle,
-        IVmNotificationService notifications, VmRebuilder rebuilder, IHttpClientFactory http,
+        IVmNotificationService notifications, VmRebuilder rebuilder, CreditLimit creditLimit, IHttpClientFactory http,
         IOptions<MoveOptions> options, ILogger<VmMover> logger)
     {
         _dataStore = dataStore;
@@ -95,6 +96,7 @@ public sealed class VmMover : BackgroundService
         _lifecycle = lifecycle;
         _notifications = notifications;
         _rebuilder = rebuilder;
+        _creditLimit = creditLimit;
         _http = http.CreateClient();
         _options = options.Value;
         _logger = logger;
@@ -136,9 +138,9 @@ public sealed class VmMover : BackgroundService
     }
 
     /// <param name="nodeId">Null: the best node that the rules allow.</param>
-    /// <param name="available">The owner's credit; null if it doesn't matter.</param>
+    /// <param name="byOwner">Whether the owner asks for it: then their credit must allow a higher price.</param>
     public async Task StartAsync(
-        string vmId, List<Constraint>? constraints, string? nodeId, bool waitForOwner, decimal? available, CancellationToken ct)
+        string vmId, List<Constraint>? constraints, string? nodeId, bool waitForOwner, bool byOwner, CancellationToken ct)
     {
         await _oneAtATime.WaitAsync(ct);
         try
@@ -165,25 +167,33 @@ public sealed class VmMover : BackgroundService
                     : "No other node fits this VM and these rules now.");
             if (chosen.RejectionReason != null)
                 throw new MoveRefusedException("NODE_REJECTED", $"This node can't take the VM: {chosen.RejectionReason}");
-            if (available < chosen.HourlyRate)
-                throw new MoveRefusedException("INSUFFICIENT_BALANCE",
-                    $"Your credit must cover at least one hour of this VM on the new node ({chosen.HourlyRate:0.####} credits).");
-            var (reserved, rejection) = await _scheduling.ReserveNodeForVmAsync(
-                SpecForMove(vm, constraints, source), chosen.Node.Id, ct: ct);
-            if (reserved == null)
-                throw new MoveRefusedException("NODE_REJECTED", $"This node can't take the VM: {rejection}");
 
-            vm.Move = new VmMove
+            // Somewhere that costs no more, a VM may always go.
+            if (!byOwner || chosen.HourlyRate <= vm.BillingInfo.HourlyRateCrypto)
+                await BeginAsync();
+            else if (await _creditLimit.StartAsync(vm, chosen.HourlyRate, BeginAsync, ct) is { } refusal)
+                throw new MoveRefusedException("INSUFFICIENT_BALANCE", refusal);
+
+            async Task BeginAsync()
             {
-                SourceNodeId = source.Id,
-                TargetNodeId = chosen.Node.Id,
-                TargetNodeName = chosen.Node.Name,
-                Constraints = constraints is { Count: > 0 } ? constraints : null,
-                WaitForOwner = waitForOwner,
-            };
-            _seen.Remove(vm.Id);
-            await SaveAsync(vm, $"Moving to node {chosen.Node.Name}. The VM keeps running while its disk is copied.");
-            _logger.LogInformation("VM {VmId} moves from node {Source} to {Target}", vm.Id, source.Id, chosen.Node.Id);
+                var (reserved, rejection) = await _scheduling.ReserveNodeForVmAsync(
+                    SpecForMove(vm, constraints, source), chosen.Node.Id, ct: ct);
+                if (reserved == null)
+                    throw new MoveRefusedException("NODE_REJECTED", $"This node can't take the VM: {rejection}");
+
+                vm.Move = new VmMove
+                {
+                    SourceNodeId = source.Id,
+                    TargetNodeId = chosen.Node.Id,
+                    TargetNodeName = chosen.Node.Name,
+                    HourlyRate = chosen.HourlyRate,
+                    Constraints = constraints is { Count: > 0 } ? constraints : null,
+                    WaitForOwner = waitForOwner,
+                };
+                _seen.Remove(vm.Id);
+                await SaveAsync(vm, $"Moving to node {chosen.Node.Name}. The VM keeps running while its disk is copied.");
+                _logger.LogInformation("VM {VmId} moves from node {Source} to {Target}", vm.Id, source.Id, chosen.Node.Id);
+            }
         }
         finally
         {
@@ -263,7 +273,7 @@ public sealed class VmMover : BackgroundService
         if (await _dataStore.GetVmAsync(vmId) is not { Status: VmStatus.Running, Move: null, ComplianceHold: false } vm) return;
         try
         {
-            await StartAsync(vmId, vm.Spec.Constraints, nodeId: null, waitForOwner: false, available: null, ct);
+            await StartAsync(vmId, vm.Spec.Constraints, nodeId: null, waitForOwner: false, byOwner: false, ct);
             _logger.LogInformation("VM {VmId} is moved, its node breaks its rules: {Reason}", vmId, vm.NonComplianceReason);
         }
         catch (MoveRefusedException ex)

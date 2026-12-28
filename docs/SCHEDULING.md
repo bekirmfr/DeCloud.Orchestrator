@@ -81,7 +81,7 @@ POST /api/vms  (no targetNodeId)
   → VmsController.Create
   → VmService.CreateVmAsync
       STEP 1: validate spec.Constraints (ValidateSet)
-      STEP 2: name pipeline, quota check, password gen
+      STEP 2: name pipeline, password gen
       STEP 3: ReserveNodeAsync
                 → _schedulingService.ReserveNodeForVmAsync(spec)
                     ← one placement at a time: choosing the node and holding
@@ -95,9 +95,15 @@ POST /api/vms  (no targetNodeId)
                           → score if eligible
                       → sort by total score, pick highest
                     → add the VM to node.ReservedResources
-                → no node: throws with the reason. Nothing is stored and
-                  nothing counts toward the user's quota
-      STEP 4: persist VM, count it toward the quota, ProvisionVmAsync
+                → no node: throws with the reason. Nothing is stored
+      STEP 4: AssignToNodeAsync: the VM's price on that node
+      STEP 5: CreditLimit.StartAsync, one VM of an owner at a time
+                → the credit must last 24 hours (Billing:LowCreditWarning) for
+                  everything the owner runs, plus template fees not charged yet.
+                  This is the only limit on what a customer runs
+                → too little: ReleaseNodeAsync gives the room back. Nothing is stored
+                → enough: persist VM
+      STEP 6: ProvisionVmAsync
 ```
 
 ### Path B — Marketplace-targeted deployment

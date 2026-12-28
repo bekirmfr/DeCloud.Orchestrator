@@ -54,7 +54,6 @@ public class UserController : ControllerBase
             user.Status,
             user.CreatedAt,
             user.LastLoginAt,
-            user.Quotas,
             user.SshKeys.Select(k => new SshKeySummary(k.Id, k.Name, k.Fingerprint, k.CreatedAt)).ToList(),
             user.ApiKeys.Select(k => new ApiKeySummary(k.Id, k.Name, k.KeyPrefix, k.Scopes, k.CreatedAt, k.ExpiresAt, k.LastUsedAt)).ToList(),
             vms.Count,
@@ -204,23 +203,6 @@ public class UserController : ControllerBase
 
         return Ok(ApiResponse<bool>.Ok(true));
     }
-
-    /// <summary>
-    /// Get user's quotas and usage
-    /// </summary>
-    [HttpGet("me/quotas")]
-    public async Task<ActionResult<ApiResponse<UserQuotas>>> GetQuotas()
-    {
-        var userId = GetUserId();
-        var user = await _userService.GetUserByIdAsync(userId);
-
-        if (user == null)
-        {
-            return NotFound(ApiResponse<UserQuotas>.Fail("NOT_FOUND", "User not found"));
-        }
-
-        return Ok(ApiResponse<UserQuotas>.Ok(user.Quotas));
-    }
 }
 
 // Response DTOs
@@ -232,7 +214,6 @@ public record UserProfileResponse(
     UserStatus Status,
     DateTime CreatedAt,
     DateTime LastLoginAt,
-    UserQuotas Quotas,
     List<SshKeySummary> SshKeys,
     List<ApiKeySummary> ApiKeys,
     int TotalVms,

@@ -49,6 +49,10 @@ public static class SimNodes
         Assert.Contains("1", await DockerAsync("exec", "decloud-dev-mongo-1", "mongosh", "--quiet", "decloud_dev", "--eval",
             $"db.vms.updateOne({{_id: '{vmId}'}}, {{$set: {{NonCompliantSince: new Date(), NonComplianceReason: 'scenario test'}}}}).modifiedCount"));
 
+    /// <summary>What the node proves itself with to the orchestrator.</summary>
+    public static async Task<string> TokenAsync(string container) =>
+        (await DockerAsync("exec", container, "sed", "-n", "s/^API_KEY=//p", "/etc/decloud/credentials"))!.Trim();
+
     /// <summary>What the node wrote to its log.</summary>
     public static async Task<string> LogAsync(string container) => (await DockerAsync("logs", container))!;
 

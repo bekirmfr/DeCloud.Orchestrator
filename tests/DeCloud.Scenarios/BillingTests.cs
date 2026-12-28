@@ -119,15 +119,16 @@ public sealed class BillingTests
     [Fact]
     public async Task A_vm_is_warned_about_when_credit_gets_low_stopped_at_zero_and_starts_again_after_buying_credits()
     {
-        // Credit for about a minute of this VM. The stack warns when less than an hour
-        // is left (Billing__LowCreditWarning in dev/compose.yml), so at the first charge.
-        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 0.0005m);
+        // Credit for about two and a half minutes of this VM. The stack warns when less than two
+        // are left (Billing__LowCreditWarning in dev/compose.yml), and needs as much to create it.
+        const decimal credit = 0.0019m;
+        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, credit);
         var vmId = await tenant.CreateVmAsync(cpuCores: 4, memoryGb: 4);
         await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
 
         // The warning: the VM still runs.
         DateTime? warnedAt = null;
-        await Stack.Eventually("the low credit warning", TimeSpan.FromMinutes(1), async () =>
+        await Stack.Eventually("the low credit warning", TimeSpan.FromMinutes(2), async () =>
         {
             var vm = (await tenant.GetVmAsync(vmId)).GetProperty("vm");
             warnedAt = BillingTime(vm, "lowCreditWarnedAt");
@@ -144,7 +145,7 @@ public sealed class BillingTests
         Assert.True(stopAt > warnedAt, "stopped without a warning first");
         var left = await tenant.GetBalanceAsync();
         Assert.InRange(left, 0m, 0.0002m); // less than one more charge
-        Assert.Equal(0.0005m - left, (await tenant.GetUsageAsync(vmId)).Sum(u => u.GetProperty("cost").GetDecimal()));
+        Assert.Equal(credit - left, (await tenant.GetUsageAsync(vmId)).Sum(u => u.GetProperty("cost").GetDecimal()));
 
         // Auto-resume looks every 30 s for VMs that should be running: not this one.
         await Task.Delay(TimeSpan.FromSeconds(45));

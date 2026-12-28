@@ -27,6 +27,9 @@ public class VmMove
     public string TargetNodeId { get; set; } = string.Empty;
     public string TargetNodeName { get; set; } = string.Empty;
 
+    /// <summary>What the VM will cost per hour there, for <see cref="Services.CreditLimit"/>.</summary>
+    public decimal HourlyRate { get; set; }
+
     /// <summary>The placement rules that apply once the VM runs on the new node.</summary>
     public List<Constraint>? Constraints { get; set; }
 

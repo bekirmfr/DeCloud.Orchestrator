@@ -29,6 +29,8 @@ export interface BalanceResponse {
   totalBalance: number;
   /** Sum of HourlyRateCrypto across Running, non-paused VMs (server-computed). */
   hourlyBurnRate: number;
+  /** How many hours the credit must last, for all VMs together, to deploy another one. */
+  minimumHours: number;
   /** What earnings are paid out in, and what credits are bought with. */
   tokenSymbol: string;
   pendingDepositsList?: PendingDeposit[];

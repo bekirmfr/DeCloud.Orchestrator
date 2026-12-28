@@ -518,9 +518,6 @@ public class VmLifecycleManager : IVmLifecycleManager
         // Free reserved resources from node
         await FreeNodeResourcesAsync(vm);
 
-        // Update user quotas
-        await FreeUserQuotasAsync(vm);
-
         // Track successful completion in node reputation
         await IncrementNodeCompletionsAsync(vm);
 
@@ -641,22 +638,9 @@ public class VmLifecycleManager : IVmLifecycleManager
             return;
         }
 
-        // Don't charge the author for deploying their own templates
-        if (vm.OwnerId == template.AuthorId)
-        {
-            _logger.LogInformation(
-                "Skipping template fee for VM {VmId} — author is deploying their own template",
-                vm.Id);
-            return;
-        }
-
-        // Check if we already settled this fee (prevent double-charge on VM restart)
-        var feeLabel = $"template_fee_settled:{template.Id}";
-        if (vm.Labels.ContainsKey(feeLabel))
-        {
-            _logger.LogDebug("Template fee already settled for VM {VmId}", vm.Id);
-            return;
-        }
+        // Nothing for the author's own VMs, and nothing twice (this runs at every start).
+        var fee = template.FeeDue(vm);
+        if (fee <= 0m) return;
 
         try
         {
@@ -672,12 +656,12 @@ public class VmLifecycleManager : IVmLifecycleManager
                 userId: vm.OwnerId,
                 vmId: vm.Id,
                 authorWallet: template.AuthorRevenueWallet,
-                amount: template.TemplatePrice);
+                amount: fee);
 
             if (success)
             {
                 // Mark as settled to prevent double-charge
-                vm.Labels[feeLabel] = DateTime.UtcNow.ToString("O");
+                vm.Labels[template.FeeSettledLabel] = DateTime.UtcNow.ToString("O");
                 await _dataStore.SaveVmAsync(vm);
 
                 _logger.LogInformation(
@@ -826,15 +810,7 @@ public class VmLifecycleManager : IVmLifecycleManager
         if (node == null) return;
 
         var prevPoints = node.ReservedResources.ComputePoints;
-        node.ReservedResources.ComputePoints = Math.Max(0,
-            node.ReservedResources.ComputePoints - vm.Spec.ComputePointCost);
-        node.ReservedResources.MemoryBytes = Math.Max(0,
-            node.ReservedResources.MemoryBytes - vm.Spec.MemoryBytes);
-        node.ReservedResources.StorageBytes = Math.Max(0,
-            node.ReservedResources.StorageBytes - vm.Spec.DiskBytes);
-        if (vm.Spec.GpuMode == GpuMode.Proxied && vm.Spec.GpuVramBytes > 0)
-            node.ReservedResources.GpuVramBytes = Math.Max(0,
-                node.ReservedResources.GpuVramBytes - vm.Spec.GpuVramBytes.Value);
+        node.ReleaseHold(vm.Spec);
 
         await _dataStore.SaveNodeAsync(node);
 
@@ -872,15 +848,7 @@ public class VmLifecycleManager : IVmLifecycleManager
             return;
         }
 
-        node.ReservedResources.ComputePoints = Math.Max(0,
-            node.ReservedResources.ComputePoints - vm.Spec.ComputePointCost);
-        node.ReservedResources.MemoryBytes = Math.Max(0,
-            node.ReservedResources.MemoryBytes - vm.Spec.MemoryBytes);
-        node.ReservedResources.StorageBytes = Math.Max(0,
-            node.ReservedResources.StorageBytes - vm.Spec.DiskBytes);
-        if (vm.Spec.GpuMode == GpuMode.Proxied && vm.Spec.GpuVramBytes > 0)
-            node.ReservedResources.GpuVramBytes = Math.Max(0,
-                node.ReservedResources.GpuVramBytes - vm.Spec.GpuVramBytes.Value);
+        node.ReleaseHold(vm.Spec);
 
         await _dataStore.SaveNodeAsync(node);
 
@@ -891,28 +859,6 @@ public class VmLifecycleManager : IVmLifecycleManager
             vm.Spec.ComputePointCost,
             vm.Spec.MemoryBytes / (1024 * 1024),
             vm.Spec.DiskBytes / (1024 * 1024 * 1024));
-    }
-
-    private async Task FreeUserQuotasAsync(VirtualMachine vm)
-    {
-        if (string.IsNullOrEmpty(vm.OwnerId)) return;
-
-        if (_dataStore.Users.TryGetValue(vm.OwnerId, out var user))
-        {
-            user.Quotas.CurrentVms = Math.Max(0, user.Quotas.CurrentVms - 1);
-            user.Quotas.CurrentVirtualCpuCores = Math.Max(0,
-                user.Quotas.CurrentVirtualCpuCores - vm.Spec.VirtualCpuCores);
-            user.Quotas.CurrentMemoryBytes = Math.Max(0,
-                user.Quotas.CurrentMemoryBytes - vm.Spec.MemoryBytes);
-            user.Quotas.CurrentStorageBytes = Math.Max(0,
-                user.Quotas.CurrentStorageBytes - vm.Spec.DiskBytes);
-
-            await _dataStore.SaveUserAsync(user);
-
-            _logger.LogInformation(
-                "Updated quotas for user {UserId}: VMs={VMs}/{MaxVMs}",
-                user.Id, user.Quotas.CurrentVms, user.Quotas.MaxVms);
-        }
     }
 
     private async Task IncrementNodeCompletionsAsync(VirtualMachine vm)

@@ -23,6 +23,8 @@ public sealed class BillingOptions
     /// <summary>
     /// The owner of a running VM is warned once when their credit lasts less
     /// than this at the current usage. At zero the VM is stopped; its disk stays.
+    /// Also how long the credit must last before a VM is created or started, or
+    /// moved to a node that costs more (<see cref="Services.CreditLimit"/>).
     /// </summary>
     public TimeSpan LowCreditWarning { get; set; } = TimeSpan.FromHours(24);
 

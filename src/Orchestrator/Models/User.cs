@@ -1,8 +1,11 @@
+using MongoDB.Bson.Serialization.Attributes;
+
 namespace Orchestrator.Models;
 
 /// <summary>
 /// User/tenant in the system
 /// </summary>
+[BsonIgnoreExtraElements] // stored ones may still have fields of an earlier release
 public class User
 {
     /// <summary>
@@ -36,9 +39,6 @@ public class User
     // API Keys
     public List<ApiKey> ApiKeys { get; set; } = new();
 
-    // Quotas
-    public UserQuotas Quotas { get; set; } = new();
-
     // Preferences
     public Dictionary<string, string> Preferences { get; set; } = new();
 }
@@ -62,19 +62,6 @@ public class ApiKey
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? ExpiresAt { get; set; }
     public DateTime? LastUsedAt { get; set; }
-}
-
-public class UserQuotas
-{
-    public int MaxVms { get; set; } = 5;
-    public int MaxVirtualCpuCores { get; set; } = 16;
-    public long MaxMemoryBytes { get; set; } = 32L * 1024L * 1024L * 1024L; // 32 GB
-    public long MaxStorageBytes { get; set; } = 500L * 1024L * 1024L * 1024L; // 500 GB
-
-    public int CurrentVms { get; set; }
-    public int CurrentVirtualCpuCores { get; set; }
-    public long CurrentMemoryBytes { get; set; }
-    public long CurrentStorageBytes { get; set; }
 }
 
 public enum UserStatus

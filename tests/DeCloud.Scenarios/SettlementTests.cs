@@ -74,6 +74,14 @@ public sealed class SettlementTests
         await author.AcceptTosAsync();
         var templateId = await PublishTemplateAsync(author, price);
 
+        // The fee alone is not enough: the VM must be able to run too.
+        using (var poor = (await Tenant.ReadyWithCreditsAsync(_stack, price)).Api())
+        {
+            var refused = await poor.PostAsJsonAsync($"/api/marketplace/templates/{templateId}/deploy", new { vmName = "scenario-poor" });
+            Assert.Equal(System.Net.HttpStatusCode.BadRequest, refused.StatusCode);
+            Assert.Contains("one-time template fee", await refused.Content.ReadAsStringAsync());
+        }
+
         var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
         using var api = tenant.Api();
         var deployed = await Tenant.ReadAsync(

@@ -2,11 +2,11 @@ using DeCloud.Shared.Enums;
 using DeCloud.Shared.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Orchestrator.Services.Balance;
 using Orchestrator.Interfaces;
 using Orchestrator.Interfaces.VmScheduling;
 using Orchestrator.Models;
 using Orchestrator.Persistence;
+using Orchestrator.Services;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -23,7 +23,7 @@ public class VmsController : ControllerBase
     private readonly IConstraintEvaluator _constraintEvaluator;
     private readonly IVmSchedulingService _schedulingService;
     private readonly DataStore _dataStore;
-    private readonly IBalanceService _balanceService;
+    private readonly CreditLimit _creditLimit;
     private readonly HttpClient _httpClient;
     private readonly ILogger<VmsController> _logger;
 
@@ -33,7 +33,7 @@ public class VmsController : ControllerBase
         IConstraintEvaluator constraintEvaluator,
         IVmSchedulingService schedulingService,
         DataStore dataStore,
-        IBalanceService balanceService,
+        CreditLimit creditLimit,
         HttpClient httpClient,
         ILogger<VmsController> logger)
     {
@@ -42,7 +42,7 @@ public class VmsController : ControllerBase
         _constraintEvaluator = constraintEvaluator;
         _schedulingService = schedulingService;
         _dataStore = dataStore;
-        _balanceService = balanceService;
+        _creditLimit = creditLimit;
         _httpClient = httpClient;
         _logger = logger;
     }
@@ -68,7 +68,7 @@ public class VmsController : ControllerBase
 
             if (string.IsNullOrEmpty(response.VmId))
             {
-                // Propagate the specific code (e.g. TOS_NOT_ACCEPTED, QUOTA_EXCEEDED)
+                // Propagate the specific code (e.g. TOS_NOT_ACCEPTED, INSUFFICIENT_BALANCE)
                 // rather than a generic one, so callers can detect the cause.
                 return BadRequest(ApiResponse<CreateVmResponse>.Fail(
                     response.Error ?? "CREATE_ERROR", response.Message));
@@ -204,16 +204,14 @@ public class VmsController : ControllerBase
             return BadRequest(ApiResponse<bool>.Fail("INVALID_ACTION", "This VM is already restarting."));
         }
 
-        // Billing resumes at the same amount (BillingService).
-        if (request.Action == VmAction.Start &&
-            await _balanceService.GetAvailableBalanceAsync(vm.OwnerId!) < vm.BillingInfo.HourlyRateCrypto)
-        {
-            return BadRequest(ApiResponse<bool>.Fail(
-                "INSUFFICIENT_BALANCE",
-                $"Your credit must cover at least one hour of this VM ({vm.BillingInfo.HourlyRateCrypto:0.####} credits). Buy credits to start it."));
-        }
+        var success = false;
+        async Task PerformAsync() => success = await _vmService.PerformVmActionAsync(vmId, request.Action, userId);
 
-        var success = await _vmService.PerformVmActionAsync(vmId, request.Action, userId);
+        if (request.Action != VmAction.Start || string.IsNullOrEmpty(vm.OwnerId))
+            await PerformAsync();
+        else if (await _creditLimit.StartAsync(vm, vm.BillingInfo.HourlyRateCrypto, PerformAsync) is { } refusal)
+            return BadRequest(ApiResponse<bool>.Fail("INSUFFICIENT_BALANCE", refusal));
+
         if (!success)
         {
             return BadRequest(ApiResponse<bool>.Fail("ACTION_FAILED", "Failed to perform action"));

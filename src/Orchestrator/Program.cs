@@ -183,6 +183,7 @@ builder.Services.AddSingleton<IBlockStoreService, BlockStoreService>();
 builder.Services.AddSingleton<CopyConfirmations>();
 builder.Services.AddSingleton<VmRebuilder>();
 builder.Services.AddOptions<MoveOptions>().BindConfiguration("Move");
+builder.Services.AddSingleton<CreditLimit>();
 builder.Services.AddSingleton<VmMover>();
 builder.Services.AddSingleton<IWireGuardManager, WireGuardManager>();
 builder.Services.AddSingleton<HttpClient>();
