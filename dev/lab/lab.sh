@@ -296,7 +296,7 @@ blockstore_vm() {
 
 # --- The recipes. Each starts from a fresh, ready lab (cmd_up) and may leave it
 # broken: a recipe is free to lose a node for good.
-RECIPES=(isolation network lost-node migration)
+RECIPES=(isolation network lost-node migration system-vm-update)
 
 # customer_vm <name> <copies>: a VM on node B, running; its id in VM.
 customer_vm() {
@@ -565,6 +565,115 @@ recipe_migration() {
     [ "$(in_vm "$NODE_A" "$vm" "$SAME_FILES")" = "$files" ] || die "files of VM $vm changed in the failed migration"
 
     say "$(head -n 1 <<<"$files") files are the same"
+}
+
+# --- System VM updates. A version is the template in the orchestrator's database,
+# so the lab makes one by changing that. "good" is the original in a higher revision.
+# new_version <role> <mongosh update that breaks it, or nothing>
+new_version() {
+    docker exec "$MONGO" mongosh --quiet decloud_dev --eval "
+        const good = db.lab_good_versions, all = db.vmTemplates, slug = 'system-$1';
+        const now = all.findOne({Slug: slug});
+        if (!good.findOne({Slug: slug})) good.insertOne(now);
+        const next = good.findOne({Slug: slug});
+        next.Revision = NumberInt(now.Revision + 1);
+        all.replaceOne({_id: now._id}, next);
+        const broken = ${2:-null};
+        if (broken) all.updateOne({_id: now._id}, {\$set: broken});" >/dev/null || die "no new version of the $1 VM was made"
+}
+# Its address stays the same in the list, so the id tells which VM it is.
+system_vm() { # system_vm <node container> <Relay|Dht|BlockStore>
+    docker exec "$1" curl -fsS -m 5 http://127.0.0.1:5100/api/vms \
+        | jq -er --arg r "$2" '[.[] | select(.spec.role == $r) | .vmId][0]'
+}
+update_waits() { # update_waits <node container> <role name>
+    docker exec "$1" curl -fsS -m 5 http://127.0.0.1:5100/api/dashboard/obligations \
+        | jq -e --arg r "$2" 'any(.obligations[]; .roleName == $r and .updateWaiting)' >/dev/null
+}
+offered() { # offered <node container> <role name>: the node has the newest version of the role
+    local want; want="$(docker exec "$MONGO" mongosh --quiet decloud_dev --eval \
+        "print(db.vmTemplates.findOne({Slug: 'system-${2,,}'}).Revision)")"
+    docker exec "$1" grep -q "System template \[${2,,}\] r$want updated" /var/log/decloud/agent.log
+}
+update_system_vms() { docker exec "$1" /usr/local/bin/decloud system-vms update; }
+blocks_are_there() { # blocks_are_there <node container> <vm id>
+    manifest "$2" 'm.ConfirmedChunkMap.map(c => c[1]).join("\n")' | sort -u \
+        | docker exec -i "$1" python3 -c "$(cat "$HERE/check-blocks.py")" "$(blockstore_vm "$1")"
+}
+
+# System VMs change their version only when the operator says so, during
+# maintenance, and a bad version ends with the old VM at work again.
+recipe_system_vm_update() {
+    say "Update: a VM on node B, behind node A's relay, with its copy on node A"
+    new_tenant
+    local vm; customer_vm lab-customer-vm 1; vm="$VM"
+    wait_for 900 "VM $vm to finish its first boot" vm_settled "$NODE_B" "$vm"
+    wait_for 300 "the orchestrator to know the VM's address" vm_has_address "$vm"
+    api POST "/api/vms/$vm/direct-access/ports" '{"vmPort":22,"label":"ssh"}' >/dev/null || die "no custom port was opened"
+    wait_for 600 "the VM's SSH server on its custom port" port_answers "$vm"
+    wait_for 3600 "a full copy on node A" confirmed_from "$vm" 1
+    local c; for c in "$NODE_A" "$NODE_B"; do
+        docker cp -q "$ROOT/DeCloud.NodeAgent/cli/decloud" "$c:/usr/local/bin/decloud"
+        docker exec "$c" chmod 755 /usr/local/bin/decloud
+    done
+    local relay dht store; relay="$(system_vm "$NODE_A" Relay)"; dht="$(system_vm "$NODE_A" Dht)"; store="$(system_vm "$NODE_A" BlockStore)"
+
+    say "Update: a new version waits, and the node refuses it while it takes VMs"
+    new_version dht
+    new_version blockstore "{'ExposedPorts.0.Port': NumberInt(5999)}"  # never passes its checks
+    wait_for 300 "node A to be offered the new versions" offered "$NODE_A" BlockStore
+    wait_for 120 "node A to show that the DHT has an update" update_waits "$NODE_A" Dht
+    if update_system_vms "$NODE_A"; then die "node A updated its system VMs while it was logged in"; fi
+    [ "$(system_vm "$NODE_A" Dht)" = "$dht" ] || die "the DHT VM was replaced without the operator"
+
+    sign_in; say "Update: a store that fails its checks gives way to the old one, with every block"
+    docker exec "$NODE_A" /usr/local/bin/decloud logout || die "node A could not log out"
+    if update_system_vms "$NODE_A"; then die "a store that fails its checks counted as updated"; fi
+    [ "$(system_vm "$NODE_A" Dht)" != "$dht" ] || die "the DHT VM was not updated"
+    [ "$(system_vm "$NODE_A" BlockStore)" = "$store" ] || die "the old store is not back"
+    wait_for 300 "the old store to have every block" blocks_are_there "$NODE_A" "$vm"
+
+    sign_in; say "Update: the store is updated; a relay whose program never starts leaves the old one alone"
+    new_version blockstore
+    new_version relay "{CloudInitTemplate: '#cloud-config\n'}"
+    wait_for 300 "node A to be offered the store" offered "$NODE_A" BlockStore
+    wait_for 300 "node A to be offered the relay" offered "$NODE_A" Relay
+    if update_system_vms "$NODE_A"; then die "a relay that never started counted as updated"; fi
+    [ "$(system_vm "$NODE_A" BlockStore)" != "$store" ] || die "the store was not updated"
+    [ "$(system_vm "$NODE_A" Relay)" = "$relay" ] || die "the old relay is gone"
+    blocks_are_there "$NODE_A" "$vm" || die "the updated store lacks blocks"
+    port_answers "$vm" || die "the VM behind the old relay does not answer"
+
+    sign_in; say "Update: the relay is updated, and what is behind it comes back"
+    new_version relay
+    wait_for 300 "node A to be offered the relay" offered "$NODE_A" Relay
+    # Every second, from outside: does the customer's port answer?
+    local gap="$RUN_DIR/lab-relay-gap"; : >"$gap"
+    ( while [ -e "$gap" ]; do port_answers "$vm" && echo up >>"$gap" || echo "down $(date +%s)" >>"$gap"; sleep 1; done ) &
+    local watch=$!
+    update_system_vms "$NODE_A" || die "the relay was not updated"
+    [ "$(system_vm "$NODE_A" Relay)" != "$relay" ] || die "the relay was not replaced"
+    wait_for 300 "the customer's port to answer through the new relay" port_answers "$vm"
+    sleep 5
+    say "The customer's port was away for about $(awk '/^down/ {if (!f) f=$2; l=$2} END {print f ? l - f + 1 : 0}' "$gap") seconds"
+    rm -f "$gap"; wait "$watch" || true
+    wait_for 300 "node B's tunnel to the new relay" b_uses 198.51.100.21
+    wait_for 300 "the orchestrator to reach node B again" orchestrator_reaches_b
+    docker exec "$NODE_A" /usr/local/bin/decloud login || die "node A could not log in again"
+
+    # Node B's store and DHT VMs are off for a moment, with the customer's VM next to them.
+    sign_in; say "Update: a customer's VM can't get the keys while node B's system VMs change"
+    in_vm "$NODE_B" "$vm" "nohup sh -c 'while true; do for r in dht blockstore relay; do
+        curl -s -o /dev/null -m 5 -w \"%{http_code}\n\" http://192.168.122.1:5100/api/obligations/\$r/state; done; sleep 0.2
+        done' >/root/keys 2>/dev/null </dev/null &" || die "the customer's VM did not start asking"
+    dht="$(system_vm "$NODE_B" Dht)"; store="$(system_vm "$NODE_B" BlockStore)"
+    docker exec "$NODE_B" /usr/local/bin/decloud logout || die "node B could not log out"
+    update_system_vms "$NODE_B" || die "node B's system VMs were not updated"
+    [ "$(system_vm "$NODE_B" Dht)" != "$dht" ] && [ "$(system_vm "$NODE_B" BlockStore)" != "$store" ] \
+        || die "node B kept an old system VM"
+    local answers; answers="$(in_vm "$NODE_B" "$vm" 'sort /root/keys | uniq -c')"
+    grep -q ' 403$' <<<"$answers" || die "the customer's VM was never refused, so it proves nothing: $answers"
+    if grep -q ' 2..$' <<<"$answers"; then die "the customer's VM got a system VM's keys: $answers"; fi
 }
 
 cmd_up() {
