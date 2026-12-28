@@ -49,6 +49,7 @@ export function useUserRealtime(userId: string) {
       // The event carries only the status. Reload the rest: whether the VM is being
       // recovered, and which node it runs on after a rebuild.
       qc.invalidateQueries({ queryKey: ["vms"] });
+      qc.invalidateQueries({ queryKey: ["vm-activity"] });
 
       // A status change also moves the money: a VM starting or stopping changes
       // the burn rate, so the runway figure is now stale.

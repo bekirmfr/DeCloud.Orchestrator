@@ -222,8 +222,10 @@ public class VmLifecycleManager : IVmLifecycleManager
         }
         else
         {
-            // No message text — just record the state change silently
+            // The status says it all, so there is no text to show beside it. The log gets a line.
             vm.StatusMessage = null;
+            if (newStatus is VmStatus.Running or VmStatus.Stopped)
+                vm.LogMessage(newStatus == VmStatus.Running ? "The VM is running." : "The VM is off.", source: "lifecycle");
         }
 
         // Update power state and timestamps based on target status

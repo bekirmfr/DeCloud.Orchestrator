@@ -1,7 +1,8 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import type { Api } from "../../api/client";
 import { vmActionOrdinal } from "./vmStatus";
 import type { VmMove } from "./migration";
+import type { VmLogEntry } from "./vmActivity";
 import type { Constraint } from "../deploy/deploySubmit";
 import type { VmStatus, VmPowerState, VmAction } from "./vmStatus";
 
@@ -38,6 +39,7 @@ export interface VmSummary {
   unpaidStopAt?: string | null; // when it will be stopped because the balance ran out
   isRecovering?: boolean;       // down, and going to be rebuilt from its copy
   move?: VmMove | null;         // set while it is migrated to another node
+  isRestarting?: boolean;       // running, but its restart isn't finished yet
 }
 
 export interface PagedResult<T> {
@@ -87,6 +89,7 @@ export interface VmCopyProgress {
 
 export interface VmDetail {
   id: string;
+  ownerId?: string | null;
   name: string;
   status: VmStatus | number;
   powerState: VmPowerState | number;
@@ -105,6 +108,8 @@ export interface VmDetail {
   stoppedAt?: string | null;
   billingInfo?: { unpaidStopAt?: string | null; hourlyRateCrypto?: number } | null;
   move?: VmMove | null;                      // set while it is migrated to another node
+  isRestarting?: boolean;
+  messages?: VmLogEntry[] | null;            // its log, oldest first
   copyProgress?: VmCopyProgress | null;
   lastLazysyncAt?: string | null;            // when a full copy was last found
   currentManifestBlockCount?: number | null; // blocks of that copy; null = there is none
@@ -129,13 +134,19 @@ export function useVm(api: Api, id: string) {
     queryFn: () => api<VmDetailResponse>(`/api/vms/${id}`),
     enabled: !!id,
     // The copies are counted every few minutes, and no event announces the result. A
-    // migration does announce its steps; this is for when the live connection is down.
+    // migration and a restart do announce their steps; this is for when the live connection is down.
     refetchInterval: (query) => {
       const vm = query.state.data?.vm;
-      return vm?.move ? 10_000 : vm?.spec.replicationFactor ? 60_000 : false;
+      return vm?.move || vm?.isRestarting ? 10_000 : vm?.spec.replicationFactor ? 60_000 : false;
     },
   });
 }
+
+/** After a change to a VM's ports or domains: reload them, and the VM, whose log has a new line. */
+export const reloadVm = (qc: QueryClient, vmId: string, changed: QueryKey) => Promise.all([
+  qc.invalidateQueries({ queryKey: changed }),
+  qc.invalidateQueries({ queryKey: ["vm", vmId] }),
+]);
 
 // Live metrics. GROUNDED: VmMetrics (SignalR-pushed AND persisted as vm.LatestMetrics,
 // exposed at GET /api/vms/{id}/metrics → ApiResponse<VmMetrics>, 404 NO_METRICS if none).

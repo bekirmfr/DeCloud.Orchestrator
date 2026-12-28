@@ -118,12 +118,27 @@ public sealed class TenantJourneyTests
             (onNode = await OnNodeAsync(vmId)).GetProperty("startedAt").GetDateTime() > booted
             && onNode.GetProperty("status").GetInt32() == (int)VmStatus.Running);
 
-        // Started once, never stopped: a stop would have paused its billing and taken its web address away.
-        var after = (await tenant.GetVmAsync(vmId)).GetProperty("vm");
+        // The page says "Restarting" until the node has seen the VM boot, then when it started.
+        // Never stopped: a stop would have paused its billing and taken its web address away.
+        JsonElement after = default;
+        await Stack.Eventually("the restart to be finished", VmTimeout, async () =>
+            !(after = (await tenant.GetVmAsync(vmId)).GetProperty("vm")).GetProperty("isRestarting").GetBoolean());
         Assert.Equal((int)VmStatus.Running, after.GetProperty("status").GetInt32());
-        Assert.Equal(before.GetProperty("startedAt").GetDateTime(), after.GetProperty("startedAt").GetDateTime());
+        Assert.True(after.GetProperty("startedAt").GetDateTime() > before.GetProperty("startedAt").GetDateTime(), "the start time is old");
         Assert.False(after.TryGetProperty("stoppedAt", out var stopped) && stopped.ValueKind != JsonValueKind.Null,
             "the restart counted as a stop");
+
+        // The log tells it in order, and the owner's dashboard gets the newest lines.
+        var log = after.GetProperty("messages").EnumerateArray().Select(m => m.GetProperty("text").GetString()).ToList();
+        Assert.Equal(["The VM was created.", "The VM is running.", "Restarting the VM.", "The VM has restarted."],
+            log.Where(text => text!.StartsWith("The VM ") || text.StartsWith("Restarting")).ToArray());
+        var newest = (await Tenant.ReadAsync(await api.GetAsync("/api/vms/activity?limit=1"), "recent activity")).GetProperty("data")[0];
+        Assert.Equal((vmId, "The VM has restarted."), (newest.GetProperty("vmId").GetString(), newest.GetProperty("text").GetString()));
+
+        // Nobody else sees it.
+        var other = await Tenant.ReadyWithCreditsAsync(_stack, 1m);
+        using var otherApi = other.Api();
+        Assert.Equal(0, (await Tenant.ReadAsync(await otherApi.GetAsync("/api/vms/activity"), "recent activity")).GetProperty("data").GetArrayLength());
         await tenant.DeleteVmAsync(vmId);
     }
 

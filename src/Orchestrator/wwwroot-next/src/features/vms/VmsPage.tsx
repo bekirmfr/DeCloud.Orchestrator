@@ -21,7 +21,7 @@ const TONE_STYLE: Record<BadgeTone, { bg: string; fg: string }> = {
   error:        { bg: "var(--danger-soft)",  fg: "var(--danger)" },
 };
 
-function StatusBadge({ vm }: { vm: Pick<VmSummary, "status" | "isRecovering" | "move"> }) {
+function StatusBadge({ vm }: { vm: Pick<VmSummary, "status" | "isRecovering" | "move" | "isRestarting"> }) {
   const { label, tone } = vmBadge(vm);
   const s = TONE_STYLE[tone];
   return (

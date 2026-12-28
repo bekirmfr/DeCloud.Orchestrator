@@ -25,6 +25,24 @@ public static class VirtualMachineExtensions
         VmMessageLevel level = VmMessageLevel.Info,
         string source = "orchestrator")
     {
+        vm.LogMessage(text, level, source);
+
+        // Keep StatusMessage in sync — callers that read it directly still work.
+        vm.StatusMessage = text;
+    }
+
+    /// <summary>
+    /// Records a message in the VM's log without making it the text under its status.
+    /// Its owner reads the log, so write for them and never put a secret in it.
+    /// <paramref name="source"/> says who did it: "user" is the owner, "compliance" and
+    /// "admin" an administrator, anything else the platform.
+    /// </summary>
+    public static void LogMessage(
+        this VirtualMachine vm,
+        string text,
+        VmMessageLevel level = VmMessageLevel.Info,
+        string source = "orchestrator")
+    {
         vm.Messages.Add(new VmMessage
         {
             Timestamp = DateTime.UtcNow,
@@ -35,9 +53,20 @@ public static class VirtualMachineExtensions
 
         if (vm.Messages.Count > MessageCap)
             vm.Messages.RemoveAt(0);
+    }
 
-        // Keep StatusMessage in sync — callers that read it directly still work.
-        vm.StatusMessage = text;
+    /// <summary>
+    /// Gives up on the command the VM's node never answered. A restart shows on the VM's
+    /// page until it is answered, so its owner is told how it ended.
+    /// </summary>
+    public static void ExpireActiveCommand(this VirtualMachine vm)
+    {
+        if (vm.IsRestarting)
+            vm.PushMessage("The VM's node didn't say whether the VM restarted.", VmMessageLevel.Warning, "command");
+
+        vm.ActiveCommandId = null;
+        vm.ActiveCommandType = null;
+        vm.ActiveCommandIssuedAt = null;
     }
 
     /// <summary>

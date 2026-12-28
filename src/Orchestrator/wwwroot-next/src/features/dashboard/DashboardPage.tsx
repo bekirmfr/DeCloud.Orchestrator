@@ -2,6 +2,8 @@ import { Link } from "react-router-dom";
 import type { ReactNode } from "react";
 import { useAuth } from "../../auth/AuthProvider";
 import { useVms } from "../vms/useVms";
+import { ActivityList } from "../vms/ActivityList";
+import { useRecentActivity } from "../vms/vmActivity";
 import { normalizeStatus, unpaidStopTime, type BadgeTone } from "../vms/vmStatus";
 import { vmBadge, isSwitchingOver } from "../vms/migration";
 import { credits, useBalance, runwayDays, formatRunway, LOW_RUNWAY_DAYS } from "../billing/useBalance";
@@ -48,6 +50,7 @@ export function DashboardPage() {
     useUserRealtime(address);
 
     const { data: vms, isLoading, error } = useVms(api, 1);
+    const { data: activity } = useRecentActivity(api);
     const { data: balance } = useBalance(api);
     const { data: nodes } = useMyNodes(api, address || undefined);
     // Whole fleet, from the SAME ["nodes","all"] cache useMyNodes populated — no
@@ -189,6 +192,13 @@ export function DashboardPage() {
                     )}
                 </section>
             </div>
+
+            {!!activity?.length && (
+                <section className="card">
+                    <CardHead title="Recent activity" />
+                    <div style={{ padding: "4px 18px 10px" }}><ActivityList entries={activity} /></div>
+                </section>
+            )}
 
             {/* Secondary row: nodes + templates summaries; stacks on mobile. */}
             <div style={{ display: "grid", gridTemplateColumns: mobile ? "minmax(0, 1fr)" : "1fr 1fr", gap: "var(--space-4)" }}>
