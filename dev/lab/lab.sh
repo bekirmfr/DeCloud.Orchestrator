@@ -336,6 +336,9 @@ recipe_isolation() {
     # owner answers in its place.
     say "Isolation: a customer's VM gets nowhere on its own node"
     new_tenant
+    customer_vm lab-neighbour 0
+    local neighbour="$VM" neighbour_token="$TENANT_TOKEN"
+    new_tenant
     customer_vm lab-attacker 0
     wait_for 900 "VM $VM to finish its first boot" vm_settled "$NODE_B" "$VM"
     local store leases i free got
@@ -366,7 +369,23 @@ recipe_isolation() {
         timeout 5 bash -c 'exec 3<>/dev/tcp/192.168.122.1/$port' 2>/dev/null && echo screen; true")" || true
     [ "$got" = node ] || die "from a VM, only the node program must answer, not the screen; answered: $got"
 
+    # The neighbour rents a VM on the same node with another wallet, and never opened
+    # a port to anyone. The node itself reaches both services, so they do run.
+    say "Isolation: a customer's VM can't reach the VM of another customer on its node"
+    wait_for 900 "VM $neighbour to finish its first boot" vm_settled "$NODE_B" "$neighbour"
+    local address
+    address="$(in_vm "$NODE_B" "$neighbour" "setsid python3 -m http.server 5432 >/dev/null 2>&1 </dev/null & hostname -I | cut -d' ' -f1")"
+    [[ "$address" == 192.168.122.* ]] || die "VM $neighbour has no address on its node: $address"
+    local probe="for p in 22 5432; do timeout 5 bash -c \"exec 3<>/dev/tcp/$address/\$p\" 2>/dev/null && echo -n \"\$p \"; done; true"
+    sleep 5
+    got="$(docker exec "$NODE_B" sh -c "$probe")"
+    [ "$got" = "22 5432 " ] || die "the neighbour's services do not answer on node B itself; answered: $got"
+    got="$(in_vm "$NODE_B" "$VM" "$probe; echo done")" || true
+    [ "$got" = done ] || die "a VM reached another customer's VM at $address; open ports: ${got%done}"
+
     delete_vm "$VM"
+    TENANT_TOKEN="$neighbour_token"
+    delete_vm "$neighbour"
 }
 
 # The tunnel, and what a customer's VM behind it keeps when relays fail.
