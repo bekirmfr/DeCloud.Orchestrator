@@ -72,4 +72,10 @@ public interface IVmSchedulingService
         string? targetNodeId = null,
         bool bypassChecks = false,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Give back what <see cref="ReserveNodeForVmAsync"/> held, for a VM that is not
+    /// placed after all.
+    /// </summary>
+    Task ReleaseNodeAsync(VmSpec spec, string nodeId);
 }

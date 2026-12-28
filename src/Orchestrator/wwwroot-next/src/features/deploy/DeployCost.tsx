@@ -1,25 +1,28 @@
-import { credits } from "../billing/useBalance";
+import { credits, runwayDays, type BalanceResponse } from "../billing/useBalance";
 import type { PriceCalculation } from "./useDeploy";
 
 // What a deployment costs, shown the same way on every deploy page.
 
-/** Shown instead of the form when the balance doesn't cover the deployment. */
-export function BuyCreditsFirst({ balance, costPerHour, fee = 0, onBuy }: {
-  balance?: number; costPerHour?: number; fee?: number; onBuy: () => void;
+/** Shown when the balance doesn't cover the deployment. */
+function BuyCreditsFirst({ balance, needed, fee, onBuy }: {
+  balance: BalanceResponse; needed: number; fee: number; onBuy: () => void;
 }) {
-  const cost = costPerHour ? `about ${credits(costPerHour.toFixed(4))} per hour` : "";
+  const hours = balance.minimumHours;
+  const time = hours < 2 ? `${Math.round(hours * 60)} minutes` : `${hours} hours`; // minutes only on the test stack
+  // Rounded so that the two numbers never look the same.
+  const need = (Math.ceil(needed * 100) / 100).toFixed(2);
+  const have = (Math.floor(balance.balance * 100) / 100).toFixed(2);
   return (
-    <>
-      <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
-        You have {credits(balance?.toFixed(2) ?? "0.00")}.{" "}
-        {fee > 0
-          ? `Deploying this template costs a one-time fee of ${credits(fee)}${cost ? `, and running it ${cost}` : ""}.`
-          : `Running this costs ${cost}.`}
+    <div role="status" style={{ marginTop: "var(--space-3)" }}>
+      <p style={{ fontSize: "var(--text-sm)" }}>
+        You need {credits(need)} to run this for {time}
+        {balance.hourlyBurnRate > 0 && " together with your other VMs"}
+        {fee > 0 && ", including the one-time fee"}. You have {have}.
       </p>
       <button type="button" className="btn-primary" onClick={onBuy} style={{ marginTop: "var(--space-3)" }}>
         Buy credits
       </button>
-    </>
+    </div>
   );
 }
 
@@ -32,10 +35,17 @@ function Line({ label, value }: { label: string; value: string }) {
   );
 }
 
+const formatDays = (days: number) =>
+  days < 1 ? "less than a day" : days < 2 ? "one day" : `${Math.floor(days)} days`;
+
 const note = { fontSize: "var(--text-xs)", marginTop: 4 };
 
-/** Hourly price, one-time fee, and how long the credits last after that fee. */
-export function DeployCost({ price, fee = 0, days }: { price?: PriceCalculation; fee?: number; days: number | null }) {
+/** Hourly price, one-time fee, and how long the credits last after that fee, or how many are missing. */
+export function DeployCost({ price, fee = 0, balance, needed, onBuy }: {
+  price?: PriceCalculation; fee?: number; balance?: BalanceResponse; needed?: number; onBuy: () => void;
+}) {
+  const others = balance?.hourlyBurnRate ?? 0;
+  const days = price ? runwayDays(balance && balance.balance - fee, price.hourlyTotal + others) : null;
   return (
     <>
       {(price || fee > 0) && (
@@ -62,11 +72,15 @@ export function DeployCost({ price, fee = 0, days }: { price?: PriceCalculation;
         </div>
       )}
 
-      <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)", marginTop: 8 }}>
-        {days != null
-          ? `Runs about ${days < 1 ? "less than a day" : `${Math.floor(days)} days`} on your credits${fee > 0 ? " after the fee" : ""}.`
-          : "Estimating cost…"}
-      </p>
+      {balance && needed != null && balance.balance < needed ? (
+        <BuyCreditsFirst balance={balance} needed={needed} fee={fee} onBuy={onBuy} />
+      ) : (
+        <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)", marginTop: 8 }}>
+          {days != null
+            ? `Runs about ${formatDays(days)} on your credits${others > 0 ? " together with your other VMs" : ""}${fee > 0 ? " after the fee" : ""}.`
+            : "Estimating cost…"}
+        </p>
+      )}
     </>
   );
 }

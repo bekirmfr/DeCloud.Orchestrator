@@ -256,6 +256,22 @@ public class VmSchedulingService : IVmSchedulingService
         }
     }
 
+    /// <inheritdoc />
+    public async Task ReleaseNodeAsync(VmSpec spec, string nodeId)
+    {
+        await _placement.WaitAsync();
+        try
+        {
+            if (await _dataStore.GetNodeAsync(nodeId) is not { } node) return;
+            node.ReleaseHold(spec);
+            await _dataStore.SaveNodeAsync(node);
+        }
+        finally
+        {
+            _placement.Release();
+        }
+    }
+
     // ============================================================================
     // PRIVATE - The one check of a node for a VM
     // ============================================================================

@@ -22,7 +22,6 @@ public class MarketplaceController : ControllerBase
     private readonly ITemplateService _templateService;
     private readonly IVmService _vmService;
     private readonly IReviewService _reviewService;
-    private readonly IBalanceService _balanceService;
     private readonly TemplateSeederService _seederService;
     private readonly INodeService _nodeService;
     private readonly IEnumerable<IVariableResolver> _variableResolvers;
@@ -32,7 +31,6 @@ public class MarketplaceController : ControllerBase
         ITemplateService templateService,
         IVmService vmService,
         IReviewService reviewService,
-        IBalanceService balanceService,
         TemplateSeederService seederService,
         INodeService nodeService,
         IEnumerable<IVariableResolver> variableResolvers,
@@ -41,7 +39,6 @@ public class MarketplaceController : ControllerBase
         _templateService = templateService;
         _vmService = vmService;
         _reviewService = reviewService;
-        _balanceService = balanceService;
         _seederService = seederService;
         _nodeService = nodeService;
         _variableResolvers = variableResolvers;
@@ -584,18 +581,6 @@ public class MarketplaceController : ControllerBase
             if (template.Status != TemplateStatus.Published && template.AuthorId != userId)
                 return BadRequest(ApiResponse<CreateVmResponse>.Fail("BAD_REQUEST", "Template is not available for deployment"));
 
-            // Check balance for paid templates. Authors are not charged for their own
-            // (SettleTemplateFeeAsync), so they are not refused over the fee either.
-            if (template.PricingModel == TemplatePricingModel.PerDeploy && template.TemplatePrice > 0
-                && template.AuthorId != userId)
-            {
-                var hasBalance = await _balanceService.HasSufficientBalanceAsync(userId, template.TemplatePrice);
-                if (!hasBalance)
-                {
-                    return BadRequest(ApiResponse<CreateVmResponse>.Fail("INSUFFICIENT_BALANCE", $"This template costs {template.TemplatePrice} credits per deployment. Buy credits to deploy it.", new Dictionary<string, object> { ["templatePrice"] = template.TemplatePrice }));
-                }
-            }
-
             // Enforce the template's minimum quality tier server-side. The
             // deploy modal filters the tier dropdown, but that is a UI
             // convenience — a direct API call must not be able to deploy
@@ -625,7 +610,7 @@ public class MarketplaceController : ControllerBase
             // Deploy VM
             var vmResponse = await _vmService.CreateVmAsync(userId, vmRequest, request.NodeId);
 
-            // Surface creation-gate failures (ToS not accepted, quota, etc.) as a
+            // Surface creation-gate failures (ToS not accepted, not enough credit, etc.) as a
             // proper 4xx with the specific error code — consistent with VmsController.
             // Must run before stats tracking so a blocked deploy isn't counted.
             if (string.IsNullOrEmpty(vmResponse.VmId))

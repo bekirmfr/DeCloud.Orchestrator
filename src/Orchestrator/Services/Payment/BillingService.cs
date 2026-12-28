@@ -516,17 +516,12 @@ public class BillingService : BackgroundService
 
         if (vm.BillingInfo.LowCreditWarnedAt != null) return;
 
-        var warning = $"Your credit lasts about {Describe(lasts)} at the current usage. " +
+        var warning = $"Your credit lasts about {CreditLimit.Describe(lasts)} at the current usage. " +
                       "This VM is stopped when it reaches zero. Buy credits to keep it running.";
         vm.BillingInfo.LowCreditWarnedAt = DateTime.UtcNow;
         vm.PushMessage(warning, VmMessageLevel.Warning, "billing");
         await _dataStore.SaveVmAsync(vm);
         await _notifications.BroadcastStatusAsync(vm.Id, vm.OwnerId, vm.Status, warning);
-
-        static string Describe(TimeSpan time) =>
-            time.TotalHours >= 2 ? $"{Math.Floor(time.TotalHours)} hours"
-            : time.TotalMinutes >= 2 ? $"{Math.Floor(time.TotalMinutes)} minutes"
-            : "a minute";
     }
 
     /// <summary>The nodes to pay for this VM's copies: online, and not the host itself (it may have become one by migration).</summary>

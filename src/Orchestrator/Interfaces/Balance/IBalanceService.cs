@@ -15,9 +15,6 @@ public interface IBalanceService
     /// </summary>
     Task<BalanceInfo> GetBalanceInfoAsync(string userId);
 
-    /// <summary>True when the available credit covers the amount. False when it cannot be read.</summary>
-    Task<bool> HasSufficientBalanceAsync(string userId, decimal requiredAmount);
-
     /// <summary>The available credit only. Throws when it cannot be read.</summary>
     Task<decimal> GetAvailableBalanceAsync(string userId);
 }

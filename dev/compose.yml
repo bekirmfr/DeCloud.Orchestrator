@@ -163,8 +163,9 @@ services:
       Billing__PeriodicInterval: "00:00:05"
       Billing__InitialDelay: "00:00:05"
       Billing__MinimumPeriod: "00:00:05"
-      # Warn when the owner's credit lasts less than an hour (production default: 24 hours)
-      Billing__LowCreditWarning: "01:00:00"
+      # Warn when the owner's credit lasts less than two minutes, and create or start nothing
+      # that it can't pay for that long (production default: 24 hours)
+      Billing__LowCreditWarning: "00:02:00"
       # Look for credit purchases every few seconds (production default: every 30 s)
       Billing__PurchaseScanInterval: "00:00:03"
       # Settle every few seconds, however little is owed

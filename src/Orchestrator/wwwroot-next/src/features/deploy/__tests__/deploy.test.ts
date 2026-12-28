@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { shouldRevealPassword } from "../deploySubmit";
-import { runwayDays, fundGateBlocks, templateFee, specFloorErrors, allowedQualityTiers, allowedBandwidthTiers, CUSTOMIZE_HINTS, resolveImageId, operatorsForTarget, valueIsList, scalarKindForType, constraintTargetGroup, REPLICATION_VALUES, REPLICATION_FACTORS } from "../useDeploy";
+import { runwayDays, creditNeeded, templateFee, specFloorErrors, allowedQualityTiers, allowedBandwidthTiers, CUSTOMIZE_HINTS, resolveImageId, operatorsForTarget, valueIsList, scalarKindForType, constraintTargetGroup, REPLICATION_VALUES, REPLICATION_FACTORS } from "../useDeploy";
 
 describe("REPLICATION_VALUES — grounded against VmService's allowed set", () => {
   it("offers exactly the server-accepted factors {0,1,3,5}, each labeled", () => {
@@ -129,28 +129,21 @@ describe("runwayDays", () => {
   });
 });
 
-describe("fundGateBlocks — UX pre-check (server is authority)", () => {
-  it("blocks when there's a cost but no funds", () => {
-    expect(fundGateBlocks(0, 1)).toBe(true);
+describe("creditNeeded — said before the click (server is authority)", () => {
+  const price = { hourlyTotal: 0.03, replicationCost: 0 };
+  it("covers the hours for all VMs together", () => {
+    expect(creditNeeded({ hourlyBurnRate: 0, minimumHours: 24 }, price)).toBeCloseTo(0.72);
+    expect(creditNeeded({ hourlyBurnRate: 0.01, minimumHours: 24 }, price)).toBeCloseTo(0.96);
   });
-  it("does not block when funds exist", () => {
-    expect(fundGateBlocks(10, 1)).toBe(false);
+  it("adds the one-time fee once", () => {
+    expect(creditNeeded({ hourlyBurnRate: 0, minimumHours: 24 }, price, 5)).toBeCloseTo(5.72);
   });
-  it("does not block free/unknown-cost templates", () => {
-    expect(fundGateBlocks(0, 0)).toBe(false);
-    expect(fundGateBlocks(0, undefined)).toBe(false);
+  it("leaves out copies, which a new VM doesn't have yet", () => {
+    expect(creditNeeded({ hourlyBurnRate: 0, minimumHours: 24 }, { hourlyTotal: 0.04, replicationCost: 0.01 })).toBeCloseTo(0.72);
   });
-  it("does not false-block on unknown balance", () => {
-    expect(fundGateBlocks(undefined, 1)).toBe(false);
-    expect(fundGateBlocks(undefined, 1, 5)).toBe(false);
-  });
-  it("blocks when the balance doesn't cover the one-time fee", () => {
-    expect(fundGateBlocks(4.99, 0.01, 5)).toBe(true);
-    expect(fundGateBlocks(4.99, undefined, 5)).toBe(true);
-  });
-  it("blocks when the fee would leave nothing to run on", () => {
-    expect(fundGateBlocks(5, 0.01, 5)).toBe(true);
-    expect(fundGateBlocks(5.01, 0.01, 5)).toBe(false);
+  it("says nothing while the balance or the price isn't known", () => {
+    expect(creditNeeded(undefined, price)).toBeUndefined();
+    expect(creditNeeded({ hourlyBurnRate: 0, minimumHours: 24 }, undefined)).toBeUndefined();
   });
 });
 

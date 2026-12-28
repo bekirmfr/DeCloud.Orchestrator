@@ -59,26 +59,6 @@ public class BalanceService : IBalanceService
     }
 
     /// <inheritdoc />
-    public async Task<bool> HasSufficientBalanceAsync(string userId, decimal requiredAmount)
-    {
-        try
-        {
-            var available = await GetAvailableBalanceAsync(userId);
-            if (available >= requiredAmount) return true;
-
-            _logger.LogWarning(
-                "Insufficient credit for user {UserId}: available={Available}, required={Required}",
-                userId, available, requiredAmount);
-            return false;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to check the credit of user {UserId}", userId);
-            return false;
-        }
-    }
-
-    /// <inheritdoc />
     public async Task<decimal> GetAvailableBalanceAsync(string userId) =>
         Math.Max(0m, await _credits.GetCreditAsync(userId));
 

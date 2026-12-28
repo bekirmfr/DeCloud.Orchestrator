@@ -360,6 +360,20 @@ public class VmTemplate
     /// </summary>
     public decimal TemplatePrice { get; set; }
 
+    /// <summary>On a VM whose fee for this template was charged.</summary>
+    [BsonIgnore, System.Text.Json.Serialization.JsonIgnore]
+    public string FeeSettledLabel => $"template_fee_settled:{Id}";
+
+    /// <summary>
+    /// What this VM's owner still has to pay once for the template. Nothing if it is free or
+    /// their own, or if the author has no wallet to be paid to.
+    /// </summary>
+    public decimal FeeDue(VirtualMachine vm) =>
+        PricingModel == TemplatePricingModel.PerDeploy && !string.IsNullOrEmpty(AuthorRevenueWallet) &&
+        vm.OwnerId != AuthorId && !vm.Labels.ContainsKey(FeeSettledLabel)
+            ? Math.Max(0m, TemplatePrice)
+            : 0m;
+
     // ============================================
     // BANDWIDTH
     // ============================================

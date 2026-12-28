@@ -2,10 +2,10 @@ import { useState, type CSSProperties } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import {
-  useTemplate, useDeploy, useBalance, useDebounced, usePriceEstimate, runwayDays, fundGateBlocks,
+  useTemplate, useDeploy, useBalance, useDebounced, usePriceEstimate, creditNeeded,
 } from "./useDeploy";
 import { DeployTarget } from "./DeployTarget";
-import { BuyCreditsFirst, DeployCost } from "./DeployCost";
+import { DeployCost } from "./DeployCost";
 import { DepositModal } from "../billing/DepositModal";
 import { PasswordReveal } from "./PasswordReveal";
 import { shouldRevealPassword, type TemplateSpec } from "./deploySubmit";
@@ -85,8 +85,8 @@ export function RepoDeployPage() {
   // repository template is free, so there is no one-time fee.
   const { data: balance } = useBalance(api);
   const { data: price } = usePriceEstimate(api, useDebounced(JSON.stringify(customSpec)));
-  const days = runwayDays(balance?.balance, price?.hourlyTotal);
-  const blocked = fundGateBlocks(balance?.balance, price?.hourlyTotal);
+  const needed = creditNeeded(balance, price);
+  const blocked = !!balance && needed != null && balance.balance < needed;
 
   // ── validation (mirrors repo-deploy.js validateForm) ──────────────────────
   const url = sourceUrl.trim();
@@ -97,7 +97,7 @@ export function RepoDeployPage() {
   const keyErr = !isPrivate ? "" : !deployKey.trim() ? "Paste your private deploy key, or turn off “Private repository”." : !deployKey.includes("BEGIN") ? "This doesn’t look like a private key (missing BEGIN header)." : "";
   const envErrs = envRows.map((r, i) => envRowError(r.key, i, envRows));
   const envOk = envErrs.every((e) => !e);
-  const canDeploy = !!vmName.trim() && !urlErr && !portErr && !keyErr && envOk && !!template.data && !deploy.isPending;
+  const canDeploy = !!vmName.trim() && !urlErr && !portErr && !keyErr && envOk && !blocked && !!template.data && !deploy.isPending;
 
   function addEnvRow() { setEnvRows((rows) => [...rows, { key: "", value: "" }]); }
   function updateEnvRow(i: number, patch: Partial<EnvRow>) {
@@ -151,13 +151,6 @@ export function RepoDeployPage() {
       </p>
       {pinnedNodeId && <DeployTarget api={api} nodeId={pinnedNodeId} />}
 
-      {blocked ? (
-        <div className="card" style={{ padding: "var(--space-5)" }}>
-          <h2 style={{ fontSize: "var(--text-md)", margin: "0 0 var(--space-2)" }}>Buy credits to deploy</h2>
-          <BuyCreditsFirst balance={balance?.balance} costPerHour={price?.hourlyTotal} onBuy={() => setDepositOpen(true)} />
-        </div>
-      ) : (
-      <>
       <label className="field">
         <span>VM name</span>
         <input style={input} value={vmName} onChange={(e) => setVmName(e.target.value)} placeholder="my-app" />
@@ -255,15 +248,12 @@ export function RepoDeployPage() {
         <p style={errText}>{(deploy.error as Error)?.message || "Deployment failed."}</p>
       )}
 
-      <DeployCost price={price} days={days} />
+      <DeployCost price={price} balance={balance} needed={needed} onBuy={() => setDepositOpen(true)} />
 
       <button className="btn-primary" disabled={!canDeploy} onClick={onDeploy} style={{ alignSelf: "start" }}>
         {deploy.isPending ? "Deploying…" : "Deploy"}
       </button>
-      </>
-      )}
 
-      {/* Outside the gate, which goes away once the credits arrive. */}
       {depositOpen && <DepositModal onClose={() => setDepositOpen(false)} />}
 
       {revealed && (

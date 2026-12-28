@@ -5,7 +5,6 @@ using Orchestrator.Interfaces.VmScheduling;
 using Orchestrator.Models;
 using Orchestrator.Persistence;
 using Orchestrator.Services;
-using Orchestrator.Services.Balance;
 
 namespace Orchestrator.Controllers;
 
@@ -17,7 +16,7 @@ namespace Orchestrator.Controllers;
 [Route("api/vms/{vmId}/migration")]
 [Authorize]
 public class VmMigrationController(
-    DataStore dataStore, VmMover mover, IConstraintEvaluator constraints, IBalanceService balance) : ControllerBase
+    DataStore dataStore, VmMover mover, IConstraintEvaluator constraints) : ControllerBase
 {
     /// <summary>The nodes that the VM could move to under these rules, the best first.</summary>
     [HttpPost("options")]
@@ -44,9 +43,8 @@ public class VmMigrationController(
         var (vm, refusal) = await FindAsync(vmId, request.Constraints);
         if (vm == null) return refusal!;
 
-        var available = await balance.GetAvailableBalanceAsync(vm.OwnerId);
         return await RunAsync(() => mover.StartAsync(
-            vmId, request.Constraints, request.NodeId, request.WhenISaySo, available, ct));
+            vmId, request.Constraints, request.NodeId, request.WhenISaySo, byOwner: true, ct));
     }
 
     /// <summary>The VM may be shut down now, for a move that waits for its owner.</summary>

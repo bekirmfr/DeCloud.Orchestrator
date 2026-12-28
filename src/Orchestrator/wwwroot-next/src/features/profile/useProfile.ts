@@ -1,19 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import type { Api } from "../../api/client";
 
-// GET /api/user/me → UserProfileResponse. Identity + quotas + key counts + VM
+// GET /api/user/me → UserProfileResponse. Identity + key counts + VM
 // counts. Roles aren't in this response — read those from the auth session.
-
-export interface UserQuotas {
-  maxVms: number;
-  maxVirtualCpuCores: number;
-  maxMemoryBytes: number;
-  maxStorageBytes: number;
-  currentVms: number;
-  currentVirtualCpuCores: number;
-  currentMemoryBytes: number;
-  currentStorageBytes: number;
-}
 
 export interface KeySummary {
   id: string;
@@ -28,7 +17,6 @@ export interface UserProfile {
   status?: string | number; // UserStatus: Active=0, Suspended=1
   createdAt?: string;
   lastLoginAt?: string;
-  quotas?: UserQuotas;
   sshKeys?: KeySummary[];
   apiKeys?: KeySummary[];
   totalVms?: number;
