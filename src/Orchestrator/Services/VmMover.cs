@@ -372,12 +372,7 @@ public sealed class VmMover : BackgroundService
             return false;
         }
 
-        if (move.BlocksThere != there || move.BlocksTotal != blocks.Count)
-        {
-            if (there > (move.BlocksThere ?? 0)) move.LastProgressAt = DateTime.UtcNow;
-            (move.BlocksThere, move.BlocksTotal) = (there, blocks.Count);
-            await SaveAsync(vm);
-        }
+        if (move.Count(there, blocks.Count, DateTime.UtcNow)) await SaveAsync(vm);
         return there == blocks.Count;
     }
 

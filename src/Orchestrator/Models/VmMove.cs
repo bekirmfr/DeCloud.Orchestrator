@@ -46,6 +46,37 @@ public class VmMove
     public int? BlocksThere { get; set; }
     public int? BlocksTotal { get; set; }
 
+    /// <summary>Moving average of the copy, like that of <see cref="CopyProgress"/>. Null before the first reading.</summary>
+    public double? BlocksPerMinute { get; set; }
+
+    /// <summary>When the running reading of the speed began, and with how many blocks. Null while nothing is copied.</summary>
+    public DateTime? ReadingSince { get; set; }
+    public int ReadingFrom { get; set; }
+
+    // The blocks are counted every few seconds, but one can take longer than that to arrive.
+    private static readonly TimeSpan ReadingTime = TimeSpan.FromMinutes(1);
+
+    /// <summary>Notes how many blocks the new node has now. False if that changes nothing.</summary>
+    public bool Count(int there, int total, DateTime now)
+    {
+        var changed = BlocksThere != there || BlocksTotal != total;
+        if (changed && there > (BlocksThere ?? 0)) LastProgressAt = now;
+        (BlocksThere, BlocksTotal) = (there, total);
+
+        if (there >= total)
+            ReadingSince = null; // waiting for the next step must not count as a slow copy
+        else if (ReadingSince is not { } since)
+            (ReadingSince, ReadingFrom, changed) = (now, there, true);
+        else if (now - since >= ReadingTime)
+        {
+            var elapsed = now - since;
+            BlocksPerMinute = CopyProgress.Average(
+                BlocksPerMinute, Math.Max(0, (there - ReadingFrom) / elapsed.TotalMinutes), elapsed);
+            (ReadingSince, ReadingFrom, changed) = (now, there, true);
+        }
+        return changed;
+    }
+
     /// <summary>The version that the old node made after the VM was shut down.</summary>
     public int? LastVersion { get; set; }
 }

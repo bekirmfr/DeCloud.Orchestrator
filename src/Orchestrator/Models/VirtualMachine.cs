@@ -628,6 +628,13 @@ public sealed class CopyProgress
     /// <summary>A reading this old counts half. One check apart, so the newest check makes up half the average.</summary>
     private static readonly TimeSpan HalfLife = TimeSpan.FromMinutes(5);
 
+    /// <summary>Takes a new reading, made <paramref name="elapsed"/> after the one before, into the average.</summary>
+    public static double Average(double? average, double latest, TimeSpan elapsed)
+    {
+        var olderWeight = Math.Pow(0.5, elapsed / HalfLife);
+        return average is { } older ? older * olderWeight + latest * (1 - olderWeight) : latest;
+    }
+
     /// <param name="lastKnown">Blocks that had copies when all holders last answered.</param>
     public static CopyProgress Measure(
         CopyProgress? previous, int copied, int lastKnown, int total, List<string> holders, bool holderSilent, DateTime now)
@@ -637,10 +644,7 @@ public sealed class CopyProgress
         {
             var elapsed = now - previous.CheckedAt;
             var latest = Math.Max(0, (copied - previous.Copied) / elapsed.TotalMinutes);
-            var olderWeight = Math.Pow(0.5, elapsed / HalfLife);
-            speed = previous.BlocksPerMinute is { } average
-                ? average * olderWeight + latest * (1 - olderWeight)
-                : latest;
+            speed = Average(previous.BlocksPerMinute, latest, elapsed);
         }
         return new CopyProgress
         {
