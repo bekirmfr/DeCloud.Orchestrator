@@ -91,8 +91,9 @@ public sealed class ExportTests(Stack stack)
         Assert.Equal(HttpStatusCode.Forbidden, (await api.PostAsync(export, null)).StatusCode);
         await Tenant.ReadAsync(await adminApi.PostAsJsonAsync("/api/admin/compliance/resume-vm", new { vmId, reason = "export test" }), "release");
 
+        // The image goes with the VM.
         await owner.DeleteVmAsync(vmId);
-        Assert.Equal(HttpStatusCode.Forbidden, (await browser.GetAsync(link)).StatusCode);
+        Assert.Equal(HttpStatusCode.Gone, (await browser.GetAsync(link)).StatusCode);
     }
 
     private static async Task<JsonElement> ExportAsync(HttpClient api, string vmId) =>
