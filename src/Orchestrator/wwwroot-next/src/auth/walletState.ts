@@ -1,6 +1,7 @@
 // The ONLY module that talks to AppKit/ethers. Maps AppKit account/chain events to
 // our small WalletState and lazily acquires the ethers signer (needed after a
 // session-restore where no fresh connect happened — mirrors app.js getReadySigner).
+import "./bufferGlobal";
 import { createAppKit } from "@reown/appkit";
 import { EthersAdapter } from "@reown/appkit-adapter-ethers";
 import { polygonAmoy, polygon, mainnet, arbitrum, type AppKitNetwork } from "@reown/appkit/networks";

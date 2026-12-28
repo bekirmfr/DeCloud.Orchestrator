@@ -28,7 +28,15 @@ describe("migration", () => {
     expect(states(move("LastCopy"))).toEqual(["done", "now", "next"]);
     expect(states(move("Starting"))).toEqual(["done", "done", "now"]);
     const [copy] = moveStages(move("Copying", { blocksThere: 1999, blocksTotal: 2000 }));
-    expect(copy).toMatchObject({ percent: 99, detail: "Your VM keeps running. 1,999 of 2,000 blocks." });
+    expect(copy).toMatchObject({ percent: 99, detail: "Your VM keeps running. 1,999 of 2,000 blocks · measuring the speed…" });
     expect(moveStages(move("Copying"))[0]!.percent).toBeUndefined();
+  });
+  it("shows the speed and the time left of a copy under way", () => {
+    const detail = (step: "Copying" | "LastCopy", blocksThere: number, blocksPerMinute: number) =>
+      moveStages(move(step, { blocksThere, blocksTotal: 2225, blocksPerMinute }))[step === "Copying" ? 0 : 1]!.detail;
+    expect(detail("Copying", 141, 13.2)).toBe("Your VM keeps running. 141 of 2,225 blocks · 13 blocks/min · about 2.6 h left");
+    expect(detail("LastCopy", 2200, 13.2)).toBe("The VM is off. 2,200 of 2,225 blocks · 13 blocks/min · about 2 min left");
+    expect(detail("Copying", 141, 0.2)).toBe("Your VM keeps running. 141 of 2,225 blocks · almost nothing copied lately");
+    expect(detail("LastCopy", 2225, 13.2)).toBe("The VM is off. 2,225 of 2,225 blocks");
   });
 });

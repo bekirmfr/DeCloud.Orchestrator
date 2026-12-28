@@ -3,6 +3,7 @@ import type { Api } from "../../api/client";
 import type { Constraint, SchedulingPreview } from "../deploy/deploySubmit";
 import { useDebounced } from "../deploy/useDeploy";
 import type { VmDetail } from "./useVms";
+import { copySpeed, isStalled, timeLeft } from "./vmCopies";
 import { normalizeStatus, vmStatusBadge, type BadgeTone } from "./vmStatus";
 
 // Migrating a VM to another node on its owner's request (VmMigrationController). How far
@@ -17,6 +18,7 @@ export interface VmMove {
   offSince?: string | null;
   blocksThere?: number | null;   // blocks of the disk that the new node has; null = not counted yet
   blocksTotal?: number | null;
+  blocksPerMinute?: number | null; // moving average; null = still measuring
 }
 
 export interface MigrationNode {
@@ -54,11 +56,20 @@ export function canMigrate(vm: Pick<VmDetail, "status" | "complianceHold" | "mov
 
 export interface MoveStage { label: string; detail: string; state: "done" | "now" | "next"; percent?: number }
 
+/** " · 13 blocks/min · about 2.7 h left" */
+function pace(blocksLeft: number, perMinute?: number | null): string {
+  if (perMinute == null) return " · measuring the speed…";
+  if (isStalled(perMinute)) return " · almost nothing copied lately";
+  return ` · ${copySpeed(perMinute)} · ${timeLeft(blocksLeft, perMinute)} left`;
+}
+
 /** The three things an owner sees happen. */
 export function moveStages(move: VmMove): MoveStage[] {
   const { blocksThere: there, blocksTotal: total } = move;
   const counted = there != null && !!total;
-  const blocks = counted ? `${there.toLocaleString("en")} of ${total.toLocaleString("en")} blocks` : null;
+  const blocks = counted
+    ? `${there.toLocaleString("en")} of ${total.toLocaleString("en")} blocks${there < total ? pace(total - there, move.blocksPerMinute) : ""}`
+    : null;
   const percent = counted ? Math.floor((there / total) * 100) : undefined;
   const at = ["Copying", "Ready", "Stopping", "LastCopy", "Starting"].indexOf(move.step);
   const state = (from: number, to: number) => (at < from ? "next" : at > to ? "done" : "now");
@@ -66,13 +77,13 @@ export function moveStages(move: VmMove): MoveStage[] {
     {
       label: "Copy the disk to the new node", state: at === 0 ? "now" : "done",
       ...(at === 0 && { percent }),
-      detail: at > 0 ? "The new node has a full copy." : `Your VM keeps running.${blocks ? ` ${blocks}.` : ""}`,
+      detail: at > 0 ? "The new node has a full copy." : `Your VM keeps running.${blocks ? ` ${blocks}` : ""}`,
     },
     {
       label: "Shut down and copy the last changes", state: state(2, 3),
       ...(move.step === "LastCopy" && { percent }),
       detail: move.step === "Stopping" ? "The VM is shutting down."
-        : move.step === "LastCopy" ? `The VM is off.${blocks ? ` ${blocks}.` : ""}`
+        : move.step === "LastCopy" ? `The VM is off.${blocks ? ` ${blocks}` : ""}`
         : at > 3 ? "Everything is there."
         : move.waitForOwner ? "Waits until you press Switch over." : "Starts by itself when the copy is ready.",
     },

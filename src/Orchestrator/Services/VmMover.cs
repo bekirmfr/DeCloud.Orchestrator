@@ -18,6 +18,12 @@ public sealed class MoveOptions
 {
     public TimeSpan Interval { get; set; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>
+    /// Between two counts of the copy while the VM runs. The questions share the new node's
+    /// line with the copy itself.
+    /// </summary>
+    public TimeSpan CountInterval { get; set; } = TimeSpan.FromSeconds(30);
+
     /// <summary>For the VM to shut down. A guest may ignore it.</summary>
     public TimeSpan StopPatience { get; set; } = TimeSpan.FromMinutes(5);
 
@@ -67,6 +73,17 @@ public sealed class VmMover : BackgroundService
     private readonly ILogger<VmMover> _logger;
     private readonly SemaphoreSlim _oneAtATime = new(1);
 
+    /// <summary>
+    /// The blocks that the new node was seen to have during the current step of each move, and
+    /// when it was asked last. Only for those that hold <see cref="_oneAtATime"/>.
+    /// </summary>
+    private readonly Dictionary<string, (HashSet<string> Blocks, DateTime AskedAt)> _seen = new();
+
+    private const int BlocksPerQuestion = 250; // about 15 KB, and as much for the answer
+
+    /// <summary>For a whole count, as others wait for it. The next count goes on where it stopped.</summary>
+    private static readonly TimeSpan CountPatience = TimeSpan.FromSeconds(20);
+
     public VmMover(
         DataStore dataStore, IVmSchedulingService scheduling, IVmService vms, IVmLifecycleManager lifecycle,
         IVmNotificationService notifications, VmRebuilder rebuilder, IHttpClientFactory http,
@@ -79,7 +96,6 @@ public sealed class VmMover : BackgroundService
         _notifications = notifications;
         _rebuilder = rebuilder;
         _http = http.CreateClient();
-        _http.Timeout = TimeSpan.FromSeconds(20);
         _options = options.Value;
         _logger = logger;
     }
@@ -165,6 +181,7 @@ public sealed class VmMover : BackgroundService
                 Constraints = constraints is { Count: > 0 } ? constraints : null,
                 WaitForOwner = waitForOwner,
             };
+            _seen.Remove(vm.Id);
             await SaveAsync(vm, $"Moving to node {chosen.Node.Name}. The VM keeps running while its disk is copied.");
             _logger.LogInformation("VM {VmId} moves from node {Source} to {Target}", vm.Id, source.Id, chosen.Node.Id);
         }
@@ -334,6 +351,7 @@ public sealed class VmMover : BackgroundService
             case VmMoveStep.LastCopy when move.LastVersion is { } last &&
                                           await _dataStore.GetManifestAsync(vm.Id) is { } manifest && manifest.Version == last &&
                                           await IsCopiedAsync(vm, target, ct):
+                _seen.Remove(vm.Id);
                 move.Step = VmMoveStep.Starting;
                 move.LastProgressAt = DateTime.UtcNow;
                 await _rebuilder.BuildAsync(
@@ -358,31 +376,40 @@ public sealed class VmMover : BackgroundService
             return false;
 
         var blocks = manifest.CurrentChunkMap.Values.Distinct().ToList();
-        int there;
+        var (seen, askedAt) = _seen.GetValueOrDefault(vm.Id, ([], DateTime.MinValue));
+        if (move.Step == VmMoveStep.Copying && DateTime.UtcNow - askedAt < _options.CountInterval) return false;
+
+        // The whole list is long, so the store is asked in small portions, and only for the
+        // blocks that it didn't have yet. What it answered counts even if a later portion fails.
+        _seen[vm.Id] = (seen, DateTime.UtcNow);
+        using var patience = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        patience.CancelAfter(CountPatience);
         try
         {
-            using var response = await _http.PostAsJsonAsync(
-                $"http://{address.Split(':')[0]}:{(store.ApiPort > 0 ? store.ApiPort : 5090)}/blocks/has", new { cids = blocks }, ct);
-            response.EnsureSuccessStatusCode();
-            there = (await response.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("present").GetArrayLength();
+            foreach (var portion in blocks.Where(b => !seen.Contains(b)).ToList().Chunk(BlocksPerQuestion))
+            {
+                using var response = await _http.PostAsJsonAsync(
+                    $"http://{address.Split(':')[0]}:{(store.ApiPort > 0 ? store.ApiPort : 5090)}/blocks/has", new { cids = portion }, patience.Token);
+                response.EnsureSuccessStatusCode();
+                foreach (var block in (await response.Content.ReadFromJsonAsync<JsonElement>(patience.Token)).GetProperty("present").EnumerateArray())
+                    seen.Add(block.GetString()!);
+            }
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            _logger.LogWarning("VM {VmId}: the block store of node {NodeId} gave no answer: {Error}", vm.Id, target.Id, ex.Message);
+            _logger.LogWarning("VM {VmId}: the block store of node {NodeId} gave no answer: {Error}", vm.Id, target.Id,
+                patience.IsCancellationRequested ? $"not done after {CountPatience.TotalSeconds:0} s" : ex.Message);
             return false;
         }
 
-        if (move.BlocksThere != there || move.BlocksTotal != blocks.Count)
-        {
-            if (there > (move.BlocksThere ?? 0)) move.LastProgressAt = DateTime.UtcNow;
-            (move.BlocksThere, move.BlocksTotal) = (there, blocks.Count);
-            await SaveAsync(vm);
-        }
+        var there = blocks.Count(seen.Contains);
+        if (move.Count(there, blocks.Count, DateTime.UtcNow)) await SaveAsync(vm);
         return there == blocks.Count;
     }
 
     private async Task StepAsync(VirtualMachine vm, VmMoveStep step, string message)
     {
+        _seen.Remove(vm.Id); // so before the new node builds the disk, it is asked about every block again
         vm.Move!.Step = step;
         vm.Move.LastProgressAt = DateTime.UtcNow;
         vm.Move.LastVersion = null;
@@ -412,6 +439,7 @@ public sealed class VmMover : BackgroundService
 
     private async Task EndAsync(VirtualMachine vm, string message, VmMessageLevel level)
     {
+        _seen.Remove(vm.Id);
         vm.Move = null;
         if (vm.LazysyncStatus == LazysyncStatus.Migrating)
             vm.LazysyncStatus = vm.Spec.ReplicationFactor > 0 ? LazysyncStatus.Replicating : LazysyncStatus.Pending;
