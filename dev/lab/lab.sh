@@ -360,7 +360,9 @@ recipe_isolation() {
         ip addr del $free/24 dev \$dev
         code \$host/api/vms")" || true
     # 403: reached and refused. 000: no answer at all.
-    [ "$got" = "403 403 403 000 403 " ] || die "expected 403 403 403 000 403 for: the node program, the store's key, other customers' blocks, a borrowed address, the own address again; got: $got"
+    [ "$got" = "403 403 000 000 403 " ] || die "expected 403 403 000 000 403 for: the node program, the store's key, other customers' blocks, a borrowed address, the own address again; got: $got"
+    got="$(docker exec "$NODE_B" curl -s -o /dev/null -m 10 -w '%{http_code}' "http://$store:5090/blocks")" || true
+    [ "$got" = 403 ] || die "the block store does not answer node B itself; got: $got"
 
     say "Isolation: a customer's VM can't reach the screens on its node"
     port="$(screen_port "$NODE_B" "$VM")" || die "VM $VM has no screen"
@@ -369,19 +371,42 @@ recipe_isolation() {
         timeout 5 bash -c 'exec 3<>/dev/tcp/192.168.122.1/$port' 2>/dev/null && echo screen; true")" || true
     [ "$got" = node ] || die "from a VM, only the node program must answer, not the screen; answered: $got"
 
-    # The neighbour rents a VM on the same node with another wallet, and never opened
-    # a port to anyone. The node itself reaches both services, so they do run.
+    # The neighbour rents a VM on the same node with another wallet. The node itself
+    # reaches both services, so they do run. A closed bridge is not enough: the host and
+    # the system VMs could pass a packet on, so the attacker also sends it through them.
     say "Isolation: a customer's VM can't reach the VM of another customer on its node"
     wait_for 900 "VM $neighbour to finish its first boot" vm_settled "$NODE_B" "$neighbour"
     local address
     address="$(in_vm "$NODE_B" "$neighbour" "setsid python3 -m http.server 5432 >/dev/null 2>&1 </dev/null & hostname -I | cut -d' ' -f1")"
     [[ "$address" == 192.168.122.* ]] || die "VM $neighbour has no address on its node: $address"
-    local probe="for p in 22 5432; do timeout 5 bash -c \"exec 3<>/dev/tcp/$address/\$p\" 2>/dev/null && echo -n \"\$p \"; done; true"
+    local probe="for p in 22 5432; do timeout 5 bash -c \"exec 3<>/dev/tcp/$address/\$p\" 2>/dev/null && echo -n \"\$p \"; done"
     sleep 5
-    got="$(docker exec "$NODE_B" sh -c "$probe")"
+    got="$(docker exec "$NODE_B" sh -c "$probe; true")"
     [ "$got" = "22 5432 " ] || die "the neighbour's services do not answer on node B itself; answered: $got"
-    got="$(in_vm "$NODE_B" "$VM" "$probe; echo done")" || true
-    [ "$got" = done ] || die "a VM reached another customer's VM at $address; open ports: ${got%done}"
+    got="$(in_vm "$NODE_B" "$VM" "
+        $probe
+        for c in /proc/sys/net/ipv4/conf/*/accept_redirects; do echo 0 >\$c; done
+        for via in 192.168.122.1 $store; do
+            ip route add $address via \$via || exit 1
+            echo -n \"via \$via: \"
+            $probe
+            ip route del $address via \$via
+        done
+        echo done")" || true
+    [ "$got" = "via 192.168.122.1: via $store: done" ] || die "a VM reached another customer's VM at $address; open ports: $got"
+
+    # Port 5432 is now open to everyone, so also to the VM next door. It asks the host for
+    # the public port, as it would on a node with a public address.
+    say "Isolation: a port that the neighbour opens also answers the VM next to it"
+    local tenant_token="$TENANT_TOKEN"
+    TENANT_TOKEN="$neighbour_token"
+    wait_for 300 "the orchestrator to know the neighbour's address" vm_has_address "$neighbour"
+    port="$(api POST "/api/vms/$neighbour/direct-access/ports" '{"vmPort":5432,"label":"web"}' | jq -er .publicPort)" \
+        || die "no custom port was opened"
+    TENANT_TOKEN="$tenant_token"
+    wait_for 600 "the opened port on 198.51.100.21:$port" from_internet "$port" true
+    got="$(in_vm "$NODE_B" "$VM" "curl -s -o /dev/null -m 10 -w '%{http_code}' http://192.168.122.1:$port/")" || true
+    [ "$got" = 200 ] || die "the neighbour's opened port $port does not answer the VM next to it; got: $got"
 
     delete_vm "$VM"
     TENANT_TOKEN="$neighbour_token"
