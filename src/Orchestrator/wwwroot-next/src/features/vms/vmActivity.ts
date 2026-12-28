@@ -30,12 +30,12 @@ export function activityBy(source: string, isOwner: boolean): string {
   return "System";
 }
 
-/** The time for something of today, the day for anything older. */
+/** The time for something of today, with the day for anything older. */
 export function shortTime(timestamp: string, now = new Date()): string {
   const at = new Date(timestamp);
   return at.toDateString() === now.toDateString()
     ? at.toLocaleTimeString(undefined, { timeStyle: "short" })
-    : at.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+    : at.toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 }
 
 /** The newest lines over all of the user's VMs. A status change reloads them (useUserRealtime). */

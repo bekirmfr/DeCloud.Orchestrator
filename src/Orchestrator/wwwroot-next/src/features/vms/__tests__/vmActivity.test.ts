@@ -16,10 +16,10 @@ describe("a VM's log", () => {
     expect(activityBy("reconciler", true)).toBe("System");
   });
 
-  it("shows the time today and the day before that", () => {
+  it("shows the time, and the day when it wasn't today", () => {
     const now = new Date(2026, 11, 28, 9, 0);
-    expect(shortTime(new Date(2026, 11, 28, 8, 25).toISOString(), now)).toContain("25");
-    expect(shortTime(new Date(2026, 11, 27, 8, 25).toISOString(), now)).toContain("27");
+    expect(shortTime(new Date(2026, 11, 28, 8, 25).toISOString(), now)).toMatch(/^\D*8:25/);
+    expect(shortTime(new Date(2026, 11, 27, 8, 25).toISOString(), now)).toMatch(/27.*8:25/);
   });
 });
 

@@ -274,15 +274,6 @@ export function VmDetailPage() {
 
         <CopiesCard vm={vm} />
 
-        {!!vm.messages?.length && (
-          <ActivityCard
-            title="Activity"
-            entries={[...vm.messages].reverse()}
-            isOwner={wallet.kind === "connected" && wallet.address.toLowerCase() === vm.ownerId?.toLowerCase()}
-            style={{ background: "var(--surface-1)", borderColor: "var(--border-subtle)", padding: "var(--space-5)" }}
-          />
-        )}
-
         {normalizeStatus(vm.status) === "Running" && metrics && <MetricsPanel metrics={metrics} />}
       </div>
 
@@ -292,6 +283,15 @@ export function VmDetailPage() {
             <Row key={i} k={svc.name} v={String(svc.status)} />
           ))}
         </Card>
+      )}
+
+      {!!vm.messages?.length && (
+        <ActivityCard
+          title="Activity"
+          entries={[...vm.messages].reverse()}
+          isOwner={wallet.kind === "connected" && wallet.address.toLowerCase() === vm.ownerId?.toLowerCase()}
+          style={{ background: "var(--surface-1)", borderColor: "var(--border-subtle)", padding: "var(--space-4) var(--space-5)" }}
+        />
       )}
 
       {(action.error || del.error) && (
