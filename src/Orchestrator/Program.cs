@@ -258,17 +258,6 @@ builder.Services.AddSingleton<ICentralIngressService, CentralIngressService>();
 builder.Services.AddSingleton<DirectAccessDnsService>();
 builder.Services.AddSingleton<DirectAccessService>();
 builder.Services.AddSingleton<IBlockchainService, BlockchainService>();
-builder.Services.AddHttpClient("SubdomainProxy")
-    .ConfigureHttpClient(client =>
-    {
-        client.Timeout = TimeSpan.FromSeconds(60);
-    })
-    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
-    {
-        AllowAutoRedirect = false,
-        UseCookies = false
-    });
-
 builder.Services.AddPaymentServices(builder.Configuration);
 
 // Configure JSON serialization for all HttpClient JSON extension methods
@@ -588,11 +577,10 @@ var contentSecurityPolicy = string.Join("; ",
     "form-action 'self'",
     "frame-ancestors 'none'"); // no other website may show DeCloud inside its own page
 
-// First in line, so that it covers every answer. Customers' own sites pass through here too
-// (SubdomainProxyMiddleware) and decide for themselves.
+// First in line, so that it covers every answer. Customers' own sites never come through here:
+// Caddy sends their visitors straight to the node.
 app.Use((context, next) =>
 {
-    if (!context.Request.Headers.ContainsKey("X-DeCloud-Subdomain"))
     {
         var headers = context.Response.Headers;
 
@@ -966,8 +954,6 @@ app.UseWebSockets(new WebSocketOptions
 {
     KeepAliveInterval = TimeSpan.FromSeconds(30)
 });
-
-app.UseSubdomainProxy();
 
 app.UseCors();
 
