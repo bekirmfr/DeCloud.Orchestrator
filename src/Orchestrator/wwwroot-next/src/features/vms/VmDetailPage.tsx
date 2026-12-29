@@ -12,6 +12,7 @@ import { MoreNodesForVm, NewTermsOfNode } from "./VmTerms";
 import { isAccepted } from "../nodes/nodeTerms";
 import { SshAccess } from "../direct-access/SshAccess";
 import { ExportCard } from "./ExportCard";
+import { describeRule, useSolutionsOfVm } from "../solutions/solutions";
 import { countryName } from "../deploy/constraintNames";
 import { AddressListCredit, CountryCheck } from "../nodes/Place";
 import { credits } from "../billing/useBalance";
@@ -51,7 +52,7 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
   );
 }
 
-const Row = ({ k, v }: { k: string; v: React.ReactNode }) => (
+const Row = ({ k, v }: { k: React.ReactNode; v: React.ReactNode }) => (
   <div style={{ display: "flex", justifyContent: "space-between", gap: 16, padding: "6px 0", borderTop: "1px solid var(--border-subtle)" }}>
     <span style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>{k}</span>
     <span style={{ fontFamily: "var(--font-mono)", fontSize: 12.5, textAlign: "right", minWidth: 0 }}>{v ?? "—"}</span>
@@ -178,6 +179,7 @@ export function VmDetailPage() {
   const { data, isLoading, error } = useVm(api, id);
   useVmRealtime(id); // live status/access-info via SignalR (subscribe on mount)
   const { data: metrics } = useVmMetrics(api, id); // REST seed + live-patched by useVmRealtime
+  const { data: solutions } = useSolutionsOfVm(api, id);
   const action = useVmAction(api);
   const del = useDeleteVm(api);
 
@@ -196,7 +198,8 @@ export function VmDetailPage() {
     action.mutate({ id, action: a });
   }
   function onDelete() {
-    if (!window.confirm(`Delete VM "${vm.name}"? This cannot be undone.`)) return;
+    const affected = solutions?.length ? ` It is missing then in: ${solutions.map((s) => s.solution.name).join(", ")}.` : "";
+    if (!window.confirm(`Delete VM "${vm.name}"? This cannot be undone.${affected}`)) return;
     del.mutate(id, { onSuccess: () => navigate("/vms") });
   }
 
@@ -276,6 +279,19 @@ export function VmDetailPage() {
           {vm.stoppedAt && <Row k="Stopped" v={new Date(vm.stoppedAt).toLocaleString()} />}
           {data.hostNode?.countryConfirmed && <AddressListCredit />}
         </Card>
+
+        {!!solutions?.length && (
+          <Card title="Solutions">
+            {solutions.map(({ solution, health }) => {
+              const name = solution.parts.find((p) => p.vmId === id)?.name ?? "";
+              const rules = solution.rules.filter((r) => r.parts.includes(name)).map(describeRule);
+              return (
+                <Row key={solution.id} k={<Link to={`/solutions/${solution.id}`}>{solution.name}</Link>}
+                  v={<span style={{ color: health.healthy ? undefined : "var(--warning)" }}>{health.healthy ? rules.join("; ") || "no rules" : "needs a look"}</span>} />
+              );
+            })}
+          </Card>
+        )}
 
         <CopiesCard vm={vm} />
 

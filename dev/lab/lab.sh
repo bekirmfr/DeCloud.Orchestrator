@@ -319,6 +319,23 @@ customer_vm() {
     wait_for 1500 "VM $VM to run" vm_is "$VM" 3
     [ "$(vm_node "$VM")" = "$B_ID" ] || die "VM $VM runs on $(vm_node "$VM"), not node B"
 }
+# vm_beside <vm id> <name> <copies>: a VM that has to stay on that VM's node, made
+# as the Deploy page does it (a solution of the two); its id in VM.
+vm_beside() {
+    local design solution check applied
+    design="$(jq -n --arg id "$1" --arg name "$2" --argjson copies "$3" '{name:"Lab", rules:[{kind:"same-node", parts:["first", $name]}],
+        parts:[{name:"first", vmId:$id}, {name:$name, new:{spec:{virtualCpuCores:1, memoryBytes:1073741824,
+            diskBytes:10737418240, replicationFactor:$copies}}}]}')"
+    solution="$(api POST /api/solutions "$design" | jq .solution)"
+    check="$(api POST /api/solutions/check "$solution")"
+    jq -e .fits <<<"$check" >/dev/null || die "VM $2 has no place beside VM $1: $check"
+    applied="$(api POST "/api/solutions/$(jq -r .id <<<"$solution")/apply" "$(jq --argjson r "$(jq .revision <<<"$solution")" \
+        '{revision:$r, nodes:(.parts | map({(.name):.nodeId}) | add), hourlyRate, templateFees}' <<<"$check")")"
+    VM="$(jq -r --arg name "$2" '.results[] | select(.name == $name) | .vmId // empty' <<<"$applied")"
+    [ -n "$VM" ] || die "VM $2 was not created: $applied"
+    wait_for 1500 "VM $VM to run" vm_is "$VM" 3
+    [ "$(vm_node "$VM")" = "$(vm_node "$1")" ] || die "VM $VM doesn't run on the node of VM $1"
+}
 delete_vm() {
     api DELETE "/api/vms/$1" >/dev/null || die "deleting VM $1 failed"
     wait_for 600 "VM $1 to be deleted" vm_is "$1" 9
@@ -508,9 +525,10 @@ recipe_network() {
 # The purpose of the BlockStore: a node dies for good, and its VM comes back
 # on another node from the blocks that node's store already holds.
 recipe_lost_node() {
-    say "Lost node: a VM on node B with one copy"
+    say "Lost node: a VM on node B with one copy, and one that has to stay with it"
     new_tenant
-    local vm; customer_vm lab-copied-vm 1; vm="$VM"
+    local vm second; customer_vm lab-copied-vm 1; vm="$VM"
+    vm_beside "$vm" lab-beside-vm 1; second="$VM"
     wait_for 900 "VM $vm to finish its first boot" vm_settled "$NODE_B" "$vm"
     local files; files="$(in_vm "$NODE_B" "$vm" "$NOTE_FILES")" || die "noting the files of VM $vm failed"
     [ "$(head -n 1 <<<"$files")" -gt 1000 ] || die "too few files to compare in VM $vm: $files"
@@ -522,6 +540,7 @@ recipe_lost_node() {
     wait_for 3600 "a full copy of version $version or later" confirmed_from "$vm" "$version"
     # Counted and signed by the block store on the VM's node, not by the orchestrator's own count.
     wait_for 900 "that copy being confirmed by the node's own block store" by_the_stores "$vm"
+    wait_for 1800 "a full copy of the second VM" confirmed_from "$second" 1
 
     say "Lost node: node B is lost for good; the VM is rebuilt on another node"
     docker kill "$NODE_B" >/dev/null
@@ -538,6 +557,11 @@ recipe_lost_node() {
     local after; after="$(in_vm "$new" "$vm" "$SAME_FILES")" || true
     [ "$after" = "$files" ] || die "files of VM $vm changed in the rebuild: $after"
     say "$(head -n 1 <<<"$files") files are the same"
+
+    wait_for 1800 "the second VM to run on another node" moved_from "$second" "$B_ID"
+    [ "$(vm_node "$second")" = "$(vm_node "$vm")" ] || die "the two VMs that have to stay together came back on different nodes"
+    wait_for 600 "the second VM to boot" vm_answers "$new" "$second"
+    say "Both came back together"
 }
 
 # --- Migration: a VM of node B moves to node A, by the calls of the website.

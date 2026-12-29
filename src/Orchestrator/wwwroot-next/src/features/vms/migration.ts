@@ -32,6 +32,7 @@ export interface MigrationNode {
   hourlyRate: number;
   uptimePercentage: number;
   networkSpeed?: NetworkSpeed | null;
+  breaks?: string[];             // rules of its solutions that wouldn't hold with the VM there
 }
 
 export interface MigrationOptions {

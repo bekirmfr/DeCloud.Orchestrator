@@ -20,6 +20,8 @@ import { SshLogin } from "./SshLogin";
 import type { AppError } from "../../api/errors";
 import { useOnlineNodes } from "../nodes/useNodes";
 import { cores, VmSpec } from "../vms/VmSpec";
+import { SolutionPlan } from "../solutions/SolutionPlan";
+import { besideDesign, useDeployTogether, useRunningVms, useSolutionCheck } from "../solutions/solutions";
 
 // Phase 3 · deploy sub-step 2 — the ONE-CLICK deploy page.
 // Route: /app/marketplace/:slug/deploy. The hot path is a single button:
@@ -115,6 +117,9 @@ export function DeployPage() {
     const [userConstraints, setUserConstraints] = useState<Constraint[]>([]);
     const [revealed, setRevealed] = useState<{ vmId: string; password: string } | null>(null);
     const [depositOpen, setDepositOpen] = useState(false);
+    const [besideId, setBesideId] = useState("");         // the running VM whose node this one shares
+    const runningVms = useRunningVms(api).data;
+    const deployTogether = useDeployTogether(api);
 
     // ── EVERYTHING ABOVE THE EARLY RETURNS MUST BE UNCONDITIONAL ────────────
     // Rules of Hooks: the hook count has to be identical on every render. The
@@ -175,6 +180,21 @@ export function DeployPage() {
 
     const terms = useDeployTerms(api, pinnedNodeId, template && customSpec);
 
+    // Collect user-facing variable values (user override or declared default).
+    const environmentVariables: Record<string, string> = {};
+    for (const v of userVars) {
+        const val = (varValues[v.name] ?? v.defaultValue ?? "").trim();
+        if (val) environmentVariables[v.name] = val;
+    }
+
+    // Together with a running VM it becomes a small solution, and the server says before where both fit.
+    const beside = pinnedNodeId ? undefined : runningVms?.find((v) => v.id === besideId);
+    const design = beside && template ? besideDesign(beside, vmName.trim() || "new-vm", {
+        templateId: template.id, environmentVariables, spec: { ...customSpec, acceptedTerms: terms.accepted },
+    }) : null;
+    const together = useSolutionCheck(api, design);
+    const plan = beside ? together.data : undefined;
+
     /** Drop every spec edit so the eff* values fall back to RecommendedSpec. */
     function resetSpec() {
         setCpu(null); setMemGb(null); setDiskGb(null);
@@ -210,11 +230,16 @@ export function DeployPage() {
         const name = vmName.trim();
         if (!name) return;
         if (missingRequired.length > 0) return;
-        // Collect user-facing variable values (user override or declared default).
-        const environmentVariables: Record<string, string> = {};
-        for (const v of userVars) {
-            const val = (varValues[v.name] ?? v.defaultValue ?? "").trim();
-            if (val) environmentVariables[v.name] = val;
+        if (design) {
+            if (!plan) return;
+            try {
+                const made = (await deployTogether.mutateAsync({ design, check: plan })).find((r) => r.action === "create");
+                if (made?.vmId && shouldRevealPassword(made.password ?? undefined)) setRevealed({ vmId: made.vmId, password: made.password! });
+                else navigate(made?.vmId ? `/vms/${made.vmId}` : "/solutions");
+            } catch {
+                // Shown below, from deployTogether.error.
+            }
+            return;
         }
         const hasEnv = Object.keys(environmentVariables).length > 0;
         try {
@@ -309,9 +334,25 @@ export function DeployPage() {
                     </div>
                 )}
 
-                {deploy.error && (
+                {!pinnedNodeId && !!runningVms?.length && (
+                    <div style={{ marginTop: 16 }}>
+                        <label className="field">
+                            <span>On the same node as</span>
+                            <select value={besideId} onChange={(e) => setBesideId(e.target.value)}>
+                                <option value="">No particular VM</option>
+                                {runningVms.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+                            </select>
+                            <Hint>Keeps the two together, also if their node is lost. You find them under Solutions afterwards.</Hint>
+                        </label>
+                        {beside && together.error && <p role="alert" style={{ color: "var(--danger)", fontSize: "var(--text-sm)" }}>{together.error.message}</p>}
+                        {beside && !plan && !together.error && <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>Looking for a node for both…</p>}
+                        {plan && <SolutionPlan check={plan} constraintsOf={(name) => (name === beside?.name ? undefined : allConstraints)} />}
+                    </div>
+                )}
+
+                {(design ? deployTogether.error : deploy.error) && (
                     <p role="alert" style={{ color: "var(--danger)", fontSize: "var(--text-sm)", marginTop: 12 }}>
-                        {(deploy.error as AppError)?.message ?? "Deployment failed."}
+                        {(design ? deployTogether.error : deploy.error)?.message ?? "Deployment failed."}
                     </p>
                 )}
 
@@ -482,9 +523,10 @@ export function DeployPage() {
                     <button
                         className="btn-primary"
                         onClick={onDeploy}
-                        disabled={blocked || terms.missing || !vmName.trim() || deploy.isPending || floorErrors.length > 0 || missingRequired.length > 0}
+                        disabled={blocked || terms.missing || !vmName.trim() || deploy.isPending || floorErrors.length > 0 || missingRequired.length > 0 ||
+                            deployTogether.isPending || (!!beside && (!plan?.fits || !!plan.creditRefusal || together.isPlaceholderData))}
                     >
-                        {deploy.isPending
+                        {deploy.isPending || deployTogether.isPending
                             ? "Deploying…"
                             : customize
                                 ? "Deploy with these settings"

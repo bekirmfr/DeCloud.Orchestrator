@@ -16,11 +16,14 @@ public class SolutionsController(DataStore dataStore, SolutionService solutions)
 {
     private string UserId => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
 
+    /// <param name="vmId">Only those with this VM. Null: all.</param>
     [HttpGet]
-    public async Task<ActionResult<ApiResponse<List<SolutionView>>>> List()
+    public async Task<ActionResult<ApiResponse<List<SolutionView>>>> List([FromQuery] string? vmId = null)
     {
         var views = new List<SolutionView>();
-        foreach (var solution in await dataStore.GetSolutionsAsync(UserId))
+        foreach (var solution in vmId == null
+                     ? await dataStore.GetSolutionsAsync(UserId)
+                     : await dataStore.GetSolutionsWithVmAsync(UserId, vmId))
             views.Add(await ViewAsync(solution));
         return Ok(ApiResponse<List<SolutionView>>.Ok(views));
     }
@@ -56,6 +59,15 @@ public class SolutionsController(DataStore dataStore, SolutionService solutions)
             return await solutions.CheckAsync(UserId, design, ct);
         });
 
+    /// <summary>
+    /// Starts everything that is still to be done. The answer holds the passwords of new VMs, and
+    /// nothing else ever does.
+    /// </summary>
+    [HttpPost("{id}/apply")]
+    public Task<ActionResult<ApiResponse<AppliedView>>> Apply(string id, [FromBody] SolutionApply asked, CancellationToken ct) =>
+        RunAsync(async () => await solutions.ApplyAsync(UserId, id, asked, ct) is { } applied
+            ? new AppliedView(await ViewAsync(applied.Solution), applied.Results) : null);
+
     private async Task<SolutionView> ViewAsync(Solution solution) => new(solution, await solutions.HealthAsync(solution));
 
     private async Task<ActionResult<ApiResponse<T>>> RunAsync<T>(Func<Task<T?>> action) where T : class
@@ -66,7 +78,7 @@ public class SolutionsController(DataStore dataStore, SolutionService solutions)
         }
         catch (SolutionRefusedException ex)
         {
-            return ex.Code == "CHANGED_MEANWHILE"
+            return ex.Code is "CHANGED_MEANWHILE" or "PLAN_CHANGED"
                 ? Conflict(ApiResponse<T>.Fail(ex.Code, ex.Message))
                 : BadRequest(ApiResponse<T>.Fail(ex.Code, ex.Message));
         }
@@ -75,4 +87,6 @@ public class SolutionsController(DataStore dataStore, SolutionService solutions)
     private NotFoundObjectResult Missing() => NotFound(ApiResponse<bool>.Fail("NOT_FOUND", "Solution not found"));
 
     public sealed record SolutionView(Solution Solution, SolutionHealth Health);
+
+    public sealed record AppliedView(SolutionView Solution, List<PartResult> Results);
 }

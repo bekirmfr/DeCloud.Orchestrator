@@ -82,6 +82,67 @@ public class VmService : IVmService
     public async Task<CreateVmResponse> CreateVmAsync(string userId, CreateVmRequest request, string? targetNodeId = null)
     {
         var isSystemVm = request.Role is VmRole.Relay or VmRole.Dht or VmRole.BlockStore;
+        if (!isSystemVm && await WhyNotAllowedAsync(userId) is { } notAllowed) return notAllowed;
+
+        var (vm, refused) = await DraftAsync(userId, request);
+        if (vm == null) return refused!;
+
+        // A VM exists only once a node has room for it, and its price depends on that node.
+        // If none has room, this throws with the reason and nothing is stored.
+        var selectedNode = await ReserveNodeAsync(vm, targetNodeId);
+        var stored = false;
+        try
+        {
+            await AssignToNodeAsync(vm, selectedNode);
+            if (isSystemVm)
+                await _dataStore.SaveVmAsync(vm);
+            else if (await _creditLimit.StartAsync(
+                         userId, [(vm, vm.BillingInfo.HourlyRateCrypto)], () => _dataStore.SaveVmAsync(vm)) is { } refusal)
+                return new CreateVmResponse(string.Empty, VmStatus.Pending, refusal, "INSUFFICIENT_BALANCE");
+            stored = true;
+        }
+        finally
+        {
+            if (!stored) await _schedulingService.ReleaseNodeAsync(vm.Spec, selectedNode.Id);
+        }
+
+        var password = await SetUpAsync(vm, selectedNode);
+        return new CreateVmResponse(
+            vm.Id,
+            vm.Status,
+            "VM created and queued for scheduling",
+            Error: null,
+            Password: password);
+    }
+
+    /// <inheritdoc />
+    public async Task<CreateVmResponse?> WhyNotAllowedAsync(string userId)
+    {
+        // ── Compliance: enforcement gate ─────────────────────────────────────────────
+        // One predicate over two boundaries: an internal suspension (User.Status) or a
+        // provenance-bearing denylist entry. Checked server-side at action time, never
+        // via a JWT claim, so a block takes effect immediately. Withhold-of-service
+        // only — funds are untouched. The reason is deliberately not surfaced.
+        if (await _blocklistService.IsWalletBlockedAsync(userId))
+            return new CreateVmResponse(string.Empty, VmStatus.Pending,
+                "Your account is not permitted to deploy.", "WALLET_BLOCKED");
+
+        // ── Compliance: Terms of Service gate ────────────────────────────────────────
+        // Checked server-side here — never via the JWT claim — so a freshly required
+        // (re-)acceptance takes effect immediately rather than after the ~60-min
+        // access-token lifetime.
+        if (!await _tosService.HasAcceptedCurrentAsync(userId))
+            return new CreateVmResponse(string.Empty, VmStatus.Pending,
+                "You must accept the current Terms of Service before deploying.",
+                "TOS_NOT_ACCEPTED");
+
+        return null;
+    }
+
+    /// <inheritdoc />
+    public async Task<(VirtualMachine? Vm, CreateVmResponse? Refusal)> DraftAsync(string userId, CreateVmRequest request)
+    {
+        var isSystemVm = request.Role is VmRole.Relay or VmRole.Dht or VmRole.BlockStore;
 
         // ════════════════════════════════════════════════════════════════════════
         // VM Name Pipeline: sanitize → validate → unique suffix → uniqueness check
@@ -90,8 +151,8 @@ public class VmService : IVmService
         var (canonicalName, nameError) = await _nameService.GenerateCanonicalNameAsync(request.Name, userId);
         if (canonicalName == null)
         {
-            return new CreateVmResponse(string.Empty, VmStatus.Pending,
-                nameError ?? "Invalid VM name", "INVALID_NAME");
+            return (null, new CreateVmResponse(string.Empty, VmStatus.Pending,
+                nameError ?? "Invalid VM name", "INVALID_NAME"));
         }
 
         // Validate user exists
@@ -101,35 +162,11 @@ public class VmService : IVmService
             user = existingUser;
         }
 
-        // ── Compliance: enforcement gate (tenant VMs only) ───────────────────────────
-        // One predicate over two boundaries: an internal suspension (User.Status) or a
-        // provenance-bearing denylist entry. Checked server-side at action time, never
-        // via a JWT claim, so a block takes effect immediately. Withhold-of-service
-        // only — funds are untouched. The reason is deliberately not surfaced.
-        if (!isSystemVm && await _blocklistService.IsWalletBlockedAsync(userId))
-        {
-            return new CreateVmResponse(string.Empty, VmStatus.Pending,
-                "Your account is not permitted to deploy.", "WALLET_BLOCKED");
-        }
-
-        // ── Compliance: Terms of Service gate (tenant VMs only) ──────────────────────
-        // System VMs deploy under userId "system" and are exempt. Checked server-side
-        // here — never via the JWT claim — so a freshly required (re-)acceptance takes
-        // effect immediately rather than after the ~60-min access-token lifetime.
-        if (!isSystemVm && !await _tosService.HasAcceptedCurrentAsync(userId))
-        {
-            return new CreateVmResponse(string.Empty, VmStatus.Pending,
-                "You must accept the current Terms of Service before deploying.",
-                "TOS_NOT_ACCEPTED");
-        }
-
         var (prepared, template, templateVersionNumber, unprepared) = await PrepareAsync(
             userId, request with { Name = canonicalName });
-        if (unprepared != null) return unprepared;
+        if (unprepared != null) return (null, unprepared);
         request = prepared;
         var replicationFactor = request.Spec.ReplicationFactor;
-
-        var password = isSystemVm ? null : GeneratePassword();
 
         var vm = new VirtualMachine
         {
@@ -277,39 +314,28 @@ public class VmService : IVmService
                 _logger.LogError(
                     "System VM {VmId} ({VmType}) failed label validation: {Error}",
                     vm.Id, vm.Role, labelError);
-                return new CreateVmResponse(string.Empty, VmStatus.Pending,
-                    labelError, "INVALID_LABELS");
+                return (null, new CreateVmResponse(string.Empty, VmStatus.Pending,
+                    labelError, "INVALID_LABELS"));
             }
         }
 
-        // A VM exists only once a node has room for it, and its price depends on that node.
-        // If none has room, this throws with the reason and nothing is stored.
-        var selectedNode = await ReserveNodeAsync(vm, targetNodeId);
-        var stored = false;
-        try
-        {
-            await AssignToNodeAsync(vm, selectedNode);
-            if (isSystemVm)
-                await _dataStore.SaveVmAsync(vm);
-            else if (await _creditLimit.StartAsync(
-                         vm, vm.BillingInfo.HourlyRateCrypto, () => _dataStore.SaveVmAsync(vm)) is { } refusal)
-                return new CreateVmResponse(string.Empty, VmStatus.Pending, refusal, "INSUFFICIENT_BALANCE");
-            stored = true;
-        }
-        finally
-        {
-            if (!stored) await _schedulingService.ReleaseNodeAsync(vm.Spec, selectedNode.Id);
-        }
+        return (vm, null);
+    }
+
+    /// <inheritdoc />
+    public async Task<string?> SetUpAsync(VirtualMachine vm, Node selectedNode)
+    {
+        var password = vm.OwnerId == null ? null : GeneratePassword();
 
         _logger.LogInformation("VM queued for scheduling: {VmId} ({Name}) for user {UserId}",
-            vm.Id, vm.Name, userId);
+            vm.Id, vm.Name, vm.OwnerId ?? "system");
 
         await _eventService.EmitAsync(new OrchestratorEvent
         {
             Type = EventType.VmScheduled,
             ResourceType = "vm",
             ResourceId = vm.Id,
-            UserId = userId,
+            UserId = vm.OwnerId ?? "system",
             Payload = new Dictionary<string, object>
             {
                 ["Name"] = vm.Name,
@@ -335,16 +361,14 @@ public class VmService : IVmService
             throw;
         }
 
-        return new CreateVmResponse(
-            vm.Id,
-            vm.Status,
-            "VM created and queued for scheduling",
-            Error: null,
-            Password: password);
+        return password;
     }
 
-    /// <inheritdoc />
-    public async Task<PreparedVm> PrepareAsync(string userId, CreateVmRequest request)
+    /// <param name="Refusal">Why there can be no such VM, or null.</param>
+    private sealed record PreparedVm(CreateVmRequest Request, VmTemplate? Template, int TemplateVersion, CreateVmResponse? Refusal);
+
+    /// <summary>The request with the platform's defaults and what the template's author asks for, checked.</summary>
+    private async Task<PreparedVm> PrepareAsync(string userId, CreateVmRequest request)
     {
         var isSystemVm = request.Role is VmRole.Relay or VmRole.Dht or VmRole.BlockStore;
         PreparedVm Refuse(string message, string code) =>
@@ -1025,10 +1049,8 @@ public class VmService : IVmService
         return selectedNode;
     }
 
-    /// <summary>
-    /// Assigns the VM to the node that holds its resources, and sets its price there.
-    /// </summary>
-    private async Task AssignToNodeAsync(VirtualMachine vm, Node selectedNode)
+    /// <inheritdoc />
+    public async Task AssignToNodeAsync(VirtualMachine vm, Node selectedNode)
     {
         var config = await _configService.GetConfigAsync();
 

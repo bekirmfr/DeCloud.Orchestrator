@@ -79,6 +79,7 @@ public sealed class VmMover : BackgroundService
     private readonly IVmNotificationService _notifications;
     private readonly VmRebuilder _rebuilder;
     private readonly CreditLimit _creditLimit;
+    private readonly VmPartners _partners;
     private readonly ISchedulingConfigService _config;
     private readonly IConstraintEvaluator _constraints;
     private readonly HttpClient _http;
@@ -104,7 +105,7 @@ public sealed class VmMover : BackgroundService
 
     public VmMover(
         DataStore dataStore, IVmSchedulingService scheduling, IVmService vms, IVmLifecycleManager lifecycle,
-        IVmNotificationService notifications, VmRebuilder rebuilder, CreditLimit creditLimit,
+        IVmNotificationService notifications, VmRebuilder rebuilder, CreditLimit creditLimit, VmPartners partners,
         ISchedulingConfigService config, IConstraintEvaluator constraints, IHttpClientFactory http,
         IOptions<MoveOptions> options, NoticeService notices, ILogger<VmMover> logger)
     {
@@ -115,6 +116,7 @@ public sealed class VmMover : BackgroundService
         _notifications = notifications;
         _rebuilder = rebuilder;
         _creditLimit = creditLimit;
+        _partners = partners;
         _config = config;
         _constraints = constraints;
         _http = http.CreateClient();
@@ -290,13 +292,17 @@ public sealed class VmMover : BackgroundService
 
             var targets = await TargetsAsync(vm, rules, size, ct);
             if (forNoMore) targets.RemoveAll(t => t.HourlyRate > vm.BillingInfo.HourlyRateCrypto);
+            // Its owner is warned and decides; a move that nobody asked for must not break a solution.
+            var partners = byOwner ? [] : await _partners.OfAsync(vm);
+            targets.RemoveAll(t => partners.Any(p => !p.Allows(t.Node)));
             var chosen = nodeId != null
                 ? targets.FirstOrDefault(t => t.Node.Id == nodeId)
                 : targets.FirstOrDefault(t => t.RejectionReason == null);
             if (chosen == null)
                 throw new MoveRefusedException("NO_NODE", nodeId != null
                     ? "This node isn't available."
-                    : $"No other node fits this VM and these rules now{(forNoMore ? " without costing more" : "")}.");
+                    : $"No other node fits this VM and these rules now{(forNoMore ? " without costing more" : "")}" +
+                      (partners.Count > 0 ? $", with the rules of its solution {partners[0].Solution}." : "."));
             if (chosen.RejectionReason != null)
                 throw new MoveRefusedException("NODE_REJECTED", $"This node can't take the VM: {chosen.RejectionReason}");
 
@@ -309,25 +315,63 @@ public sealed class VmMover : BackgroundService
                 if (reserved == null)
                     throw new MoveRefusedException("NODE_REJECTED", $"This node can't take the VM: {rejection}");
 
-                vm.Move = new VmMove
-                {
-                    SourceNodeId = source!.Id,
-                    TargetNodeId = chosen.Node.Id,
-                    TargetNodeName = chosen.Node.Name,
-                    HourlyRate = chosen.HourlyRate,
-                    Size = size,
-                    Constraints = rules.Count > 0 ? rules : null,
-                    WaitForOwner = waitForOwner,
-                };
-                _seen.Remove(vm.Id);
-                await SaveAsync(vm, $"Moving to node {chosen.Node.Name}. The VM keeps running while its disk is copied.");
-                _logger.LogInformation("VM {VmId} moves from node {Source} to {Target}", vm.Id, source.Id, chosen.Node.Id);
+                await BeginHeldAsync(vm, chosen.Node, chosen.HourlyRate, rules, size, waitForOwner);
             }
         }
         finally
         {
             _oneAtATime.Release();
         }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="action"/> while no move starts, goes on or ends, so that it can plan
+    /// for several VMs and then begin (<see cref="BeginHeldAsync"/>).
+    /// </summary>
+    public async Task AloneAsync(Func<Task> action, CancellationToken ct)
+    {
+        await _oneAtATime.WaitAsync(ct);
+        try { await action(); }
+        finally { _oneAtATime.Release(); }
+    }
+
+    /// <summary>
+    /// Begins a change that was checked, and whose room on <paramref name="node"/> is held: new
+    /// rules, a new size where the VM is, or a move. Only for those that hold <see cref="_oneAtATime"/>.
+    /// </summary>
+    public async Task BeginHeldAsync(
+        VirtualMachine vm, Node node, decimal hourlyRate, List<Constraint> rules, VmSize? size, bool waitForOwner)
+    {
+        if (node.Id == vm.NodeId && size == null)
+        {
+            KeepRules(vm, rules);
+            await SaveAsync(vm, rules.Count == 0
+                ? "The rules for where this VM may run were removed."
+                : $"The rules for where this VM may run were changed ({rules.Count}). It stays on its node.");
+            await _dataStore.ClearMetChangesAsync(vm);
+            return;
+        }
+
+        vm.Move = new VmMove
+        {
+            SourceNodeId = vm.NodeId!,
+            TargetNodeId = node.Id,
+            TargetNodeName = node.Name,
+            HourlyRate = hourlyRate,
+            Size = size,
+            Constraints = rules.Count > 0 ? rules : null,
+            WaitForOwner = waitForOwner,
+        };
+        if (vm.Move.StaysOnNode)
+        {
+            await StepAsync(vm, VmMoveStep.Stopping, $"The VM is shut down to change its size to {Describe(vm.Spec.With(size))}.");
+            await _vms.PerformVmActionAsync(vm.Id, VmAction.Stop, forMove: true);
+            _logger.LogInformation("VM {VmId} changes to {Size} on node {NodeId}", vm.Id, size, node.Id);
+            return;
+        }
+        _seen.Remove(vm.Id);
+        await SaveAsync(vm, $"Moving to node {node.Name}. The VM keeps running while its disk is copied.");
+        _logger.LogInformation("VM {VmId} moves from node {Source} to {Target}", vm.Id, vm.NodeId, node.Id);
     }
 
     /// <summary>
@@ -342,10 +386,7 @@ public sealed class VmMover : BackgroundService
 
         if (size == null)
         {
-            KeepRules(vm, rules);
-            await SaveAsync(vm, rules.Count == 0
-                ? "The rules for where this VM may run were removed."
-                : $"The rules for where this VM may run were changed ({rules.Count}). It stays on its node.");
+            await BeginHeldAsync(vm, node.Node, node.HourlyRate, rules, size, waitForOwner: false);
             return;
         }
 
@@ -354,19 +395,7 @@ public sealed class VmMover : BackgroundService
             var (reserved, rejection) = await _scheduling.ReserveNodeForVmAsync(
                 vm.Spec.GrowthTo(vm.Spec.With(size)), node.Node.Id, bypassChecks: true, ct: ct);
             if (reserved == null) throw new MoveRefusedException("NODE_REJECTED", $"The VM can't stay on its node: {rejection}");
-
-            vm.Move = new VmMove
-            {
-                SourceNodeId = node.Node.Id,
-                TargetNodeId = node.Node.Id,
-                TargetNodeName = node.Node.Name,
-                HourlyRate = node.HourlyRate,
-                Size = size,
-                Constraints = rules.Count > 0 ? rules : null,
-            };
-            await StepAsync(vm, VmMoveStep.Stopping, $"The VM is shut down to change its size to {Describe(vm.Spec.With(size))}.");
-            await _vms.PerformVmActionAsync(vm.Id, VmAction.Stop, forMove: true);
-            _logger.LogInformation("VM {VmId} changes to {Size} on node {NodeId}", vm.Id, size, node.Node.Id);
+            await BeginHeldAsync(vm, node.Node, node.HourlyRate, rules, size, waitForOwner: false);
         }, ct);
     }
 
@@ -390,7 +419,7 @@ public sealed class VmMover : BackgroundService
     {
         if (!byOwner || hourlyRate <= vm.BillingInfo.HourlyRateCrypto)
             await begin();
-        else if (await _creditLimit.StartAsync(vm, hourlyRate, begin, ct) is { } refusal)
+        else if (await _creditLimit.StartAsync(vm.OwnerId!, [(vm, hourlyRate)], begin, ct) is { } refusal)
             throw new MoveRefusedException("INSUFFICIENT_BALANCE", refusal);
     }
 
@@ -666,6 +695,7 @@ public sealed class VmMover : BackgroundService
             vm.BillingInfo.HourlyRateCrypto = rate.Total;
             vm.BillingInfo.HourlyRateSplit = rate.ToCostSplit();
             await EndAsync(vm, $"The VM now has {Describe(vm.Spec)}.", VmMessageLevel.Info);
+            await _dataStore.ClearMetChangesAsync(vm);
         }
         else if (vm.Status is VmStatus.Error or VmStatus.Stopped)
             await EndAsync(vm, "The VM didn't start with its new size. It gets the old one back and starts again.", VmMessageLevel.Error);
