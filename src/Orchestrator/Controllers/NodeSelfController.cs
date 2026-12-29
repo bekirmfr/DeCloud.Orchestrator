@@ -806,6 +806,39 @@ public class NodeSelfController : ControllerBase
     }
 
     /// <summary>
+    /// The extra terms of this node, for `decloud terms`, with every use that can be forbidden.
+    /// So a new kind of use needs no new version of the node's software.
+    /// </summary>
+    [HttpGet("terms")]
+    public async Task<ActionResult<NodeTermsResponse>> GetTerms()
+    {
+        if (GetNodeIdFromToken() is not { Length: > 0 } nodeId)
+            return Unauthorized("Invalid node token");
+        return await _dataStore.GetNodeAsync(nodeId) is { } node
+            ? Ok(NodeTermsResponse.Of(node))
+            : NotFound("Node not registered");
+    }
+
+    /// <summary>The same as the owner does on the website.</summary>
+    [HttpPut("terms")]
+    public async Task<ActionResult<NodeTermsResponse>> SetTerms([FromBody] SetTermsRequest request)
+    {
+        if (GetNodeIdFromToken() is not { Length: > 0 } nodeId)
+            return Unauthorized("Invalid node token");
+        if (await _dataStore.GetNodeAsync(nodeId) is not { } node)
+            return NotFound("Node not registered");
+        return await _nodeService.SetTermsAsync(node, request) is { } error
+            ? BadRequest(new { error })
+            : Ok(NodeTermsResponse.Of(node));
+    }
+
+    public record NodeTermsResponse(NodeUse[] Uses, List<NodeUse> Forbidden, string? ConditionsUrl)
+    {
+        public static NodeTermsResponse Of(Node node) =>
+            new(Enum.GetValues<NodeUse>(), node.Terms?.Forbidden ?? [], node.Terms?.ConditionsUrl);
+    }
+
+    /// <summary>
     /// Update node profile (name, description, tags, pricing)
     /// </summary>
     [HttpPatch("profile")]

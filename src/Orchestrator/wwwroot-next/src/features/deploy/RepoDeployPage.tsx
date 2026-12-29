@@ -4,6 +4,7 @@ import { useAuth } from "../../auth/AuthProvider";
 import {
   useTemplate, useDeploy, useBalance, useDebounced, usePriceEstimate, creditNeeded,
 } from "./useDeploy";
+import { useDeployTerms } from "./useDeployTerms";
 import { DeployTarget } from "./DeployTarget";
 import { DeployCost } from "./DeployCost";
 import { DepositModal } from "../billing/DepositModal";
@@ -88,6 +89,8 @@ export function RepoDeployPage() {
   const needed = creditNeeded(balance, price);
   const blocked = !!balance && needed != null && balance.balance < needed;
 
+  const terms = useDeployTerms(api, pinnedNodeId, customSpec);
+
   // ── validation (mirrors repo-deploy.js validateForm) ──────────────────────
   const url = sourceUrl.trim();
   const urlErr = !url ? "Repository URL is required." : !validRepoUrl(url) ? "Use https://host/owner/repo or git@host:owner/repo." : "";
@@ -97,7 +100,7 @@ export function RepoDeployPage() {
   const keyErr = !isPrivate ? "" : !deployKey.trim() ? "Paste your private deploy key, or turn off “Private repository”." : !deployKey.includes("BEGIN") ? "This doesn’t look like a private key (missing BEGIN header)." : "";
   const envErrs = envRows.map((r, i) => envRowError(r.key, i, envRows));
   const envOk = envErrs.every((e) => !e);
-  const canDeploy = !!vmName.trim() && !urlErr && !portErr && !keyErr && envOk && !blocked && !!template.data && !deploy.isPending;
+  const canDeploy = !!vmName.trim() && !urlErr && !portErr && !keyErr && envOk && !blocked && !terms.missing && !!template.data && !deploy.isPending;
 
   function addEnvRow() { setEnvRows((rows) => [...rows, { key: "", value: "" }]); }
   function updateEnvRow(i: number, patch: Partial<EnvRow>) {
@@ -131,7 +134,7 @@ export function RepoDeployPage() {
     try {
       const result = await deploy.mutateAsync({
         templateId: template.data.id,
-        payload: { vmName: vmName.trim(), environmentVariables, customSpec, nodeId: pinnedNodeId },
+        payload: { vmName: vmName.trim(), environmentVariables, customSpec, nodeId: pinnedNodeId, acceptedTerms: terms.accepted },
       });
       // The server returns the password only once.
       if (shouldRevealPassword(result.password)) setRevealed({ vmId: result.vmId, password: result.password });
@@ -249,6 +252,8 @@ export function RepoDeployPage() {
       )}
 
       <DeployCost price={price} balance={balance} needed={needed} onBuy={() => setDepositOpen(true)} />
+
+      {terms.view}
 
       <button className="btn-primary" disabled={!canDeploy} onClick={onDeploy} style={{ alignSelf: "start" }}>
         {deploy.isPending ? "Deploying…" : "Deploy"}

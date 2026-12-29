@@ -315,6 +315,10 @@ public class VmSchedulingService : IVmSchedulingService
                 $"Limit: {config.Limits.MaxUtilizationPercent}%)", availability);
         }
 
+        // Last, so that this reason means: accept the terms, and the VM can go there.
+        if (node.Terms?.AcceptedBy(spec.AcceptedTerms) == false)
+            return (NodeTerms.NotAccepted, availability);
+
         return (null, availability);
     }
 

@@ -43,6 +43,7 @@ export interface MigrationOptions {
   ownNodeRejection?: string | null; // why the VM can't stay there
   newSize: boolean;
   fixedRules: Constraint[];         // of the template's author
+  termsToAccept: SchedulingPreview["termsToAccept"];
 }
 
 export interface VmSize { virtualCpuCores: number; memoryBytes: number; diskBytes: number }

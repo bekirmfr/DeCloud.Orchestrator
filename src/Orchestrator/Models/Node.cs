@@ -79,6 +79,9 @@ public class Node
     public int? AgentTlsPort { get; set; }
     public string? AgentTlsCertificate { get; set; }
 
+    /// <summary>What the owner asks of customers on top of DeCloud's terms. Null: nothing.</summary>
+    public NodeTerms? Terms { get; set; }
+
     // Resources
     public HardwareInventory HardwareInventory { get; set; } = new();
     /// <summary>

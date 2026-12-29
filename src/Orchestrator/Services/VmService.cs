@@ -147,6 +147,8 @@ public class VmService : IVmService
                 "TOS_NOT_ACCEPTED");
         }
 
+        request.Spec.AcceptedTerms = AcceptedTerms.Add(null, request.Spec.AcceptedTerms);
+
         // Generate memorable password
         var password = isSystemVm ? null : GenerateMemorablePassword();
 
@@ -286,6 +288,8 @@ public class VmService : IVmService
             },
         };
         vm.LogMessage("The VM was created.", source: isSystemVm ? "system" : "user");
+        if (vm.Spec.AcceptedTerms is { } accepted)
+            vm.LogMessage($"Extra terms of nodes accepted: {accepted}.", source: "user");
 
         // ════════════════════════════════════════════════════════════════════════
         // Cloud-Init Processing (Priority: Custom > Template > None)
@@ -936,7 +940,7 @@ public class VmService : IVmService
         var isSystemVmScheduling = vm.Category is VmCategory.System;
         var pointCost = isSystemVmScheduling
             ? vm.Spec.ComputePointCost
-            : config.PointsFor(vm.Spec.QualityTier, vm.Spec.VirtualCpuCores);
+            : config.PointsFor(vm.Spec);
 
         // CRITICAL: Store point cost in VM spec before scheduling
         vm.Spec.ComputePointCost = pointCost;

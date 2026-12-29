@@ -10,6 +10,7 @@ import {
 } from "./useDeploy";
 import { ConstraintBuilder, MatchingNodes } from "./ConstraintBuilder";
 import { shouldRevealPassword, type DeployResult, type TemplateSpec, type Constraint } from "./deploySubmit";
+import { useDeployTerms } from "./useDeployTerms";
 import { DeployTarget } from "./DeployTarget";
 import { DeployCost } from "./DeployCost";
 import { DepositModal } from "../billing/DepositModal";
@@ -170,6 +171,8 @@ export function DeployPage() {
     const debouncedSpecJson = useDebounced(specJson, 400);
     const { data: price } = usePriceEstimate(api, debouncedSpecJson);
 
+    const terms = useDeployTerms(api, pinnedNodeId, template && customSpec);
+
     /** Drop every spec edit so the eff* values fall back to RecommendedSpec. */
     function resetSpec() {
         setCpu(null); setMemGb(null); setDiskGb(null);
@@ -219,7 +222,7 @@ export function DeployPage() {
                 // One-click sends NO customSpec so the server applies RecommendedSpec
                 // *and* its own template defaults. Customise sends a full spec — which
                 // is why customSpec above re-applies bandwidth/GPU explicitly.
-                payload: { vmName: name, customSpec: customize ? customSpec : null, environmentVariables: hasEnv ? environmentVariables : undefined, nodeId: pinnedNodeId },
+                payload: { vmName: name, customSpec: customize ? customSpec : null, environmentVariables: hasEnv ? environmentVariables : undefined, nodeId: pinnedNodeId, acceptedTerms: terms.accepted },
             });
             // Reveal only the human-readable generated password (legacy sniff).
             if (shouldRevealPassword(result.password)) {
@@ -466,11 +469,13 @@ export function DeployPage() {
                     </div>
                 )}
 
+                {terms.view && <div style={{ marginTop: "var(--space-4)" }}>{terms.view}</div>}
+
                 <div style={{ display: "flex", gap: 8, marginTop: "var(--space-4)" }}>
                     <button
                         className="btn-primary"
                         onClick={onDeploy}
-                        disabled={blocked || !vmName.trim() || deploy.isPending || floorErrors.length > 0 || missingRequired.length > 0}
+                        disabled={blocked || terms.missing || !vmName.trim() || deploy.isPending || floorErrors.length > 0 || missingRequired.length > 0}
                     >
                         {deploy.isPending
                             ? "Deploying…"

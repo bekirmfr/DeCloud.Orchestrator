@@ -68,7 +68,11 @@ public class NodesController : ControllerBase
     // resource pools, role health, earnings); see NodeView.From.
     private bool CallerOwnsOrAdmin(Node node)
     {
-        if (User.IsInRole("Admin")) return true;
+        return User.IsInRole("Admin") || CallerOwns(node);
+    }
+
+    private bool CallerOwns(Node node)
+    {
         var wallet = User.FindFirst("wallet")?.Value;
         return !string.IsNullOrEmpty(wallet)
             && string.Equals(wallet, node.WalletAddress, StringComparison.OrdinalIgnoreCase);
@@ -491,6 +495,23 @@ public class NodesController : ControllerBase
         }
 
         return Ok(ApiResponse<NodeView>.Ok(NodeView.From(node, CallerOwnsOrAdmin(node))));
+    }
+
+    /// <summary>
+    /// The owner says what customers must accept to run on their node. It counts for every VM
+    /// that is placed there from now on; those that run there stay.
+    /// </summary>
+    [HttpPut("{nodeId}/terms")]
+    public async Task<ActionResult<ApiResponse<NodeView>>> SetTerms(string nodeId, [FromBody] SetTermsRequest request)
+    {
+        if (await _dataStore.GetNodeAsync(nodeId) is not { } node)
+            return NotFound(ApiResponse<NodeView>.Fail("NOT_FOUND", "Node not found"));
+        if (!CallerOwns(node))
+            return Forbid();
+
+        return await _nodeService.SetTermsAsync(node, request) is { } error
+            ? BadRequest(ApiResponse<NodeView>.Fail("INVALID_TERMS", error))
+            : Ok(ApiResponse<NodeView>.Ok(NodeView.From(node, ownerOrAdmin: true)));
     }
 
     /// <summary>

@@ -209,6 +209,18 @@ public class NodeService : INodeService
         };
     }
 
+    public async Task<string?> SetTermsAsync(Node node, SetTermsRequest request)
+    {
+        var (terms, error) = NodeTerms.From(request.Forbidden, request.ConditionsUrl);
+        if (error != null)
+            return error;
+
+        node.Terms = terms;
+        await _dataStore.SaveNodeAsync(node);
+        _logger.LogInformation("Node {NodeId}: its owner forbids [{Forbidden}], conditions {Link}",
+            node.Id, string.Join(", ", terms?.Forbidden ?? []), terms?.ConditionsUrl ?? "none");
+        return null;
+    }
 
     // ============================================================================
     // Registration and Heartbeat
@@ -476,6 +488,7 @@ public class NodeService : INodeService
             PerformanceEvaluation = existingNode?.PerformanceEvaluation,
             NetworkSpeed = existingNode?.NetworkSpeed,
             AllocationConfig = existingNode?.AllocationConfig,
+            Terms = existingNode?.Terms,
             // Never null: a node between register and evaluate is read by
             // marketplace search and heartbeats, and the model's default is new().
             AllocatedResources = existingNode?.AllocatedResources ?? new ResourceSnapshot(),

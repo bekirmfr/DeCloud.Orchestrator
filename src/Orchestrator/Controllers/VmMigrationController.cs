@@ -43,7 +43,8 @@ public class VmMigrationController(
             targets.Where(t => t.RejectionReason == null).Select(Option).ToList(),
             vm.BillingInfo.HourlyRateCrypto,
             own == null ? null : Option(own), own?.RejectionReason, size != null,
-            await mover.RulesAsync(vm, []))));
+            await mover.RulesAsync(vm, []),
+            targets.Append(own).Select(t => t?.TermsToAccept).OfType<NodeTerms>().ToList())));
 
         static MigrationOption Option(MoveTarget t) => new(
             t.Node.Id, t.Node.Name, t.Node.Locality?.Country, t.Node.Locality?.CountryConfirmed == true, t.Node.Locality?.Region,
@@ -121,10 +122,12 @@ public class VmMigrationController(
     /// <param name="OwnNodeRejection">Why the VM can't stay there, null if it can.</param>
     /// <param name="NewSize">Whether the size changes: then the VM is off for a moment even if it stays.</param>
     /// <param name="FixedRules">The rules of the template's author, which always apply.</param>
+    /// <param name="TermsToAccept">Of the nodes, its own too, that could take it if its owner accepted them.</param>
     public record MigrationOptionsResponse(
         int TotalOnline, List<VmsController.RejectionReasonCount> RejectionReasons,
         List<MigrationOption> Nodes, decimal CurrentHourlyRate,
-        MigrationOption? OwnNode, string? OwnNodeRejection, bool NewSize, List<Constraint> FixedRules);
+        MigrationOption? OwnNode, string? OwnNodeRejection, bool NewSize, List<Constraint> FixedRules,
+        List<NodeTerms> TermsToAccept);
 
     /// <param name="NetworkBitsPerSecond">What the network card can do, not a measurement.</param>
     public record MigrationOption(

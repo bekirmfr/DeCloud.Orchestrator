@@ -42,7 +42,7 @@ public sealed class MoveRefusedException(string code, string message) : Exceptio
 }
 
 /// <summary>A node that a VM could move to, or why it can't.</summary>
-public sealed record MoveTarget(Node Node, decimal HourlyRate, string? RejectionReason);
+public sealed record MoveTarget(Node Node, decimal HourlyRate, string? RejectionReason, NodeTerms? TermsToAccept);
 
 /// <summary>
 /// Moves a VM to another node while both nodes are up:
@@ -133,8 +133,8 @@ public sealed class VmMover : BackgroundService
             VirtualCpuCores = virtualCpuCores,
             MemoryBytes = memoryBytes,
             DiskBytes = diskBytes,
-            ComputePointCost = (await _config.GetConfigAsync()).PointsFor(now.QualityTier, virtualCpuCores),
         };
+        size = size with { ComputePointCost = (await _config.GetConfigAsync()).PointsFor(now.With(size)) };
         refusal ??= (await _dataStore.GetTemplateOfVmAsync(vm))?.WhyTooSmall(now.With(size), now);
         return refusal == null ? size : throw new MoveRefusedException("INVALID_SIZE", refusal);
     }
@@ -161,7 +161,8 @@ public sealed class VmMover : BackgroundService
                 : growth is { MemoryBytes: 0, DiskBytes: 0, ComputePointCost: 0 } ? null
                 : await _scheduling.ValidateNodeForVmAsync(node, growth, ct));
         return new MoveTarget(
-            node, size == null ? vm.BillingInfo.HourlyRateCrypto : (await _rebuilder.RateAsync(vm, node, size)).Total, rejection);
+            node, size == null ? vm.BillingInfo.HourlyRateCrypto : (await _rebuilder.RateAsync(vm, node, size)).Total, rejection,
+            rejection == NodeTerms.NotAccepted ? node.Terms : null);
     }
 
     /// <summary>What the VM's own node must have free for its new size.</summary>
@@ -184,7 +185,7 @@ public sealed class VmMover : BackgroundService
         foreach (var scored in await _scheduling.GetScoredNodesForVmAsync(spec, ct))
             if (scored.Node.Id != vm.NodeId)
                 targets.Add(new MoveTarget(
-                    scored.Node, (await _rebuilder.RateAsync(vm, scored.Node, size)).Total, scored.RejectionReason));
+                    scored.Node, (await _rebuilder.RateAsync(vm, scored.Node, size)).Total, scored.RejectionReason, scored.TermsToAccept));
         return targets.OrderBy(t => t.RejectionReason != null).ToList();
     }
 

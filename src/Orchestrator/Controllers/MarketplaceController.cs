@@ -592,6 +592,9 @@ public class MarketplaceController : ControllerBase
                 request.CustomSpec,
                 request.EnvironmentVariables);
 
+            // Only the customer accepts terms, never a template's author in its spec.
+            vmRequest.Spec.AcceptedTerms = request.AcceptedTerms;
+
             if (!string.IsNullOrEmpty(request.NodeId))
             {
                 vmRequest = vmRequest with { NodeId = request.NodeId };
@@ -1387,6 +1390,9 @@ public class DeployTemplateRequest
     public VmSpec? CustomSpec { get; set; }
     public Dictionary<string, string>? EnvironmentVariables { get; set; }
     public string? NodeId { get; set; }
+
+    /// <summary>Beside the spec, because a deploy with the recommended settings sends none.</summary>
+    public AcceptedTerms? AcceptedTerms { get; set; }
 }
 
 /// <summary>

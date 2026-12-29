@@ -59,7 +59,15 @@ public sealed class Tenant
             ? key
             : throw new InvalidOperationException("DECLOUD_COMPANY_KEY is not set. Run the tests with dev/decloud-dev test.")));
 
-    private Tenant(Stack stack, EthECKey key)
+    /// <summary>The owners of the simulated nodes: the throwaway keys that registered them.</summary>
+    public static List<Tenant> NodeOwners(Stack stack) =>
+        (Environment.GetEnvironmentVariable("DECLOUD_NODE_KEYS") is { Length: > 0 } keys
+            ? keys
+            : throw new InvalidOperationException("DECLOUD_NODE_KEYS is not set. Run the tests with dev/decloud-dev test."))
+        .Split(' ').Select(key => new Tenant(stack, new EthECKey(key))).ToList();
+
+    /// <summary>With a wallet that the test has the key of.</summary>
+    public Tenant(Stack stack, EthECKey key)
     {
         _stack = stack;
         _key = key;
@@ -279,10 +287,10 @@ public sealed class Tenant
     }
 
     /// <summary>As an author: publish a template, approved by the stack's administrator; returns its id.</summary>
-    public async Task<string> PublishTemplateAsync(decimal price, int? tcpPort = null)
+    public async Task<string> PublishTemplateAsync(decimal price, int? tcpPort = null, object? acceptedTerms = null)
     {
         using var api = Api();
-        var spec = new { virtualCpuCores = 1, memoryBytes = 1L << 30, diskBytes = 10L << 30 };
+        var spec = new { virtualCpuCores = 1, memoryBytes = 1L << 30, diskBytes = 10L << 30, acceptedTerms };
         var created = await ReadAsync(await api.PostAsJsonAsync("/api/marketplace/templates/create", new
         {
             name = "Scenario template",

@@ -7,6 +7,7 @@ using Orchestrator.Interfaces.VmScheduling;
 using Orchestrator.Models;
 using Orchestrator.Persistence;
 using Orchestrator.Services;
+using Orchestrator.Services.VmScheduling;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -22,6 +23,7 @@ public class VmsController : ControllerBase
     private readonly INodeService _nodeService;
     private readonly IConstraintEvaluator _constraintEvaluator;
     private readonly IVmSchedulingService _schedulingService;
+    private readonly ISchedulingConfigService _schedulingConfig;
     private readonly DataStore _dataStore;
     private readonly CreditLimit _creditLimit;
     private readonly HttpClient _httpClient;
@@ -32,6 +34,7 @@ public class VmsController : ControllerBase
         INodeService nodeService,
         IConstraintEvaluator constraintEvaluator,
         IVmSchedulingService schedulingService,
+        ISchedulingConfigService schedulingConfig,
         DataStore dataStore,
         CreditLimit creditLimit,
         HttpClient httpClient,
@@ -41,6 +44,7 @@ public class VmsController : ControllerBase
         _nodeService = nodeService;
         _constraintEvaluator = constraintEvaluator;
         _schedulingService = schedulingService;
+        _schedulingConfig = schedulingConfig;
         _dataStore = dataStore;
         _creditLimit = creditLimit;
         _httpClient = httpClient;
@@ -325,16 +329,39 @@ public class VmsController : ControllerBase
     public record UpdateSchedulingRequest(List<Constraint>? Constraints);
 
     /// <summary>
+    /// The owner accepts extra terms of nodes for a VM they already have, because its node has
+    /// new ones or because more nodes may take it then. It adds to what they accepted before.
+    /// </summary>
+    [HttpPost("{vmId}/accepted-terms")]
+    public async Task<ActionResult<ApiResponse<bool>>> AcceptTerms(string vmId, [FromBody] AcceptedTerms request)
+    {
+        var vm = await _dataStore.GetVmAsync(vmId);
+        if (vm == null)
+            return NotFound(ApiResponse<bool>.Fail("NOT_FOUND", "VM not found"));
+        if (vm.OwnerId != GetUserId()) // nobody else can accept anything for them, not even an administrator
+            return Forbid();
+        if (AcceptedTerms.Add(null, request) is not { } now)
+            return BadRequest(ApiResponse<bool>.Fail("INVALID_TERMS", "There is nothing to accept."));
+
+        vm.Spec.AcceptedTerms = AcceptedTerms.Add(vm.Spec.AcceptedTerms, now);
+        vm.LogMessage($"Extra terms of nodes accepted: {now}.", source: "user");
+        vm.UpdatedAt = DateTime.UtcNow;
+        await _dataStore.SaveVmAsync(vm);
+        return Ok(ApiResponse<bool>.Ok(true));
+    }
+
+    /// <summary>
     /// Live eligibility preview for a constraint set.
     ///
     /// Returns the count of currently-online nodes that satisfy the supplied
     /// constraints at the requested quality tier, plus the top rejection
     /// reasons among ineligible nodes.
     ///
-    /// Intentionally uses a minimal VmSpec (1 vCPU / 256 MB / 1 GB) so that
+    /// Without a spec it uses a minimal VmSpec (1 vCPU / 256 MB / 1 GB) so that
     /// resource-capacity filters (FILTER 6/7) do not mask constraint results.
     /// This endpoint answers "how many nodes satisfy my placement requirements"
-    /// — not "how many nodes can host my exact VM right now". The quality tier
+    /// — not "how many nodes can host my exact VM right now", which it answers when the
+    /// request has the VM's spec. The quality tier
     /// is honoured via the derived node.tier constraint evaluated in FILTER 10,
     /// which is relevant to any deployment.
     ///
@@ -363,7 +390,7 @@ public class VmsController : ControllerBase
         // Minimal spec: constraints and tier are all that matter for this preview.
         // ComputePointCost = 0 (default) means the capacity-points check always
         // passes — resource-based rejections don't mask constraint mismatches.
-        var previewSpec = new VmSpec
+        var previewSpec = request.Spec ?? new VmSpec
         {
             VirtualCpuCores = 1,
             MemoryBytes = 256L * 1024 * 1024,
@@ -373,6 +400,13 @@ public class VmsController : ControllerBase
             ReplicationFactor = 0,
             Constraints = request.Constraints
         };
+
+        if (request.Spec != null)
+        {
+            previewSpec.Constraints = request.Constraints;
+            previewSpec.AcceptedTerms = null;
+            previewSpec.ComputePointCost = (await _schedulingConfig.GetConfigAsync(ct)).PointsFor(previewSpec);
+        }
 
         var scored = await _schedulingService.GetScoredNodesForVmAsync(
             previewSpec, ct);
@@ -384,7 +418,8 @@ public class VmsController : ControllerBase
         var rejectionReasons = CountRejections(scored.Select(sn => sn.RejectionReason));
 
         return Ok(ApiResponse<SchedulingPreviewResponse>.Ok(
-            new SchedulingPreviewResponse(totalOnline, eligible, rejected, rejectionReasons)));
+            new SchedulingPreviewResponse(totalOnline, eligible, rejected, rejectionReasons,
+                scored.Select(sn => sn.TermsToAccept).OfType<NodeTerms>().ToList())));
     }
 
     // Normalize rejection reasons by stripping the per-node actual value
@@ -411,13 +446,15 @@ public class VmsController : ControllerBase
     // Enum.TryParse resolves both; unrecognised values default to Standard.
     public record SchedulingPreviewRequest(
         List<Constraint>? Constraints,
-        string? QualityTier);
+        string? QualityTier,
+        VmSpec? Spec = null);
 
     public record SchedulingPreviewResponse(
         int TotalOnline,
         int Eligible,
         int Rejected,
-        List<RejectionReasonCount> RejectionReasons);
+        List<RejectionReasonCount> RejectionReasons,
+        List<NodeTerms> TermsToAccept);
 
     public record RejectionReasonCount(int Count, string Reason);
 

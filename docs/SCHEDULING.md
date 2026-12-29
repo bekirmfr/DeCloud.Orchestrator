@@ -376,6 +376,18 @@ ApplyHardFiltersAsync(node, spec, tierConfig, config, ct)
         One evaluator for every placement requirement.
 ```
 
+After the filters come the capacity check and, last of all, the node's **extra
+terms**. A node's owner may forbid some kinds of use (`NodeUse`) and link the
+conditions of their hosting company (`Node.Terms`, set with
+`PUT /api/nodes/{id}/terms`). The VM's owner accepts them in
+`spec.AcceptedTerms`, when deploying or later with
+`POST /api/vms/{id}/accepted-terms`. A node whose terms are not all accepted is
+rejected with `NodeTerms.NotAccepted`, on every entry path including moves and
+rebuilds. Because this check is last, that reason means that nothing else stands
+in the way: `ScoredNode.TermsToAccept`, which the previews return, so that the
+website can say how many more nodes there would be. New terms do not touch VMs
+that already run on the node.
+
 The filters fall into three categories:
 
 - **Platform-imposed** (1, 1.5, 5, 6, 7, 8, 9). Tenants cannot disable
@@ -880,7 +892,7 @@ model. Reference endpoints:
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| `POST` | `/api/vms/scheduling/preview` | Required | Eligibility preview — accepts `{ constraints, qualityTier? }`, returns count of matching nodes and top rejection reasons (see §9). Uses a minimal VmSpec (1 vCPU / 256 MB / 1 GB, `ComputePointCost=0`) so resource-capacity filters do not mask constraint mismatches. The quality tier is honoured via the derived `node.tier` constraint (FILTER 10). Rejection reasons are normalized by stripping per-node actual values so structurally identical rejections collapse into one count. |
+| `POST` | `/api/vms/scheduling/preview` | Required | Eligibility preview — accepts `{ constraints, qualityTier? }`, returns count of matching nodes and top rejection reasons (see §9). With `spec`, the VM's own size counts too. Without it, uses a minimal VmSpec (1 vCPU / 256 MB / 1 GB, `ComputePointCost=0`) so resource-capacity filters do not mask constraint mismatches. The quality tier is honoured via the derived `node.tier` constraint (FILTER 10). Rejection reasons are normalized by stripping per-node actual values so structurally identical rejections collapse into one count. |
 
 ---
 
