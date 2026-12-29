@@ -101,6 +101,7 @@ run everything; recipes are for working on one area. On GitHub: Actions, *stack-
 | `migration` | moving a VM, and its web address, to another node: by itself, on its owner's word, cancelled, with the new node lost | 9 min |
 | `export` | the image of a VM reaches only its owner, whole or in parts, and not while the VM is held | 1 min |
 | `billing` | running time, copies, low credit, stop at zero, how much credit a new VM needs | 8 min |
+| `solutions` | several VMs together: rules between them, the dry run, credit for all of them, what is wrong with a solution | 1 min |
 | `settlement` | payouts on the local chain, and the payout contract's own tests | 4 min |
 
 The scenario tests refuse to run unless the orchestrator is on this machine and the chain is Anvil.

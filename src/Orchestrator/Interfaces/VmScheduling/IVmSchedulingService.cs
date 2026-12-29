@@ -1,5 +1,6 @@
 ﻿using DeCloud.Shared.Enums;
 using Orchestrator.Models;
+using Orchestrator.Services.VmScheduling;
 
 namespace Orchestrator.Interfaces.VmScheduling;
 
@@ -53,6 +54,15 @@ public interface IVmSchedulingService
     Task<string?> ValidateNodeForVmAsync(
         Node node,
         VmSpec spec,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Finds nodes for several VMs at once, so that they fit next to each other and the rules
+    /// between them hold. Only looks: nothing is held.
+    /// </summary>
+    Task<JointPlacement> PlaceTogetherAsync(
+        IReadOnlyList<PlacementPart> parts,
+        IReadOnlyList<SolutionRule> rules,
         CancellationToken ct = default);
 
     /// <summary>

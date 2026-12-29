@@ -765,7 +765,9 @@ public record CreateVmRequest(
     string? TemplateId = null,
     Dictionary<string, string>? EnvironmentVariables = null,
     // Phase 2: Custom cloud-init support (optional, overrides template)
-    string? CustomCloudInit = null
+    string? CustomCloudInit = null,
+    // The number of a published version of the template. Null for the newest.
+    int? TemplateVersion = null
 );
 
 public record CreateVmResponse(

@@ -7,6 +7,12 @@ namespace Orchestrator.Interfaces;
 public interface IVmService
 {
     Task<CreateVmResponse> CreateVmAsync(string userId, CreateVmRequest request, string? targetNodeId = null);
+
+    /// <summary>
+    /// The request as <see cref="CreateVmAsync"/> uses it: checked, with the platform's defaults
+    /// and what the template's author asks for. Stores nothing.
+    /// </summary>
+    Task<PreparedVm> PrepareAsync(string userId, CreateVmRequest request);
     Task<List<VirtualMachine>> GetVmsByUserAsync(string userId, VmStatus? statusFilter = null);
     Task<PagedResult<VmSummaryDto>> ListVmsAsync(string? userId, ListQueryParams queryParams);
     Task<bool> PerformVmActionAsync(string vmId, VmAction action, string? userId = null, bool forMove = false, VmSize? size = null);
@@ -34,6 +40,9 @@ public interface IVmService
     //Task SchedulePendingVmsAsync();
     Task<bool> SecurePasswordAsync(string vmId, string userId, string encryptedPassword);
 }
+
+/// <param name="Refusal">Why there can be no such VM, or null.</param>
+public record PreparedVm(CreateVmRequest Request, VmTemplate? Template, int TemplateVersion, CreateVmResponse? Refusal);
 
 /// <summary>Outcome of an admin VM compliance-hold change.</summary>
 public record VmHoldResult(bool Success, string? Error, string? OwnerId, bool VmStopped);
