@@ -302,6 +302,9 @@ NOTE_FILES='systemctl mask --now unattended-upgrades apt-daily.timer apt-daily-u
     find /usr /boot /opt /root/lab.bin -xdev -type f -print0 | xargs -0 sha256sum >/root/lab.sums
     sync; wc -l </root/lab.sums; sha256sum /root/lab.sums'
 SAME_FILES='sha256sum --check --quiet /root/lab.sums && wc -l </root/lab.sums && sha256sum /root/lab.sums'
+# The last number of the private addresses of a relay node's own DHT and store (RelaySubnetLayout in Shared).
+DHT_OCTET=199 STORE_OCTET=202
+reaches() { docker exec "$1" timeout 5 bash -c "exec 3<>/dev/tcp/$2" 2>/dev/null; } # reaches <container> <address>/<port>
 blockstore_vm() {
     docker exec "$1" curl -fsS -m 5 http://127.0.0.1:5100/api/vms \
         | jq -er '[.[] | select(.spec.role == "BlockStore") | .spec.ipAddress][0]'
@@ -383,6 +386,18 @@ recipe_isolation() {
     got="$(in_vm "$NODE_B" "$VM" "timeout 5 bash -c 'exec 3<>/dev/tcp/192.168.122.1/5100' && echo node
         timeout 5 bash -c 'exec 3<>/dev/tcp/192.168.122.1/$port' 2>/dev/null && echo screen; true")" || true
     [ "$got" = node ] || die "from a VM, only the node program must answer, not the screen; answered: $got"
+
+    # Node B is in DeCloud's private network. Its members see each other's services there
+    # (node B itself reaches all of these), so a customer's VM must not get in through its node.
+    say "Isolation: a customer's VM can't get into DeCloud's private network"
+    local net="${TIP%.*}" member members="" private_probe
+    for member in "$net.254/8080" "$net.$DHT_OCTET/8080" "$net.$STORE_OCTET/5090" 10.20.0.1/5000; do
+        wait_for 300 "node B to reach $member" reaches "$NODE_B" "$member"
+        members="$members $member"
+    done
+    private_probe="for m in $members; do timeout 5 bash -c \"exec 3<>/dev/tcp/\$m\" 2>/dev/null && echo -n \"\$m \"; done; echo done"
+    got="$(in_vm "$NODE_B" "$VM" "$private_probe")" || true
+    [ "$got" = done ] || die "a customer's VM reached the private network: $got"
 
     # The neighbour rents a VM on the same node with another wallet. The node itself
     # reaches both services, so they do run. A closed bridge is not enough: the host and
