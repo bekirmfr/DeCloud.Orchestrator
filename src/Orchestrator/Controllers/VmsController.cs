@@ -356,6 +356,8 @@ public class VmsController : ControllerBase
             return BadRequest(ApiResponse<bool>.Fail("INVALID_TERMS", "There is nothing to accept."));
 
         vm.Spec.AcceptedTerms = AcceptedTerms.Add(vm.Spec.AcceptedTerms, now);
+        // The mover would see it too, but only on its next round, and the list would ask again until then.
+        if (!NodeTerms.MissingFor(vm, await _dataStore.GetNodeAsync(vm.NodeId))) vm.MoveForTermsAt = null;
         vm.LogMessage($"Extra terms of nodes accepted: {now}.", source: "user");
         vm.UpdatedAt = DateTime.UtcNow;
         await _dataStore.SaveVmAsync(vm);

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
-import { activityTone, shortTime } from "../vms/vmActivity";
+import { activityTone, inLocalTime, shortTime } from "../vms/vmActivity";
 import { unreadLabel, useNotices, useReadNotices, type Notice } from "./useNotices";
 import "./notices.css";
 
@@ -59,7 +59,7 @@ export function NoticeList({ items, failed, fresh, onFollow }: { items?: Notice[
       {items.map((n, i) => (
         <li key={n.id}>
           <Link className={`notice ${activityTone(n.level)}${i < fresh ? " new" : ""}`} to={n.link} onClick={onFollow}>
-            {n.text}
+            {inLocalTime(n.text)}
             <time dateTime={n.createdAt} title={new Date(n.createdAt).toLocaleString()}>{shortTime(n.createdAt)}</time>
           </Link>
         </li>

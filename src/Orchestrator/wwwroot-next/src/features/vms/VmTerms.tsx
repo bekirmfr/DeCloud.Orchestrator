@@ -14,6 +14,8 @@ function useAcceptTerms(api: Api, vmId: string) {
     mutationFn: (terms) => api<boolean>(`/api/vms/${vmId}/accepted-terms`, { method: "POST", body: JSON.stringify(terms) }),
     onSuccess: () => Promise.all([
       qc.invalidateQueries({ queryKey: ["vm", vmId] }),
+      // Now, and not when the owner goes back to the list: it would show the old state first.
+      qc.invalidateQueries({ queryKey: ["vms"], refetchType: "all" }),
       qc.invalidateQueries({ queryKey: ["migration-options", vmId] }),
     ]),
   });
