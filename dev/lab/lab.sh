@@ -828,6 +828,11 @@ serve_site() { # serve_site <vm id> <text>: a page of our own on the VM's websit
         mkdir -p /srv/site && cd /srv/site && echo $2 >marker.txt &&
         { setsid python3 -m http.server 80 >/dev/null 2>&1 </dev/null & sleep 2; }" || die "no website in VM $1"
 }
+# node_login <user> <command>: from the internet into node A's SSH server, with the lab's certificate
+node_login() {
+    docker exec "$NAT" ssh -i /tmp/lab-key -o CertificateFile=/tmp/lab-key-cert.pub -o BatchMode=yes -o ConnectTimeout=8 \
+        -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "$1@198.51.100.21" "$2"
+}
 agent_log_has() { docker exec "$NODE_B" grep -qF "$1" /var/log/decloud/agent.log; }
 
 # Attacks from the internet. A visitor of a VM's web address controls the path of a
@@ -927,6 +932,41 @@ recipe_security() {
     [ "$got" = 403 ] || [ "$got" = 000 ] || die "node A's plain port 5100 answered $got to the internet"
 
     site_answers "$host" lab-shop-home || die "the shop no longer answers after the attacks"
+
+    # Nodes once let certificates signed with their own key log in: as the user "decloud"
+    # with a shell, and under any other name too. Node A is set up that way, as an old
+    # install left it, and the logins are shown to work. Then the installer takes it out.
+    say "Security: nobody logs in to a node with a certificate"
+    docker exec "$NODE_A" grep -q DECLOUD_INSTALL_SOURCE_ONLY /usr/local/share/decloud/install.sh \
+        || die "this NodeAgent's install.sh does not remove the certificate login yet"
+    docker exec "$NODE_A" bash -c '
+        set -e
+        test -f /etc/ssh/decloud_ca
+        useradd -r -m -s /bin/bash -d /home/decloud decloud && usermod -p "*" decloud
+        printf "\n# DeCloud SSH CA\nTrustedUserCAKeys /etc/ssh/decloud_ca.pub\n\n# DeCloud user configuration\nMatch User decloud\n    PasswordAuthentication no\n    PubkeyAuthentication yes\n    AuthorizedKeysFile none\n" >>/etc/ssh/sshd_config
+        ssh-keygen -A >/dev/null && mkdir -p /run/sshd
+        systemctl restart ssh 2>/dev/null || /usr/sbin/sshd' || die "node A could not be set up the old way"
+    docker exec "$NAT" sh -c 'rm -f /tmp/lab-key*; ssh-keygen -q -t ed25519 -N "" -f /tmp/lab-key'
+    docker exec "$NAT" cat /tmp/lab-key.pub | docker exec -i "$NODE_A" sh -c 'cat >/tmp/lab-key.pub &&
+        ssh-keygen -q -s /etc/ssh/decloud_ca -I lab-attack -n decloud,root -V +1h /tmp/lab-key.pub && cat /tmp/lab-key-cert.pub' \
+        | docker exec -i "$NAT" sh -c 'cat >/tmp/lab-key-cert.pub'
+    wait_for 60 "node A's SSH server" from_internet 22 true
+    got="$(node_login decloud "curl -s -o /dev/null -m 8 -w '%{http_code}' http://127.0.0.1:5100/api/vms")"
+    [ "$got" = 200 ] || die "set up the old way, the certificate should open a shell as decloud that the node program serves as this machine (200); got: $got"
+    got="$(node_login root 'id -u')"
+    [ "$got" = 0 ] || die "set up the old way, a certificate named root should log in as root; got: $got"
+
+    docker exec "$NODE_A" bash -c 'DECLOUD_INSTALL_SOURCE_ONLY=1 . /usr/local/share/decloud/install.sh
+        remove_ssh_certificate_login && setup_ssh_ca' >/dev/null || die "the installer's removal failed on node A"
+    from_internet 22 true || die "node A's SSH server no longer answers after the removal"
+    for got in decloud root; do
+        if node_login "$got" true >/dev/null; then die "after the removal the certificate still logs in to node A as $got"; fi
+    done
+    docker exec "$NODE_A" sh -c '! id decloud >/dev/null 2>&1 && ! test -e /etc/ssh/decloud_ca && test -s /etc/ssh/decloud_ca.pub' \
+        || die "node A still has the decloud user or the private signing key, or lost the public key VMs are told about"
+    got="$(docker exec "$NODE_A" curl -s -o /dev/null -m 8 -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:5100/api/ssh/sign-certificate)" || true
+    [ "$got" = 404 ] || die "node A still has an endpoint that signs certificates (answered $got to the node itself)"
+
     delete_vm "$shop"
     TENANT_TOKEN="$private_token"
     delete_vm "$private"
