@@ -588,6 +588,12 @@ public class DataStore
         return vm;
     }
 
+    /// <summary>Whether any VM on record matches, deleted ones included.</summary>
+    public async Task<bool> AnyVmEverAsync(System.Linq.Expressions.Expression<Func<VirtualMachine, bool>> filter) =>
+        _useMongoDB
+            ? await VmsCollection!.Find(filter).AnyAsync()
+            : ActiveVMs.Values.Any(filter.Compile());
+
     public async Task<List<VirtualMachine>> GetAllVMsAsync()
     {
         if (!_useMongoDB) return ActiveVMs.Values.ToList();
@@ -2284,22 +2290,6 @@ public class DataStore
             _logger.LogError(ex, "Failed to get rating aggregate for {ResourceType}/{ResourceId}",
                 resourceType, resourceId);
             return (0, 0, new int[5]);
-        }
-    }
-
-    public async Task<bool> DeleteReviewAsync(string reviewId)
-    {
-        if (!_useMongoDB) return false;
-
-        try
-        {
-            var result = await ReviewsCollection!.DeleteOneAsync(r => r.Id == reviewId);
-            return result.DeletedCount > 0;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to delete review: {ReviewId}", reviewId);
-            return false;
         }
     }
 }

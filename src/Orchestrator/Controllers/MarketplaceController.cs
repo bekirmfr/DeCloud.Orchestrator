@@ -975,7 +975,7 @@ public class MarketplaceController : ControllerBase
     }
 
     /// <summary>
-    /// Submit a review for a resource (requires proof of usage)
+    /// Submit a review for a resource that the user has used, or change the earlier one
     /// </summary>
     [HttpPost("reviews")]
     [Authorize]
@@ -996,12 +996,7 @@ public class MarketplaceController : ControllerBase
                 ReviewerName = request.ReviewerName,
                 Rating = request.Rating,
                 Title = request.Title,
-                Comment = request.Comment,
-                EligibilityProof = new ReviewEligibilityProof
-                {
-                    Type = request.ProofType,
-                    ReferenceId = request.ProofReferenceId
-                }
+                Comment = request.Comment
             };
 
             var saved = await _reviewService.SubmitReviewAsync(review);
@@ -1015,10 +1010,6 @@ public class MarketplaceController : ControllerBase
         {
             return StatusCode(403, ApiResponse<MarketplaceReview>.Fail("FORBIDDEN", ex.Message));
         }
-        catch (InvalidOperationException ex)
-        {
-            return Conflict(ApiResponse<MarketplaceReview>.Fail("INVALID_OPERATION", ex.Message));
-        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to submit review");
@@ -1027,29 +1018,31 @@ public class MarketplaceController : ControllerBase
     }
 
     /// <summary>
-    /// Get the current user's review for a specific resource
+    /// Get the current user's review for a specific resource, and whether they may write one
     /// </summary>
     [HttpGet("reviews/{resourceType}/{resourceId}/my")]
     [Authorize]
-    public async Task<ActionResult<ApiResponse<MarketplaceReview?>>> GetMyReview(
+    public async Task<ActionResult<ApiResponse<MyReviewResponse>>> GetMyReview(
         string resourceType, string resourceId)
     {
         try
         {
             var userId = GetUserId();
             if (userId == null)
-                return Unauthorized(ApiResponse<MarketplaceReview?>.Fail("UNAUTHORIZED", "Authentication required"));
+                return Unauthorized(ApiResponse<MyReviewResponse>.Fail("UNAUTHORIZED", "Authentication required"));
 
-            var review = await _reviewService.GetUserReviewAsync(resourceType, resourceId, userId);
-            if (review == null)
-                return Ok(ApiResponse<MarketplaceReview?>.Ok((MarketplaceReview?)null));
-
-            return Ok(ApiResponse<MarketplaceReview?>.Ok(review));
+            return Ok(ApiResponse<MyReviewResponse>.Ok(new MyReviewResponse(
+                await _reviewService.GetUserReviewAsync(resourceType, resourceId, userId),
+                await _reviewService.GetRefusalAsync(resourceType, resourceId, userId))));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<MyReviewResponse>.Fail("INVALID_ARGUMENT", ex.Message));
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to get user review");
-            return StatusCode(500, ApiResponse<MarketplaceReview?>.Fail("INTERNAL_ERROR", "Failed to retrieve review"));
+            return StatusCode(500, ApiResponse<MyReviewResponse>.Fail("INTERNAL_ERROR", "Failed to retrieve review"));
         }
     }
 
@@ -1485,15 +1478,11 @@ public class SubmitReviewRequest
     public int Rating { get; set; }
     public string? Title { get; set; }
     public string? Comment { get; set; }
-    /// <summary>
-    /// Proof type: "deployment" for templates, "vm_usage" for nodes
-    /// </summary>
-    public string ProofType { get; set; } = string.Empty;
-    /// <summary>
-    /// Reference ID for the proof (VM ID)
-    /// </summary>
-    public string ProofReferenceId { get; set; } = string.Empty;
 }
+
+/// <param name="Review">The user's own review, if they wrote one.</param>
+/// <param name="Refusal">Why they can't write one, or null if they can.</param>
+public record MyReviewResponse(MarketplaceReview? Review, string? Refusal);
 
 public class AddArtifactRequest
 {
