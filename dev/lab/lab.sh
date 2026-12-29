@@ -995,10 +995,10 @@ recipe_security() {
 
 # ssh_vm <key|password> <container> <host> <port>: logs in as root, prints what root's id prints or the refusal.
 ssh_vm() {
-    local how="$1" from="$2" options=(-o BatchMode=yes -o PasswordAuthentication=no)
+    local how="$1" from="$2" options=(-i /tmp/lab-key -o BatchMode=yes -o PasswordAuthentication=no)
     [ "$how" = key ] || options=(-o PubkeyAuthentication=no -o NumberOfPasswordPrompts=1)
     docker exec -e SSH_ASKPASS=/tmp/lab-askpass -e SSH_ASKPASS_REQUIRE=force -e LAB_PASSWORD="$VM_PASSWORD" "$from" \
-        ssh -i /tmp/lab-key "${options[@]}" -o ConnectTimeout=8 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+        ssh "${options[@]}" -o ConnectTimeout=8 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
         -o LogLevel=ERROR -p "$4" "root@$3" 'id -u' 2>&1 || true
 }
 key_opens() { [ "$(ssh_vm key "$NAT" 198.51.100.21 "$(port_of "$1")")" = 0 ]; }
