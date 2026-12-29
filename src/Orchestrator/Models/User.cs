@@ -22,7 +22,6 @@ public class User
         get => Id;
         set => Id = value;
     }
-    public string? Email { get; set; }
     public string? Username { get; set; }
     public string? DisplayName { get; set; }
 
@@ -36,9 +35,6 @@ public class User
     // SSH Keys for VMs
     public List<SshKey> SshKeys { get; set; } = new();
 
-    // API Keys
-    public List<ApiKey> ApiKeys { get; set; } = new();
-
     // Preferences
     public Dictionary<string, string> Preferences { get; set; } = new();
 }
@@ -50,18 +46,6 @@ public class SshKey
     public string PublicKey { get; set; } = string.Empty;
     public string Fingerprint { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-}
-
-public class ApiKey
-{
-    public string Id { get; set; } = Guid.NewGuid().ToString();
-    public string Name { get; set; } = string.Empty;
-    public string KeyHash { get; set; } = string.Empty;
-    public string KeyPrefix { get; set; } = string.Empty;
-    public List<string> Scopes { get; set; } = new();
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-    public DateTime? ExpiresAt { get; set; }
-    public DateTime? LastUsedAt { get; set; }
 }
 
 public enum UserStatus
@@ -98,18 +82,4 @@ public record AuthResponse(
 public record AddSshKeyRequest(
     string Name,
     string PublicKey
-);
-
-public record CreateApiKeyRequest(
-    string Name,
-    List<string>? Scopes = null,
-    DateTime? ExpiresAt = null
-);
-
-public record CreateApiKeyResponse(
-    string KeyId,
-    string ApiKey,
-    string KeyPrefix,
-    DateTime CreatedAt,
-    DateTime? ExpiresAt
 );

@@ -181,13 +181,6 @@ public class DataStore
                 Builders<User>.IndexKeys.Ascending(u => u.WalletAddress),
                 new CreateIndexOptions { Name = "idx_wallet", Unique = true }),
             new CreateIndexModel<User>(
-                Builders<User>.IndexKeys.Ascending(u => u.Email),
-                new CreateIndexOptions
-                {
-                    Name = "idx_email",
-                    Sparse = true // Allow null emails
-                }),
-            new CreateIndexModel<User>(
                 Builders<User>.IndexKeys.Ascending(u => u.Status),
                 new CreateIndexOptions { Name = "idx_status" })
             };
@@ -1055,15 +1048,7 @@ public class DataStore
                     // Duplicate key error - log details
                     syncResults = syncResults with { UsersFailed = syncResults.UsersFailed + 1 };
 
-                    if (ex.WriteError.Message.Contains("idx_email"))
-                    {
-                        _logger.LogWarning(
-                            "User {UserId} ({Wallet}) sync failed due to email index constraint. " +
-                            "Email: {Email}. This may indicate a database/memory state mismatch. " +
-                            "Consider restarting the orchestrator to reload state from MongoDB.",
-                            user.Id, user.WalletAddress, user.Email ?? "null");
-                    }
-                    else if (ex.WriteError.Message.Contains("idx_wallet"))
+                    if (ex.WriteError.Message.Contains("idx_wallet"))
                     {
                         _logger.LogWarning(
                             "User {UserId} ({Wallet}) sync failed due to wallet index constraint. " +

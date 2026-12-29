@@ -14,15 +14,18 @@ public class UserController : ControllerBase
 {
     private readonly IUserService _userService;
     private readonly IVmService _vmService;
+    private readonly IWalletBlocklistService _blocklist;
     private readonly ILogger<UserController> _logger;
 
     public UserController(
         IUserService userService,
         IVmService vmService,
+        IWalletBlocklistService blocklist,
         ILogger<UserController> logger)
     {
         _userService = userService;
         _vmService = vmService;
+        _blocklist = blocklist;
         _logger = logger;
     }
 
@@ -50,12 +53,11 @@ public class UserController : ControllerBase
             user.Id,
             user.WalletAddress,
             user.DisplayName,
-            user.Email,
-            user.Status,
+            // Suspended and blocked are the same to the customer: nothing runs. Why is not said.
+            await _blocklist.IsWalletBlockedAsync(user.Id) ? UserStatus.Suspended : user.Status,
             user.CreatedAt,
             user.LastLoginAt,
             user.SshKeys.Select(k => new SshKeySummary(k.Id, k.Name, k.Fingerprint, k.CreatedAt)).ToList(),
-            user.ApiKeys.Select(k => new ApiKeySummary(k.Id, k.Name, k.KeyPrefix, k.Scopes, k.CreatedAt, k.ExpiresAt, k.LastUsedAt)).ToList(),
             vms.Count,
             runningVms
         );
@@ -79,9 +81,6 @@ public class UserController : ControllerBase
 
         if (!string.IsNullOrEmpty(request.DisplayName))
             user.DisplayName = request.DisplayName;
-        
-        if (!string.IsNullOrEmpty(request.Email))
-            user.Email = request.Email;
 
         await _userService.UpdateUserAsync(user);
 
@@ -138,71 +137,6 @@ public class UserController : ControllerBase
 
         return Ok(ApiResponse<bool>.Ok(true));
     }
-
-    /// <summary>
-    /// Get user's API keys
-    /// </summary>
-    [HttpGet("me/api-keys")]
-    public async Task<ActionResult<ApiResponse<List<ApiKeySummary>>>> GetApiKeys()
-    {
-        var userId = GetUserId();
-        var user = await _userService.GetUserByIdAsync(userId);
-
-        if (user == null)
-        {
-            return NotFound(ApiResponse<List<ApiKeySummary>>.Fail("NOT_FOUND", "User not found"));
-        }
-
-        var keys = user.ApiKeys.Select(k => new ApiKeySummary(
-            k.Id, k.Name, k.KeyPrefix, k.Scopes, k.CreatedAt, k.ExpiresAt, k.LastUsedAt
-        )).ToList();
-
-        return Ok(ApiResponse<List<ApiKeySummary>>.Ok(keys));
-    }
-
-    /// <summary>
-    /// Create an API key
-    /// </summary>
-    [HttpPost("me/api-keys")]
-    public async Task<ActionResult<ApiResponse<CreateApiKeyResponse>>> CreateApiKey(
-        [FromBody] CreateApiKeyRequest request)
-    {
-        var userId = GetUserId();
-        var response = await _userService.CreateApiKeyAsync(userId, request);
-
-        if (response == null)
-        {
-            return BadRequest(ApiResponse<CreateApiKeyResponse>.Fail("CREATE_FAILED", "Failed to create API key"));
-        }
-
-        return Ok(ApiResponse<CreateApiKeyResponse>.Ok(response));
-    }
-
-    /// <summary>
-    /// Delete an API key
-    /// </summary>
-    [HttpDelete("me/api-keys/{keyId}")]
-    public async Task<ActionResult<ApiResponse<bool>>> DeleteApiKey(string keyId)
-    {
-        var userId = GetUserId();
-        var user = await _userService.GetUserByIdAsync(userId);
-
-        if (user == null)
-        {
-            return NotFound(ApiResponse<bool>.Fail("NOT_FOUND", "User not found"));
-        }
-
-        var key = user.ApiKeys.FirstOrDefault(k => k.Id == keyId);
-        if (key == null)
-        {
-            return NotFound(ApiResponse<bool>.Fail("NOT_FOUND", "API key not found"));
-        }
-
-        user.ApiKeys.Remove(key);
-        await _userService.UpdateUserAsync(user);
-
-        return Ok(ApiResponse<bool>.Ok(true));
-    }
 }
 
 // Response DTOs
@@ -210,16 +144,13 @@ public record UserProfileResponse(
     string Id,
     string WalletAddress,
     string? DisplayName,
-    string? Email,
     UserStatus Status,
     DateTime CreatedAt,
     DateTime LastLoginAt,
     List<SshKeySummary> SshKeys,
-    List<ApiKeySummary> ApiKeys,
     int TotalVms,
     int RunningVms
 );
 
 public record SshKeySummary(string Id, string Name, string Fingerprint, DateTime CreatedAt);
-public record ApiKeySummary(string Id, string Name, string KeyPrefix, List<string> Scopes, DateTime CreatedAt, DateTime? ExpiresAt, DateTime? LastUsedAt);
-public record UpdateProfileRequest(string? DisplayName, string? Email);
+public record UpdateProfileRequest(string? DisplayName);
