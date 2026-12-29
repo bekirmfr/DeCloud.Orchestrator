@@ -462,6 +462,12 @@ public class DataStore
     // NODE METHODS
     // ═══════════════════════════════════════════════════════════════════
 
+    /// <summary>Whether nobody can reach the node: it is behind CGNAT and no relay works for it.</summary>
+    public async Task<bool> LacksRelayAsync(Node node) =>
+        node.IsBehindCgnat
+        && (node.CgnatInfo?.AssignedRelayNodeId is not { Length: > 0 } relayNodeId
+            || (await GetNodeAsync(relayNodeId))?.RelayInfo?.IsWorking != true);
+
     /// <summary>
     /// Get node by ID - checks hot cache first, then queries MongoDB
     /// </summary>

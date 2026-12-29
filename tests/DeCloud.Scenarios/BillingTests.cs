@@ -184,7 +184,7 @@ public sealed class BillingTests
     }
 
     [Fact]
-    public async Task Nobody_pays_or_earns_while_a_node_has_no_working_relay()
+    public async Task A_node_without_a_working_relay_gets_no_new_vms_and_nobody_pays_or_earns()
     {
         var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
         var vmId = await tenant.CreateVmAsync(cpuCores: 4, memoryGb: 4);
@@ -204,6 +204,14 @@ public sealed class BillingTests
             // The machine is fine and says so: the VM keeps running where it is.
             var vm = await tenant.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.Zero);
             Assert.Equal(host, vm.GetProperty("nodeId").GetString());
+            // But it gets no new ones, which nobody could reach.
+            using var api = tenant.Api();
+            var refused = await api.PostAsJsonAsync("/api/vms", new
+            {
+                name = "no-relay", nodeId = host,
+                spec = new { virtualCpuCores = 1, memoryBytes = 1L << 30, diskBytes = 10L << 30, replicationFactor = 0 },
+            });
+            Assert.Contains("no relay works for it", await refused.Content.ReadAsStringAsync());
         }
         finally
         {

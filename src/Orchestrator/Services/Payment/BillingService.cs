@@ -254,7 +254,7 @@ public class BillingService : BackgroundService
             return;
         }
         var pauseReason = heartbeatAge > stalenessThreshold ? PauseReasonStaleHeartbeat
-            : await LacksRelayAsync(node) ? PauseReasonNoRelay
+            : await _dataStore.LacksRelayAsync(node) ? PauseReasonNoRelay
             : null;
 
         if (pauseReason != null && evt.Trigger != BillingTrigger.VmStop)
@@ -556,17 +556,11 @@ public class BillingService : BackgroundService
         foreach (var (nodeId, share) in vm.ReplicaShares ?? [])
         {
             if (nodeId != vm.NodeId && await _dataStore.GetNodeAsync(nodeId) is { Status: NodeStatus.Online } holder
-                && !await LacksRelayAsync(holder))
+                && !await _dataStore.LacksRelayAsync(holder))
                 payable.Add((nodeId, share));
         }
         return payable;
     }
-
-    /// <summary>Whether nobody can reach the node: it is behind CGNAT and no relay works for it.</summary>
-    private async Task<bool> LacksRelayAsync(Node node) =>
-        node.IsBehindCgnat
-        && (node.CgnatInfo?.AssignedRelayNodeId is not { Length: > 0 } relayNodeId
-            || (await _dataStore.GetNodeAsync(relayNodeId))?.RelayInfo?.IsWorking != true);
 
     /// <summary>Divide an amount by share. The last holder takes what rounding leaves, so the parts add up exactly.</summary>
     private static IEnumerable<(string NodeId, decimal Amount)> Divide(
