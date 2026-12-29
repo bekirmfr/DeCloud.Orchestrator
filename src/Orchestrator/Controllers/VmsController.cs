@@ -305,6 +305,7 @@ public class VmsController : ControllerBase
             foreach (var c in incoming) c.NormalizeValue();
         }
 
+        if (await _dataStore.GetTemplateOfVmAsync(vm) is { } template) incoming = template.WithFixedRules(incoming);
         vm.Spec.Constraints = incoming.Count > 0 ? incoming : null;
         vm.PushMessage(incoming.Count == 0
             ? "The rules for where this VM may run were removed. Any suitable node can take it."

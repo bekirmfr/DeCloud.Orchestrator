@@ -530,9 +530,18 @@ recipe_lost_node() {
 # --- Migration: a VM of node B moves to node A, by the calls of the website.
 move_step() { api GET "/api/vms/$1" | jq -r '.vm.move.step // "none"'; }
 move_at() { [[ "$(move_step "$1")" == $2 ]]; } # move_at <vm id> <pattern of steps>
-migrate() { # migrate <vm id> <node id> <when I say so: true|false>
-    api POST "/api/vms/$1/migration" "$(jq -n --arg n "$2" --argjson w "$3" \
-        '{constraints:[], nodeId:$n, whenISaySo:$w}')" >/dev/null || die "the migration of VM $1 didn't start"
+migrate() { # migrate <vm id> <node id> <when I say so: true|false> [<size as JSON>]
+    api POST "/api/vms/$1/migration" "$(jq -n --arg n "$2" --argjson w "$3" --argjson s "${4:-null}" \
+        '{constraints:[], nodeId:$n, whenISaySo:$w, size:$s}')" >/dev/null || die "the migration of VM $1 didn't start"
+}
+size() { jq -n --argjson c "$1" --argjson m "$2" --argjson d "$3" \
+    '{virtualCpuCores:$c, memoryBytes:($m*1048576), diskBytes:($d*1073741824)}'; } # <cores> <memory in MB> <disk in GB>
+# What the system inside sees: the kernel keeps some memory for itself, and the disk has a boot partition.
+has_size() { # has_size <node container> <vm id> <cores> <memory in MB> <disk in GB>
+    local seen; seen="$(in_vm "$1" "$2" 'echo $(nproc) $(free -m | awk "/^Mem/{print \$2}") $(df -BM --output=size / | tail -1 | tr -dc 0-9)')" || return 1
+    say "VM $2 sees: $seen (cores, MB of memory, MB on /)"
+    read -r cores memory disk <<<"$seen"
+    (( cores == $3 && memory > $4 * 80 / 100 && memory <= $4 && disk > $5 * 1024 * 85 / 100 && disk <= $5 * 1024 ))
 }
 runs_on() { [ "$(vm_node "$1")" = "$2" ] && vm_is "$1" 3 && move_at "$1" none; }
 port_of() { api GET "/api/vms/$1/direct-access" | jq -er '.portMappings[] | select(.vmPort == 22) | .publicPort'; }
@@ -582,6 +591,16 @@ recipe_migration() {
     api POST "/api/vms/$vm/direct-access/ports" '{"vmPort":22,"label":"ssh"}' >/dev/null || die "no custom port was opened"
     wait_for 600 "the VM's SSH server on its custom port" port_answers "$vm"
 
+    say "Size: more on the same node, and the system inside uses it"
+    sign_in; migrate "$vm" "$B_ID" false "$(size 2 1536 12)"
+    wait_for 600 "VM $vm to run with its new size" runs_on "$vm" "$B_ID"
+    [ "$(api GET "/api/vms/$vm" | jq -r '.vm.spec.virtualCpuCores')" = 2 ] || die "VM $vm kept its old size"
+    wait_for 300 "the VM to boot with its new size" booted_again "$NODE_B" "$vm" "$boot"
+    has_size "$NODE_B" "$vm" 2 1536 12 || die "the system in VM $vm doesn't have the new size"
+    [ "$(in_vm "$NODE_B" "$vm" "$SAME_FILES")" = "$files" ] || die "files of VM $vm changed with its size"
+    wait_for 600 "the custom port to answer again" port_answers "$vm"
+    boot="$(boot_id "$NODE_B" "$vm")"
+
     say "Migration: cancelled once the copy is there; the VM never stopped"
     sign_in; migrate "$vm" "$A_ID" true
     wait_for 2400 "node A to have a copy" move_at "$vm" Ready
@@ -590,8 +609,8 @@ recipe_migration() {
     [ "$(boot_id "$NODE_B" "$vm")" = "$boot" ] || die "the cancelled migration restarted VM $vm"
 
     # Written when the copy is already there, so only the last copy can hold it.
-    say "Migration: to node A, with a restart while it is copied and a change made after the copy"
-    sign_in; migrate "$vm" "$A_ID" true
+    say "Migration: to node A, with a restart while it is copied, a change made after the copy, and a new size"
+    sign_in; migrate "$vm" "$A_ID" true "$(size 1 1024 14)"
     wait_for 600 "a copy round to read the VM's disk" copy_round_on "$NODE_B" "$vm"
     api POST "/api/vms/$vm/action" '{"action":2}' >/dev/null || die "the restart was refused"
     copy_round_on "$NODE_B" "$vm" || die "the copy round was over before the restart reached VM $vm"
@@ -606,6 +625,7 @@ recipe_migration() {
     wait_for 600 "the VM to boot on node A" vm_answers "$NODE_A" "$vm"
     [ "$(in_vm "$NODE_A" "$vm" "$SAME_FILES")" = "$files" ] || die "files of VM $vm changed in the migration"
     [ "$(in_vm "$NODE_A" "$vm" 'cat /root/late')" = late ] || die "VM $vm lost the change made before it was shut down"
+    wait_for 120 "the system in VM $vm to use its new size" has_size "$NODE_A" "$vm" 1 1024 14
     wait_for 600 "the custom port to answer on node A" port_answers "$vm"
     wait_for 600 "node B to delete its own" vm_gone_from "$NODE_B" "$vm"
 

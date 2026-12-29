@@ -15,6 +15,10 @@ public class SchedulingConfig
     [BsonRepresentation(BsonType.String)]
     public string Id { get; set; } = "default";
 
+    /// <summary>What a customer's VM of this size costs a node, in compute points.</summary>
+    public int PointsFor(QualityTier tier, int virtualCpuCores) =>
+        virtualCpuCores * (int)Tiers[tier].GetPointsPerVCpu(BaselineBenchmark, BaselineOvercommitRatio);
+
     /// <summary>
     /// Configuration version for tracking changes
     /// </summary>

@@ -334,9 +334,10 @@ public class BlockStoreService : IBlockStoreService
         foreach (var vm in await _dataStore.GetVmsWithCopiesAsync())
         {
             // Until a moving VM runs on its new node, nothing changes for the stores.
-            var hostId = vm.Move?.SourceNodeId ?? vm.NodeId;
+            var move = vm.Move is { StaysOnNode: false } ? vm.Move : null;
+            var hostId = move?.SourceNodeId ?? vm.NodeId;
             if (hostId == null || !storeOf.TryGetValue(hostId, out var host)) continue;
-            var next = vm.Move == null ? null : storeOf.GetValueOrDefault(vm.Move.TargetNodeId);
+            var next = move == null ? null : storeOf.GetValueOrDefault(move.TargetNodeId);
             if (vm.Spec.ReplicationFactor == 0 && next == null) continue;
             var rules = (vm.Spec.Constraints ?? [])
                 .Where(c => ConstraintTargets.Node.IsLocation(c.Target))

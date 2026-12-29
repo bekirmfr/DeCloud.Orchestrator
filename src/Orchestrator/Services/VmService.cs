@@ -251,6 +251,14 @@ public class VmService : IVmService
                 template = newest.Template;
                 templateVersionNumber = newest.Number;
             }
+
+            // What the author asks for holds whichever way the VM is created.
+            if (!isSystemVm && template != null)
+            {
+                if (template.WhyTooSmall(request.Spec) is { } tooSmall)
+                    return new CreateVmResponse(string.Empty, VmStatus.Pending, tooSmall, "BELOW_TEMPLATE_MINIMUM");
+                request.Spec.Constraints = template.WithFixedRules(request.Spec.Constraints);
+            }
         }
 
         var vm = new VirtualMachine
@@ -627,7 +635,7 @@ public class VmService : IVmService
         };
     }
 
-    public async Task<bool> PerformVmActionAsync(string vmId, VmAction action, string? userId = null, bool forMove = false)
+    public async Task<bool> PerformVmActionAsync(string vmId, VmAction action, string? userId = null, bool forMove = false, VmSize? size = null)
     {
         var vm = await _dataStore.GetVmAsync(vmId);
         if (vm == null)
@@ -660,7 +668,9 @@ public class VmService : IVmService
                 Action = action.ToString(),
                 // Propagate force so the node powers off immediately (virsh destroy)
                 // for ForceStop, rather than a graceful shutdown the guest can ignore.
-                Force = action == VmAction.ForceStop
+                Force = action == VmAction.ForceStop,
+                // With Start: change the VM to this size first.
+                Size = size
             })
         );
 
@@ -923,11 +933,10 @@ public class VmService : IVmService
         // STEP 1: Calculate compute point cost FIRST
         // ========================================
         var config = await _configService.GetConfigAsync();// .TierRequirements[vm.Spec.QualityTier];
-        var tierConfig = config.Tiers[vm.Spec.QualityTier];
         var isSystemVmScheduling = vm.Category is VmCategory.System;
         var pointCost = isSystemVmScheduling
             ? vm.Spec.ComputePointCost
-            : vm.Spec.VirtualCpuCores * (int)tierConfig.GetPointsPerVCpu(config.BaselineBenchmark, config.BaselineOvercommitRatio);
+            : config.PointsFor(vm.Spec.QualityTier, vm.Spec.VirtualCpuCores);
 
         // CRITICAL: Store point cost in VM spec before scheduling
         vm.Spec.ComputePointCost = pointCost;

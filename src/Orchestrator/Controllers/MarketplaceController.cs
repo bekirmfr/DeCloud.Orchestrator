@@ -585,20 +585,6 @@ public class MarketplaceController : ControllerBase
             if (template.WhyNotDeployable(userId) is { } refusal)
                 return BadRequest(ApiResponse<CreateVmResponse>.Fail("TEMPLATE_UNAVAILABLE", refusal));
 
-            // Enforce the template's minimum quality tier server-side. The
-            // deploy modal filters the tier dropdown, but that is a UI
-            // convenience — a direct API call must not be able to deploy
-            // below the floor the template author set. Fail closed.
-            if (request.CustomSpec is not null && template.MinimumSpec is not null)
-            {
-                var requestedTier = request.CustomSpec.QualityTier;
-                var floorTier = template.MinimumSpec.QualityTier;
-                if (!QualityTierComparison.MeetsFloor(requestedTier, floorTier))
-                {
-                    return BadRequest(ApiResponse<CreateVmResponse>.Fail("TIER_TOO_LOW", $"This template requires at least the {floorTier} tier.", new Dictionary<string, object> { ["requestedTier"] = requestedTier.ToString(), ["minimumTier"] = floorTier.ToString() }));
-                }
-            }
-
             // Build VM request from template
             var vmRequest = await _templateService.BuildVmRequestFromTemplateAsync(
                 templateId,

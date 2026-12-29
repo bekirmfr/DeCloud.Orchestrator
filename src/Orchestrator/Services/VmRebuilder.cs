@@ -42,10 +42,10 @@ public sealed class VmRebuilder
         _logger = logger;
     }
 
-    /// <summary>What a VM costs per hour on a node.</summary>
-    public async Task<HourlyRateBreakdown> RateAsync(VirtualMachine vm, Node node)
+    /// <summary>What a VM costs per hour on a node, or what it would cost with another size.</summary>
+    public async Task<HourlyRateBreakdown> RateAsync(VirtualMachine vm, Node node, VmSize? size = null)
     {
-        var spec = vm.Spec.Copy();
+        var spec = vm.Spec.With(size);
         // A whole GPU is billed by its memory.
         if (spec.GpuMode == GpuMode.Passthrough &&
             node.HardwareInventory.Gpus.FirstOrDefault()?.MemoryBytes is > 0 and var vram)
@@ -67,6 +67,7 @@ public sealed class VmRebuilder
         // transfer can be rolled back if the create fails — see the failure
         // branch in ProcessCommandAcknowledgmentAsync and CleanupExpiredCommands.
         var commandId = Guid.NewGuid().ToString();
+        var spec = vm.Spec.With(vm.Move?.Size); // the VM itself gets it once it runs there
 
         vm.MigrationSourceNodeId = vm.NodeId;
         vm.NodeId = target.Id;
@@ -116,11 +117,11 @@ public sealed class VmRebuilder
             OwnerId = vm.OwnerId,
             OwnerWallet = vm.OwnerWallet,
 
-            VirtualCpuCores = vm.Spec.VirtualCpuCores,
-            MemoryBytes = vm.Spec.MemoryBytes,
-            DiskBytes = vm.Spec.DiskBytes,
+            VirtualCpuCores = spec.VirtualCpuCores,
+            MemoryBytes = spec.MemoryBytes,
+            DiskBytes = spec.DiskBytes,
             QualityTier = vm.Spec.QualityTier,
-            ComputePointCost = vm.Spec.ComputePointCost,
+            ComputePointCost = spec.ComputePointCost,
 
             GpuMode = vm.Spec.GpuMode,
             GpuVramBytes = vm.Spec.GpuVramBytes,
@@ -164,6 +165,11 @@ public sealed class VmRebuilder
     {
         if (vm.MigrationSourceNodeId == null) return;
 
+        if (vm.Move is { } move)
+        {
+            vm.Spec = vm.Spec.With(move.Size);
+            vm.Spec.Constraints = move.Constraints;
+        }
         if (await _dataStore.GetNodeAsync(vm.NodeId) is { } node)
         {
             var rate = await RateAsync(vm, node);
@@ -173,7 +179,6 @@ public sealed class VmRebuilder
                 node.HardwareInventory.Gpus.FirstOrDefault()?.MemoryBytes is > 0 and var vram)
                 vm.Spec.GpuVramBytes = vram;
         }
-        if (vm.Move is { } move) vm.Spec.Constraints = move.Constraints;
         await _directAccess.LeaveNodeAsync(vm, vm.MigrationSourceNodeId);
         vm.MigrationSourceNodeId = null; // there is no way back any more: the old node may delete its own
     }
@@ -196,7 +201,7 @@ public sealed class VmRebuilder
 
         vm.LazysyncStatus = copied ? LazysyncStatus.Replicating : LazysyncStatus.Pending;
         var off = move.OffSince is { } since ? $" It was off for {Math.Ceiling((DateTime.UtcNow - since).TotalMinutes):0} min." : "";
-        vm.PushMessage($"Migrated to node {move.TargetNodeName}.{off}", VmMessageLevel.Info, "move");
+        vm.PushMessage($"Migrated to node {move.TargetNodeName}.{off}{(move.Size == null ? "" : $" It has its new size: {VmMover.Describe(vm.Spec)}.")}", VmMessageLevel.Info, "move");
         vm.Move = null;
         vm.UpdatedAt = DateTime.UtcNow;
         await _dataStore.SaveVmAsync(vm);

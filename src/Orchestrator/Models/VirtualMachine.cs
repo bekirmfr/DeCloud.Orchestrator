@@ -318,6 +318,30 @@ public class VmSpec
     /// <summary>For asking the scheduler about other rules without touching the VM's own.</summary>
     public VmSpec Copy() => (VmSpec)MemberwiseClone();
 
+    /// <summary>The same with another size.</summary>
+    public VmSpec With(VmSize? size)
+    {
+        var spec = Copy();
+        if (size == null) return spec;
+        spec.VirtualCpuCores = size.VirtualCpuCores;
+        spec.MemoryBytes = size.MemoryBytes;
+        spec.DiskBytes = size.DiskBytes;
+        spec.ComputePointCost = size.ComputePointCost;
+        return spec;
+    }
+
+    /// <summary>What a node needs more for <paramref name="wanted"/> if it has this VM already.</summary>
+    public VmSpec GrowthTo(VmSpec wanted)
+    {
+        var growth = wanted.Copy();
+        growth.VirtualCpuCores = Math.Max(0, wanted.VirtualCpuCores - VirtualCpuCores);
+        growth.MemoryBytes = Math.Max(0, wanted.MemoryBytes - MemoryBytes);
+        growth.DiskBytes = Math.Max(0, wanted.DiskBytes - DiskBytes);
+        growth.ComputePointCost = Math.Max(0, wanted.ComputePointCost - ComputePointCost);
+        growth.GpuVramBytes = null;
+        return growth;
+    }
+
     public int VirtualCpuCores { get; set; } = 1;
     public long MemoryBytes { get; set; } = 2 * 1024L * 1024L * 1024L; // 2 GB
     //[BsonIgnore]
