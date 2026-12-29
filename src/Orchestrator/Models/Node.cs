@@ -103,6 +103,11 @@ public class Node
     public int RelaySeats =>
         (int)Math.Min((NetworkSpeed?.SlowerBitsPerSecond ?? 0) / 10_000_000, RelayVmSpec.MaxNodes);
     /// <summary>
+    /// What the processor delivered in the server's own test (ProcessorTest). Null until the node
+    /// has done it. Only shown for now: the compute points still come from what the node says.
+    /// </summary>
+    public ProcessorSpeed? ProcessorSpeed { get; set; }
+    /// <summary>
     /// Physical capability totals. Set at evaluate time from HardwareInventory
     /// and PerformanceEvaluation. Represents what the hardware CAN do.
     /// </summary>
@@ -273,9 +278,9 @@ public class Node
     /// </summary>
     public int ConsecutivePushFailures { get; set; } = 0;
 
-    // ============================================================================
+    // =====================================================================    /// <summary>
     // Marketplace & Discovery
-    // ============================================================================
+    // =====================================================================    /// <summary>
     
     /// <summary>
     /// Operator-provided description for marketplace display
