@@ -3,6 +3,7 @@ import { useAuth } from "../../auth/AuthProvider";
 import { sameAddress } from "../../auth/deriveStatus";
 import { useNode, useMyNodeEarnings, nodeStatus } from "./useNodes";
 import { NodeFullSections, NodeAvailability, NodeEarnings, MeasuredSpeed, Section, pct } from "./NodeSections";
+import { NodeTermsForm, TermsList } from "./TermsViews";
 import { AddressListCredit, LocationNotConfirmed, Place } from "./Place";
 
 // Phase 5 · Node detail (owner-aware). The owner sees the full breakdown +
@@ -58,10 +59,12 @@ export function NodeDetailPage() {
                 <>
                     <NodeFullSections node={n} />
                     <NodeEarnings unsettled={earnings?.[n.id]?.pending} />
+                    <NodeTermsForm key={n.id} api={api} node={n} />
                 </>
             ) : (
                 <>
                     <NodeAvailability node={n} />
+                    {n.terms && <Section title="Terms of this node"><div className="node-terms"><TermsList terms={n.terms} /></div></Section>}
                     <Section title="Network"><MeasuredSpeed node={n} /></Section>
                     <Section title="Reliability">
                         <div style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>Uptime {pct(n.uptimePercentage)}</div>

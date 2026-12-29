@@ -375,6 +375,7 @@ public class VmSchedulerService : BackgroundService
         // the same architecture. The constraint is NOT persisted on the VM.
         var sourceNode = await dataStore.GetNodeAsync(vm.NodeId ?? "");
         Node? targetNode;
+        var withExtraTerms = 0;
 
         var originalConstraints = vm.Spec.Constraints;
         vm.Spec.Constraints = (originalConstraints ?? new List<Constraint>())
@@ -390,6 +391,9 @@ public class VmSchedulerService : BackgroundService
         {
             targetNode = await schedulingService.SelectBestNodeForVmAsync(
                 vm.Spec, ct);
+            if (targetNode == null)
+                withExtraTerms = (await schedulingService.GetScoredNodesForVmAsync(vm.Spec, ct))
+                    .Count(scored => scored.TermsToAccept != null);
         }
         catch (Exception ex)
         {
@@ -423,9 +427,11 @@ public class VmSchedulerService : BackgroundService
                 var newMessage =
                     $"Waiting for an available node{regionHint}. " +
                     "Migration will proceed automatically when one becomes available" +
-                    (hasConstraints
-                        ? ", or update your scheduling constraints to broaden eligibility."
-                        : ".");
+                    (withExtraTerms > 0
+                        ? $". {withExtraTerms} {(withExtraTerms == 1 ? "node has" : "nodes have")} room but also extra terms: accept them on this VM's page to have it rebuilt there."
+                        : hasConstraints
+                            ? ", or update your scheduling constraints to broaden eligibility."
+                            : ".");
 
                 if (strandedVm.StatusMessage != newMessage)
                 {

@@ -147,6 +147,8 @@ public class VmService : IVmService
                 "TOS_NOT_ACCEPTED");
         }
 
+        request.Spec.AcceptedTerms = AcceptedTerms.Add(null, request.Spec.AcceptedTerms);
+
         // Generate memorable password
         var password = isSystemVm ? null : GenerateMemorablePassword();
 
@@ -278,6 +280,8 @@ public class VmService : IVmService
             },
         };
         vm.LogMessage("The VM was created.", source: isSystemVm ? "system" : "user");
+        if (vm.Spec.AcceptedTerms is { } accepted)
+            vm.LogMessage($"Extra terms of nodes accepted: {accepted}.", source: "user");
 
         // ════════════════════════════════════════════════════════════════════════
         // Cloud-Init Processing (Priority: Custom > Template > None)
@@ -923,11 +927,10 @@ public class VmService : IVmService
         // STEP 1: Calculate compute point cost FIRST
         // ========================================
         var config = await _configService.GetConfigAsync();// .TierRequirements[vm.Spec.QualityTier];
-        var tierConfig = config.Tiers[vm.Spec.QualityTier];
         var isSystemVmScheduling = vm.Category is VmCategory.System;
         var pointCost = isSystemVmScheduling
             ? vm.Spec.ComputePointCost
-            : vm.Spec.VirtualCpuCores * (int)tierConfig.GetPointsPerVCpu(config.BaselineBenchmark, config.BaselineOvercommitRatio);
+            : config.PointsFor(vm.Spec);
 
         // CRITICAL: Store point cost in VM spec before scheduling
         vm.Spec.ComputePointCost = pointCost;

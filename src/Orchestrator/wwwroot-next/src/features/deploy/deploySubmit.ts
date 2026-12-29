@@ -1,4 +1,5 @@
 import type { Api } from "../../api/client";
+import type { AcceptedTerms, NodeTerms } from "../nodes/nodeTerms";
 
 // The ONE deploy submission path, ported from the legacy deploy-submit.js
 // ("if you find yourself copying the fetch into a new form, stop"). Any deploy
@@ -29,11 +30,12 @@ export interface Constraint {
 }
 
 /** POST /api/vms/scheduling/preview — how many online nodes pass the constraints
- *  and can run the tier. Free capacity is not part of this answer. */
+ *  and can run the tier. Free capacity counts only when the request has the VM's spec. */
 export interface SchedulingPreview {
   totalOnline: number;
   eligible: number;
   rejectionReasons: { count: number; reason: string }[];
+  termsToAccept: NodeTerms[];         // of the nodes that only their extra terms leave out
 }
 
 /** GET /api/vms/constraint-vocabulary — drives the builder so targets/operators
@@ -148,6 +150,7 @@ export interface DeployPayload {
   environmentVariables?: Record<string, string>;
   customSpec?: TemplateSpec | null;   // omit/null → server uses RecommendedSpec
   nodeId?: string;                    // pin the VM to a specific node (DeployTemplateRequest.NodeId)
+  acceptedTerms?: AcceptedTerms;      // extra terms of nodes; without them only nodes that have none
 }
 
 // CreateVmResponse (positional record on the wire → camelCase fields).
@@ -203,6 +206,7 @@ export async function submitTemplateDeploy(
       environmentVariables: payload.environmentVariables || {},
       customSpec: payload.customSpec ?? null,
       nodeId: payload.nodeId ?? null,
+      acceptedTerms: payload.acceptedTerms ?? null,
     }),
   });
 }

@@ -12,6 +12,7 @@ import { useConstraintVocabulary } from "../deploy/useDeploy";
 import { useOnlineNodes } from "../nodes/useNodes";
 import { canMigrate, useMigrationOptions, useStartMigration, type MigrationNode } from "./migration";
 import { useVm, type VmDetail } from "./useVms";
+import { MoreNodesForVm } from "./VmTerms";
 import "./migration.css";
 
 /** /vms/:id/migrate: where the VM may go, to which node, and when. */
@@ -83,6 +84,7 @@ function MigrateForm({ id, vm }: { id: string; vm: VmDetail }) {
               ))}
             </div>
           )}
+          <MoreNodesForVm api={api} vmId={id} constraints={complete} />
           {nodes.some((n) => n.countryConfirmed) && <AddressListCredit />}
         </section>
 

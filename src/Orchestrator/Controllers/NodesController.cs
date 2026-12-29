@@ -68,7 +68,11 @@ public class NodesController : ControllerBase
     // resource pools, role health, earnings); see NodeView.From.
     private bool CallerOwnsOrAdmin(Node node)
     {
-        if (User.IsInRole("Admin")) return true;
+        return User.IsInRole("Admin") || CallerOwns(node);
+    }
+
+    private bool CallerOwns(Node node)
+    {
         var wallet = User.FindFirst("wallet")?.Value;
         return !string.IsNullOrEmpty(wallet)
             && string.Equals(wallet, node.WalletAddress, StringComparison.OrdinalIgnoreCase);
@@ -492,6 +496,31 @@ public class NodesController : ControllerBase
 
         return Ok(ApiResponse<NodeView>.Ok(NodeView.From(node, CallerOwnsOrAdmin(node))));
     }
+
+    /// <summary>
+    /// The owner says what customers must accept to run on their node. It counts for every VM
+    /// that is placed there from now on; those that run there stay.
+    /// </summary>
+    [HttpPut("{nodeId}/terms")]
+    public async Task<ActionResult<ApiResponse<NodeView>>> SetTerms(string nodeId, [FromBody] SetTermsRequest request)
+    {
+        if (await _dataStore.GetNodeAsync(nodeId) is not { } node)
+            return NotFound(ApiResponse<NodeView>.Fail("NOT_FOUND", "Node not found"));
+        if (!CallerOwns(node))
+            return Forbid();
+
+        var (terms, error) = NodeTerms.From(request.Forbidden, request.ConditionsUrl);
+        if (error != null)
+            return BadRequest(ApiResponse<NodeView>.Fail("INVALID_TERMS", error));
+
+        node.Terms = terms;
+        await _dataStore.SaveNodeAsync(node);
+        _logger.LogInformation("Node {NodeId}: its owner forbids [{Forbidden}], conditions {Link}",
+            nodeId, string.Join(", ", terms?.Forbidden ?? []), terms?.ConditionsUrl ?? "none");
+        return Ok(ApiResponse<NodeView>.Ok(NodeView.From(node, ownerOrAdmin: true)));
+    }
+
+    public record SetTermsRequest(List<NodeUse>? Forbidden, string? ConditionsUrl);
 
     /// <summary>
     /// Remove a node from the network

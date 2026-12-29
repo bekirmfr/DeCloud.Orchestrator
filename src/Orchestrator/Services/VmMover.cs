@@ -41,7 +41,7 @@ public sealed class MoveRefusedException(string code, string message) : Exceptio
 }
 
 /// <summary>A node that a VM could move to, or why it can't.</summary>
-public sealed record MoveTarget(Node Node, decimal HourlyRate, string? RejectionReason);
+public sealed record MoveTarget(Node Node, decimal HourlyRate, string? RejectionReason, NodeTerms? TermsToAccept);
 
 /// <summary>
 /// Moves a VM to another node while both nodes are up:
@@ -115,7 +115,7 @@ public sealed class VmMover : BackgroundService
         foreach (var scored in await _scheduling.GetScoredNodesForVmAsync(spec, ct))
             if (scored.Node.Id != vm.NodeId)
                 targets.Add(new MoveTarget(
-                    scored.Node, (await _rebuilder.RateAsync(vm, scored.Node)).Total, scored.RejectionReason));
+                    scored.Node, (await _rebuilder.RateAsync(vm, scored.Node)).Total, scored.RejectionReason, scored.TermsToAccept));
         return targets.OrderBy(t => t.RejectionReason != null).ToList();
     }
 

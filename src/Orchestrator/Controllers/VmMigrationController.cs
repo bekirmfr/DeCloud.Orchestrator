@@ -33,7 +33,8 @@ public class VmMigrationController(
             targets.Where(t => t.RejectionReason == null).Select(t => new MigrationOption(
                 t.Node.Id, t.Node.Name, t.Node.Locality?.Country, t.Node.Locality?.CountryConfirmed == true, t.Node.Locality?.Region,
                 t.HourlyRate, t.Node.UptimePercentage, t.Node.NetworkSpeed)).ToList(),
-            vm.BillingInfo.HourlyRateCrypto)));
+            vm.BillingInfo.HourlyRateCrypto,
+            targets.Select(t => t.TermsToAccept).OfType<NodeTerms>().ToList())));
     }
 
     [HttpPost]
@@ -95,9 +96,10 @@ public class VmMigrationController(
 
     /// <param name="TotalOnline">Online nodes, without the one that the VM is on.</param>
     /// <param name="Nodes">Those that the VM can move to.</param>
+    /// <param name="TermsToAccept">Of the nodes that it could move to if its owner accepted them.</param>
     public record MigrationOptionsResponse(
         int TotalOnline, List<VmsController.RejectionReasonCount> RejectionReasons,
-        List<MigrationOption> Nodes, decimal CurrentHourlyRate);
+        List<MigrationOption> Nodes, decimal CurrentHourlyRate, List<NodeTerms> TermsToAccept);
 
     /// <param name="NetworkBitsPerSecond">What the network card can do, not a measurement.</param>
     public record MigrationOption(

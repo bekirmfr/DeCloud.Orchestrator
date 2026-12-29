@@ -424,6 +424,12 @@ public class VmSpec
     /// </summary>
     public List<Constraint>? Constraints { get; set; }
 
+    /// <summary>
+    /// The extra terms of nodes that this VM's owner has accepted. Null: none, so the VM
+    /// only goes to nodes that have none.
+    /// </summary>
+    public AcceptedTerms? AcceptedTerms { get; set; }
+
     // ========================================
     // IMAGE & ACCESS
     // ========================================
@@ -796,8 +802,9 @@ public record HostNodeSummary(
     string Name,
     string? Country,
     bool CountryConfirmed,
-    string? Region)
+    string? Region,
+    NodeTerms? Terms)
 {
     public static HostNodeSummary From(Node node) =>
-        new(node.Id, node.Name, node.Locality?.Country, node.Locality?.CountryConfirmed == true, node.Locality?.Region);
+        new(node.Id, node.Name, node.Locality?.Country, node.Locality?.CountryConfirmed == true, node.Locality?.Region, node.Terms);
 }

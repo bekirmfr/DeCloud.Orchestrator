@@ -476,6 +476,7 @@ public class NodeService : INodeService
             PerformanceEvaluation = existingNode?.PerformanceEvaluation,
             NetworkSpeed = existingNode?.NetworkSpeed,
             AllocationConfig = existingNode?.AllocationConfig,
+            Terms = existingNode?.Terms,
             // Never null: a node between register and evaluate is read by
             // marketplace search and heartbeats, and the model's default is new().
             AllocatedResources = existingNode?.AllocatedResources ?? new ResourceSnapshot(),
