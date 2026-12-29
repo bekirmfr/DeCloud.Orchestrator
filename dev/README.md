@@ -101,7 +101,7 @@ run everything; recipes are for working on one area. On GitHub: Actions, *stack-
 | `migration` | moving a VM, and its web address, to another node: by itself, on its owner's word, cancelled, with the new node lost | 9 min |
 | `export` | the image of a VM reaches only its owner, whole or in parts, and not while the VM is held | 1 min |
 | `billing` | running time, copies, low credit, stop at zero, how much credit a new VM needs | 8 min |
-| `solutions` | several VMs together: rules between them, the dry run, credit for all of them, what is wrong with a solution | 1 min |
+| `solutions` | several VMs together: rules between them, the dry run, credit for all of them, what is wrong with a solution, applying it, VMs of a lost node that have to stay together | 10 min |
 | `settlement` | payouts on the local chain, and the payout contract's own tests | 4 min |
 
 The scenario tests refuse to run unless the orchestrator is on this machine and the chain is Anvil.
@@ -119,7 +119,7 @@ machine (needs `/dev/kvm`): `dev/decloud-dev up`, then `dev/lab/lab.sh up <recip
 |---|---|
 | `isolation` | no way to a node around its tunnel; the relay's API closed to the internet; a customer's VM can't use the node program, read the store's key or blocks, borrow another address, reach a VM's screen, or get into DeCloud's private network |
 | `network` | a VM behind the tunnel; the relay is lost, replaced, and silent for good (the node moves to another) |
-| `lost-node` | a node dies; its VM is rebuilt from its copy with every file the same |
+| `lost-node` | a node dies; its VM is rebuilt from its copy with every file the same, and a second VM that has to stay with it comes back on the same node |
 | `migration` | a VM is restarted while it is copied (and its node confirms it), and moves to another node with every file and its last change the same; it grows on its own node and once more in the move, and the system inside uses the new cores, memory and disk; a cancelled move leaves it running; it comes back when the new node dies on the way |
 | `security` | attacks from the internet: no path through a VM's web address (".." in six spellings) leads to the node's commands, its SSH signing, another customer's site or another port; a visitor can't bring a key; the node's API refuses the internet; a node set up the old way stops letting certificates log in to it, and signs nothing |
 | `ssh-keys` | a VM with "SSH key only" on every system we offer: from the internet the owner's key opens it and the password doesn't, from its own node the password still does; behind a relay and on a public node, after a restart and after a move |

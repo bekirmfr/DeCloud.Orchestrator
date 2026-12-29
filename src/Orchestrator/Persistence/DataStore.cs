@@ -718,6 +718,24 @@ public class DataStore
             ? await SolutionsCollection!.Find(s => s.Id == id && s.OwnerId == ownerId).FirstOrDefaultAsync()
             : null;
 
+    /// <summary>Its owner's solutions that have this VM.</summary>
+    public async Task<List<Solution>> GetSolutionsWithVmAsync(string ownerId, string vmId) =>
+        (await GetSolutionsAsync(ownerId)).Where(s => s.Parts.Any(p => p.VmId == vmId)).ToList();
+
+    /// <summary>The VM is now as a solution wanted it, so nothing of that is left to be done there.</summary>
+    public async Task ClearMetChangesAsync(VirtualMachine vm)
+    {
+        if (vm.OwnerId == null) return;
+        foreach (var solution in await GetSolutionsWithVmAsync(vm.OwnerId, vm.Id))
+        {
+            var part = solution.Parts.First(p => p.VmId == vm.Id);
+            if (part.Change?.IsMetBy(vm.Spec) != true) continue;
+            part.Change = null;
+            // If its owner changes it right now, their version counts. A change that is met does no harm.
+            await ReplaceSolutionAsync(solution);
+        }
+    }
+
     public Task AddSolutionAsync(Solution solution) => SolutionsCollection!.InsertOneAsync(solution);
 
     /// <summary>Saves it as the next revision. False if it was changed meanwhile, or is gone.</summary>

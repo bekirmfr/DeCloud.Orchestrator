@@ -11,6 +11,8 @@ import { WalletPage } from "../features/billing/WalletPage";
 import { VmsPage } from "../features/vms/VmsPage";
 import { VmDetailPage } from "../features/vms/VmDetailPage";
 import { MigratePage } from "../features/vms/MigratePage";
+import { SolutionsPage } from "../features/solutions/SolutionsPage";
+import { SolutionPage } from "../features/solutions/SolutionPage";
 import { DirectAccessModal } from "../features/direct-access/DirectAccessModal";
 import { DomainsModal } from "../features/domains/DomainsModal";
 import { TerminalPage } from "../features/vms/TerminalPage";
@@ -79,6 +81,8 @@ export const router = createBrowserRouter(
         { path: "my-templates/:id/edit", element: <CreateTemplatePage /> },   // edit (form WIP)
         { path: "my-templates/:id", element: <MyTemplateViewPage /> },
         { path: "vms", element: <VmsPage /> },                    // Phase 3 · list
+        { path: "solutions", element: <SolutionsPage /> },        // VMs that belong together
+        { path: "solutions/:id", element: <SolutionPage /> },
         { path: "nodes", element: <NodesPage /> },                // Phase 5 · my nodes + search
         { path: "nodes/:id", element: <NodeDetailPage /> },        // Phase 5 · node detail
         {

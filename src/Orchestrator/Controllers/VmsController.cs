@@ -225,7 +225,7 @@ public class VmsController : ControllerBase
 
         if (request.Action != VmAction.Start || string.IsNullOrEmpty(vm.OwnerId))
             await PerformAsync();
-        else if (await _creditLimit.StartAsync(vm, vm.BillingInfo.HourlyRateCrypto, PerformAsync) is { } refusal)
+        else if (await _creditLimit.StartAsync(vm.OwnerId!, [(vm, vm.BillingInfo.HourlyRateCrypto)], PerformAsync) is { } refusal)
             return BadRequest(ApiResponse<bool>.Fail("INSUFFICIENT_BALANCE", refusal));
 
         if (!success)

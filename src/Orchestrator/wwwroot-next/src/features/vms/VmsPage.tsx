@@ -83,6 +83,7 @@ export function VmsPage() {
     <section>
       <header style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 20 }}>
         <h1 style={{ fontFamily: "var(--font-display)", fontWeight: 600 }}>Virtual Machines</h1>
+        <Link to="/solutions" style={{ color: "var(--text-accent)", fontSize: "var(--text-sm)" }}>Solutions</Link>
       </header>
 
       {isLoading && <p style={{ color: "var(--text-secondary)" }}>Loading…</p>}

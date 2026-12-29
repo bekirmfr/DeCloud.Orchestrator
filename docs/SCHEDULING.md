@@ -194,7 +194,7 @@ running VM are kept only with the VM; the solution holds what is still to be don
 ```
 POST /api/solutions/check          ← dry run of a design, saved or not
   → SolutionService.CheckAsync
-      each VM  → new: VmService.PrepareAsync (template, minimum, fixed rules, points)
+      each VM  → new: VmService.DraftAsync (name, template, minimum, fixed rules, points)
                  running: VmMover.AsPartAsync (where it is, what more it needs there,
                  why it can't stay or leave)
   → VmSchedulingService.PlaceTogetherAsync → JointPlacementSearch
@@ -215,6 +215,19 @@ running VM stays where it is if it can. The search has a limit; if it gives up i
 
 The dry run holds and starts nothing. It names, for each VM, the node, the price and the one-time
 fee, or what stood in the way on how many nodes, and it checks the credit for all of them at once.
+`POST /api/solutions/{id}/apply` does it. Its owner sends the nodes and the price that the dry run
+showed; if it isn't possible like that any more, nothing starts (409). Then, while no other move
+begins (`VmMover.AloneAsync`) and with the owner's credit checked for all at once: hold the room of
+every VM, write down the new VMs and start the changes and moves, hand the new VMs to their nodes.
+The ids of new VMs are saved in the solution first, so an apply that was cut off makes none twice.
+What fails is named; applying again does only what is left. A `Change` is cleared once its VM has
+met it (`DataStore.ClearMetChangesAsync`).
+
+**When a VM gets a new node without its owner choosing one** (`VmPartners`): after a lost node, the
+VMs that rules tie together are placed together, next to partners that still run; if there is no
+such place they wait and say why. A move because of broken rules or terms goes only to a node where
+the VM's solutions still hold. A move by hand may break them: the page warns (`Breaks`).
+
 Health (`SolutionService.HealthAsync`) is worked out from the VMs each time, never stored.
 
 ### Marketplace browse — NOT scheduling
@@ -1168,7 +1181,8 @@ deploy.
 | `src/Orchestrator/Services/NodePerformanceEvaluator.cs` | Tier eligibility |
 | `src/Orchestrator/Services/TemplateService.cs` | `BuildVmRequestFromTemplateAsync` — Path D merge policy |
 | `src/Orchestrator/Services/VmScheduling/JointPlacement.cs` | Path E: finds a node for each of several VMs so that their rules hold |
-| `src/Orchestrator/Services/SolutionService.cs` | Path E: the design, its dry run and its health |
+| `src/Orchestrator/Services/SolutionService.cs` | Path E: the design, its dry run, applying it, and its health |
+| `src/Orchestrator/Services/VmPartners.cs` | Path E: what a VM's solutions ask of its next node |
 | `src/Orchestrator/Models/Solution.cs` | Path E: `Solution`, `SolutionPart`, `SolutionRule` |
 | `src/Orchestrator/Controllers/MarketplaceController.cs` | `POST /api/marketplace/templates/{id}/deploy` — Path D entry |
 | `src/Orchestrator/Models/SchedulingConfig.cs` | Config schema |
