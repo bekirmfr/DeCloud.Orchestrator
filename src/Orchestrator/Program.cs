@@ -1,6 +1,7 @@
 using DeCloud.Orchestrator.Services.CloudInit;
 using DeCloud.Orchestrator.Services.CloudInit.Resolvers;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.IdentityModel.Tokens;
@@ -158,7 +159,7 @@ builder.Services.AddSingleton<IAbuseReportService>(sp =>
 {
     var db = sp.GetService<IMongoDatabase>();
     var logger = sp.GetRequiredService<ILogger<AbuseReportService>>();
-    return new AbuseReportService(db, logger);
+    return new AbuseReportService(db, sp.GetRequiredService<NoticeService>(), logger);
 });
 
 // Compression for the front-end's JavaScript and CSS (see UseResponseCompression below).
@@ -198,6 +199,12 @@ builder.Services.AddSingleton<IVmLifecycleManager, VmLifecycleManager>();
 // Command delivery service (hybrid push-pull)
 builder.Services.AddSingleton<INodeCommandService, NodeCommandService>();
 builder.Services.AddSingleton<IVmNotificationService, VmNotificationService>();
+builder.Services.AddSingleton(sp => new NoticeService(
+    sp.GetService<IMongoDatabase>(),
+    sp.GetRequiredService<DataStore>(),
+    sp.GetRequiredService<IHubContext<OrchestratorHub>>(),
+    sp.GetRequiredService<ILogger<NoticeService>>()));
+builder.Services.AddSingleton<OutageNotices>();
 
 // UserService needs IWebHostEnvironment for dev mode signature validation
 builder.Services.AddSingleton<IUserService, UserService>();

@@ -126,6 +126,8 @@ public sealed class ReplicationTests
 
         var host = await HostOfAsync(vmId);
         var lostNode = await NodeIdAsync(tenant, vmId);
+        var owner = Tenant.NodeOwners(_stack)[Array.IndexOf(SimNodes.Containers, host)];
+        await owner.SignInAsync();
         await SimNodes.RunOrchestratorAsync(false);
         try
         {
@@ -157,11 +159,19 @@ public sealed class ReplicationTests
             var messages = (await tenant.GetVmAsync(vmId)).GetProperty("vm").GetProperty("messages").EnumerateArray()
                 .Select(m => m.GetProperty("text").GetString()!).ToList();
             Assert.Contains(messages, m => m.Contains($"confirmedV={known + 1},", StringComparison.Ordinal));
+            await Stack.Eventually("the customer's notice", TimeSpan.FromSeconds(30), async () =>
+                (await tenant.NoticesAboutAsync("was rebuilt from its copy")).Count == 1);
+            await Stack.Eventually("the node owner's notice", TimeSpan.FromMinutes(2), async () =>
+                (await owner.NoticesAboutAsync("is offline")).Count == 1);
         }
         finally
         {
             await SimNodes.FreezeAsync(host, false);
         }
+
+        await Stack.Eventually("the node owner's notice that it is back", TimeSpan.FromMinutes(3), async () =>
+            (await owner.NoticesAboutAsync("is online again")).Count == 1);
+        Assert.Single(await owner.NoticesAboutAsync("is offline"));
 
         // Back in use for the other tests, and with it a second place for the copy.
         await Stack.Eventually("the copy to be confirmed again", TimeSpan.FromMinutes(4), () => IsConfirmedAsync(vmId));

@@ -59,6 +59,9 @@ public sealed class LostVmTests
             m.GetProperty("text").GetString()!.StartsWith("Auto-resume", StringComparison.Ordinal));
         Assert.Empty(resumedAgain);
 
+        // Behind the bell, and only once: more than one health check (30 s) has passed.
+        Assert.Single(await tenant.NoticesAboutAsync("is lost"));
+
         // The owner can still delete it; the node's "not found" counts as deleted.
         using var api = tenant.Api();
         await Tenant.ReadAsync(await api.DeleteAsync($"/api/vms/{vmId}"), "delete VM");

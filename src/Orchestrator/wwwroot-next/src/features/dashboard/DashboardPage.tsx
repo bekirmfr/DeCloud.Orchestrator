@@ -10,7 +10,6 @@ import { credits, useBalance, runwayDays, formatRunway, LOW_RUNWAY_DAYS } from "
 import { useMyNodes, useAllNodes, useMyNodeEarnings } from "../nodes/useNodes";
 import { useMyTemplates, statusNum, useMyTemplateEarnings } from "../templates/useTemplates";
 import { QUALITY_TIERS, enumNum } from "../templates/templateForm";
-import { useUserRealtime } from "../../realtime/useUserRealtime";
 import { useMediaQuery, MOBILE_QUERY } from "../../app/useMediaQuery";
 import type { AppError } from "../../api/errors";
 import { Place, VmSpec } from "../vms/VmSpec";
@@ -45,9 +44,7 @@ export function DashboardPage() {
     const { api, wallet } = useAuth();
     const mobile = useMediaQuery(MOBILE_QUERY);
 
-    // OwnerId IS the wallet address; the server broadcasts to user:{OwnerId}.
     const address = wallet.kind === "connected" ? wallet.address : "";
-    useUserRealtime(address);
 
     const { data: vms, isLoading, error } = useVms(api, 1);
     const { data: activity } = useRecentActivity(api);

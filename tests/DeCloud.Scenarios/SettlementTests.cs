@@ -261,6 +261,10 @@ public sealed class SettlementTests
         await Stack.Eventually("the check to notice them", SettleTimeout, async () =>
             (check = await CheckAsync(admin, "ledger-check")).GetProperty("difference").GetDecimal() == before - 1m);
 
+        // Whoever runs the platform hears of it, not only the server's log.
+        await Stack.Eventually("the notice", TimeSpan.FromSeconds(10), async () =>
+            (await admin.NoticesAboutAsync("books and the payout contract differ")).Count > 0);
+
         // The same check says whether the company wallet can pay everybody.
         Assert.Equal(0m, check.GetProperty("shortfall").GetDecimal());
         Assert.True(check.GetProperty("companyBalance").GetDecimal() > 0m);

@@ -14,10 +14,12 @@ public sealed class AbuseReportService : IAbuseReportService
 {
     private readonly IMongoCollection<AbuseReport>? _reports;
     private readonly IMongoCollection<BsonDocument>? _counters;
+    private readonly NoticeService _notices;
     private readonly ILogger<AbuseReportService> _logger;
 
-    public AbuseReportService(IMongoDatabase? database, ILogger<AbuseReportService> logger)
+    public AbuseReportService(IMongoDatabase? database, NoticeService notices, ILogger<AbuseReportService> logger)
     {
+        _notices = notices;
         _reports = database?.GetCollection<AbuseReport>("abuse_reports");
         _counters = database?.GetCollection<BsonDocument>("abuse_counters");
         _logger = logger;
@@ -71,6 +73,11 @@ public sealed class AbuseReportService : IAbuseReportService
         await _reports.InsertOneAsync(report, cancellationToken: ct);
         _logger.LogInformation("Abuse report {Reference} filed: {Category} ({Priority})",
             report.Reference, category, priority);
+
+        // Anybody can file reports, so at most one notice a day for each priority.
+        await _notices.AddForAdminsAsync($"abuse:{report.CreatedAt:yyyy-MM-dd}:{priority}",
+            priority <= AbusePriority.P1 ? VmMessageLevel.Error : VmMessageLevel.Info,
+            $"An abuse report with priority {priority} came in (target: {sla}).", "/admin/abuse");
         return report;
     }
 

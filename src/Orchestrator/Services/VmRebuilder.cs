@@ -21,6 +21,7 @@ public sealed class VmRebuilder
     private readonly DataStore _dataStore;
     private readonly INodeCommandService _commands;
     private readonly IVmNotificationService _notifications;
+    private readonly NoticeService _notices;
     private readonly ISchedulingConfigService _scheduling;
     private readonly DirectAccessService _directAccess;
     private readonly IBlockStoreService _blockStores;
@@ -30,11 +31,12 @@ public sealed class VmRebuilder
     public VmRebuilder(
         DataStore dataStore, INodeCommandService commands, IVmNotificationService notifications,
         ISchedulingConfigService scheduling, DirectAccessService directAccess, IBlockStoreService blockStores,
-        IOptions<PricingConfig> pricing, ILogger<VmRebuilder> logger)
+        IOptions<PricingConfig> pricing, NoticeService notices, ILogger<VmRebuilder> logger)
     {
         _dataStore = dataStore;
         _commands = commands;
         _notifications = notifications;
+        _notices = notices;
         _scheduling = scheduling;
         _directAccess = directAccess;
         _blockStores = blockStores;
@@ -206,5 +208,7 @@ public sealed class VmRebuilder
         vm.UpdatedAt = DateTime.UtcNow;
         await _dataStore.SaveVmAsync(vm);
         await _notifications.BroadcastStatusAsync(vm.Id, vm.OwnerId, vm.Status, vm.StatusMessage);
+        await _notices.AddAsync(vm.OwnerId, $"vm-moved:{vm.Id}:{move.StartedAt.Ticks}", VmMessageLevel.Info,
+            $"Your VM {vm.Name} now runs on node {move.TargetNodeName}.{off}", $"/vms/{vm.Id}");
     }
 }

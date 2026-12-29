@@ -46,6 +46,8 @@ public sealed class MoveTests
         Assert.Equal("node.locality.country", Assert.Single(vm.GetProperty("spec").GetProperty("constraints").EnumerateArray().ToList())
             .GetProperty("target").GetString());
 
+        Assert.Single(await tenant.NoticesAboutAsync("now runs on node"));
+
         // The port is open again there, and the old node has deleted its own VM.
         await Stack.Eventually("the port to be open again", TimeSpan.FromMinutes(2), async () =>
             (await VmAsync(tenant, vmId)).GetProperty("directAccess").GetProperty("portMappings").EnumerateArray()
