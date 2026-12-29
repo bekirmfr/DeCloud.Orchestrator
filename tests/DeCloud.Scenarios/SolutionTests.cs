@@ -46,6 +46,7 @@ public sealed class SolutionTests
         Assert.Empty(Part(check, "web").GetProperty("problems").EnumerateArray());
 
         // Each of three fits on its own, and two do next to each other, but not all three.
+        await NodesReportAsync();
         var free = await FreeMemoryAsync();
         var big = free.Max() / 2 / Gb + 1; // just more than half
         Assert.True(free.Count(f => f / Gb > big) == 2, $"the nodes are too different or too full for this test: {string.Join(", ", free)}");
@@ -241,6 +242,7 @@ public sealed class SolutionTests
     [Fact]
     public async Task Two_customers_who_apply_at_once_never_get_half_of_the_last_room_each()
     {
+        await NodesReportAsync();
         var big = (await FreeMemoryAsync()).Max() / 2 / Gb + 1; // one fits on a node, two don't
         var tenants = await Task.WhenAll(Tenant.ReadyWithCreditsAsync(_stack, 25m), Tenant.ReadyWithCreditsAsync(_stack, 25m));
         var asked = await Task.WhenAll(tenants.Select(async tenant =>
@@ -368,6 +370,18 @@ public sealed class SolutionTests
         Assert.False(Fits(check), check.ToString());
         Assert.Contains(Parts(check).SelectMany(p => p.GetProperty("problems").EnumerateArray()),
             p => p.GetProperty("reason").GetString()!.Contains(reason));
+    }
+
+    /// <summary>The room of VMs that an earlier test deleted is free only once their node has reported again.</summary>
+    private async Task NodesReportAsync()
+    {
+        var admin = Tenant.Admin(_stack);
+        await admin.SignInAsync();
+        using var api = admin.Api();
+        var start = DateTime.UtcNow;
+        await Stack.Eventually("every node to report", TimeSpan.FromMinutes(1), async () =>
+            (await Tenant.ReadAsync(await api.GetAsync("/api/nodes"), "nodes")).GetProperty("data").EnumerateArray()
+                .All(n => n.GetProperty("lastHeartbeat").GetDateTime() > start));
     }
 
     private async Task<List<long>> FreeMemoryAsync()
