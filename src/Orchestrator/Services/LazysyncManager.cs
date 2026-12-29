@@ -380,7 +380,7 @@ public class LazysyncManager : BackgroundService
     {
         try
         {
-            var agentUrl = GetNodeAgentUrl(node);
+            var agentUrl = NodeAgentTls.AddressOf(node);
             if (agentUrl == null)
             {
                 _logger.LogDebug(
@@ -423,19 +423,6 @@ public class LazysyncManager : BackgroundService
                 "VM {VmId}: confirmed-blocks push to node {NodeId} failed (non-fatal)",
                 vmId, node.Id);
         }
-    }
-
-    /// <summary>Returns the NodeAgent HTTP base URL for a node, handling CGNAT.</summary>
-    private static string? GetNodeAgentUrl(Node node)
-    {
-        if (string.IsNullOrEmpty(node.PublicIp)) return null;
-        var port = node.AgentPort > 0 ? node.AgentPort : 5100;
-
-        // CGNAT nodes: route via WireGuard tunnel IP
-        if (node.CgnatInfo != null && !string.IsNullOrEmpty(node.CgnatInfo.TunnelIp))
-            return NodeAgentTls.BaseUrl(node, node.CgnatInfo.TunnelIp, port);
-
-        return NodeAgentTls.BaseUrl(node, node.PublicIp, port);
     }
 
     private async Task TriggerReseedAsync(

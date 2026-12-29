@@ -34,6 +34,7 @@ public sealed class NodeView
     public List<string> Tags { get; set; } = new();
     public ResourceSnapshot? TotalResources { get; set; }
     public ResourceSnapshot? AllocatedResources { get; set; }
+    public NetworkSpeed? NetworkSpeed { get; set; }
 
     // ---- Tier 2: owner or admin only (null → omitted by WhenWritingNull) ----
     public string? PublicIp { get; set; }
@@ -74,6 +75,7 @@ public sealed class NodeView
             Tags = n.Tags,
             TotalResources = n.TotalResources,
             AllocatedResources = n.AllocatedResources,
+            NetworkSpeed = n.NetworkSpeed,
         };
 
         if (ownerOrAdmin)

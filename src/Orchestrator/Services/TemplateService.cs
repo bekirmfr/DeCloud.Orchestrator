@@ -105,6 +105,9 @@ public class TemplateService : ITemplateService
         }
     }
 
+    public Task<List<TemplateVersionSummary>> GetTemplateVersionsAsync(string templateId) =>
+        _dataStore.GetTemplateVersionsAsync(templateId);
+
     public async Task<VmTemplate?> GetTemplateBySlugAsync(string slug)
     {
         try
@@ -385,13 +388,8 @@ public class TemplateService : ITemplateService
         incoming.AuthorId = existing.AuthorId;
         incoming.AuthorName = existing.AuthorName;
         incoming.ParentTemplateId = existing.ParentTemplateId;
-        incoming.CreatedAt = existing.CreatedAt;
+        incoming.KeepHistoryOf(existing);
         incoming.Revision = existing.Revision;
-        incoming.DeploymentCount = existing.DeploymentCount;
-        incoming.LastDeployedAt = existing.LastDeployedAt;
-        incoming.AverageRating = existing.AverageRating;
-        incoming.TotalReviews = existing.TotalReviews;
-        incoming.RatingDistribution = existing.RatingDistribution;
         incoming.Artifacts = existing.Artifacts;
     }
 
@@ -505,6 +503,11 @@ public class TemplateService : ITemplateService
         // Paid templates must have a revenue wallet
         if (template.PricingModel == TemplatePricingModel.PerDeploy && string.IsNullOrEmpty(template.AuthorRevenueWallet))
             throw new ArgumentException("Paid templates require an author revenue wallet address");
+
+        // One name, one content: users tell versions apart by it.
+        if (await _dataStore.IsVersionNameTakenAsync(template))
+            throw new ArgumentException(
+                $"This template already has a version {template.Version}. Edit it and give the new version another name.");
 
         // Community templates go to admin review, not live. Platform templates
         // (admin-authored, IsCommunity == false) publish directly. The only path a
@@ -626,12 +629,7 @@ public class TemplateService : ITemplateService
                 // with the revision — a new version may legitimately change them.
                 template.Id = parent.Id;
                 template.AuthorId = parent.AuthorId;
-                template.CreatedAt = parent.CreatedAt;
-                template.AverageRating = parent.AverageRating;
-                template.TotalReviews = parent.TotalReviews;
-                template.RatingDistribution = parent.RatingDistribution;
-                template.DeploymentCount = parent.DeploymentCount;
-                template.LastDeployedAt = parent.LastDeployedAt;
+                template.KeepHistoryOf(parent);
                 template.IsFeatured = parent.IsFeatured;
                 template.IsCommunity = parent.IsCommunity;
                 template.ParentTemplateId = null;
@@ -1344,28 +1342,6 @@ public class TemplateService : ITemplateService
         }
     }
 
-    public async Task UpdateTemplateStatsAsync(string templateId)
-    {
-        try
-        {
-            var template = await GetTemplateByIdAsync(templateId);
-            if (template == null)
-            {
-                _logger.LogWarning("Cannot update stats for non-existent template: {TemplateId}", templateId);
-                return;
-            }
-
-            template.LastDeployedAt = DateTime.UtcNow;
-            template.UpdatedAt = DateTime.UtcNow;
-
-            await _dataStore.SaveTemplateAsync(template);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error updating template stats: {TemplateId}", templateId);
-        }
-    }
-
     public async Task UpdateCategoryCountsAsync()
     {
         try
@@ -1382,18 +1358,10 @@ public class TemplateService : ITemplateService
     {
         try
         {
-            var template = await GetTemplateByIdAsync(templateId);
-            if (template == null) return;
-
             var (averageRating, totalReviews, distribution) =
                 await _dataStore.GetRatingAggregateAsync("template", templateId);
 
-            template.AverageRating = averageRating;
-            template.TotalReviews = totalReviews;
-            template.RatingDistribution = distribution;
-            template.UpdatedAt = DateTime.UtcNow;
-
-            await _dataStore.SaveTemplateAsync(template);
+            await _dataStore.SetTemplateRatingAsync(templateId, averageRating, totalReviews, distribution);
 
             _logger.LogInformation(
                 "Updated ratings for template {TemplateId}: {Average}/5 ({Total} reviews)",

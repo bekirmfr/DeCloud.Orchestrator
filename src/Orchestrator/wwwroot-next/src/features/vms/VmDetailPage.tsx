@@ -8,6 +8,7 @@ import { copySummary } from "./vmCopies";
 import { ActivityCard } from "./ActivityCard";
 import { canMigrate, isSwitchingOver, vmBadge } from "./migration";
 import { MigrationCard } from "./MigrationCard";
+import { ExportCard } from "./ExportCard";
 import { countryName } from "../deploy/constraintNames";
 import { AddressListCredit, CountryCheck } from "../nodes/Place";
 import { credits } from "../billing/useBalance";
@@ -265,6 +266,7 @@ export function VmDetailPage() {
         </Card>
 
         <Card title="Details">
+          {vm.templateName && <Row k="Template" v={<><Link to={`/marketplace/${vm.templateId}`}>{vm.templateName}</Link> {vm.templateVersion}</>} />}
           <Row k="Node" v={data.hostNode?.name ?? vm.nodeId} />
           {countryName(data.hostNode?.country) && <Row k="Country" v={<>{countryName(data.hostNode?.country)}{data.hostNode?.countryConfirmed && <CountryCheck />}</>} />}
           {!!vm.billingInfo?.hourlyRateCrypto && <Row k="Price" v={`${credits(vm.billingInfo.hourlyRateCrypto.toFixed(4))}/h`} />}
@@ -275,6 +277,8 @@ export function VmDetailPage() {
         </Card>
 
         <CopiesCard vm={vm} />
+
+        <ExportCard vm={vm} />
 
         {normalizeStatus(vm.status) === "Running" && metrics && <MetricsPanel metrics={metrics} />}
       </div>

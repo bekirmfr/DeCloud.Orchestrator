@@ -140,6 +140,20 @@ public class MarketplaceController : ControllerBase
     }
 
 
+    /// <summary>
+    /// The published versions of a template, the newest first.
+    /// </summary>
+    [HttpGet("templates/{templateId}/versions")]
+    [AllowAnonymous]
+    public async Task<ActionResult<ApiResponse<List<TemplateVersionSummary>>>> GetTemplateVersions(string templateId)
+    {
+        var template = await _templateService.GetTemplateByIdAsync(templateId);
+        if (template == null || (template.Visibility == TemplateVisibility.Private && template.AuthorId != GetUserId()))
+            return NotFound(ApiResponse<List<TemplateVersionSummary>>.Fail("NOT_FOUND", $"Template '{templateId}' not found"));
+
+        return Ok(ApiResponse<List<TemplateVersionSummary>>.Ok(await _templateService.GetTemplateVersionsAsync(templateId)));
+    }
+
     // ════════════════════════════════════════════════════════════════════════
     // My Templates (Authenticated user's own templates)
     // ════════════════════════════════════════════════════════════════════════
@@ -568,18 +582,8 @@ public class MarketplaceController : ControllerBase
             if (template == null)
                 return NotFound(ApiResponse<CreateVmResponse>.Fail("NOT_FOUND", $"Template '{templateId}' not found"));
 
-            // Visibility check: private templates only deployable by author
-            if (template.Visibility == TemplateVisibility.Private && template.AuthorId != userId)
-                return NotFound(ApiResponse<CreateVmResponse>.Fail("NOT_FOUND", $"Template '{templateId}' not found"));
-
-            // Archived is closed to everyone.
-            if (template.Status == TemplateStatus.Archived)
-                return BadRequest(ApiResponse<CreateVmResponse>.Fail("BAD_REQUEST", "Template has been archived"));
-
-            // Anything below Published (Draft, PendingReview, Rejected) is deployable
-            // only by its author, for testing — never by others until it is approved.
-            if (template.Status != TemplateStatus.Published && template.AuthorId != userId)
-                return BadRequest(ApiResponse<CreateVmResponse>.Fail("BAD_REQUEST", "Template is not available for deployment"));
+            if (template.WhyNotDeployable(userId) is { } refusal)
+                return BadRequest(ApiResponse<CreateVmResponse>.Fail("TEMPLATE_UNAVAILABLE", refusal));
 
             // Enforce the template's minimum quality tier server-side. The
             // deploy modal filters the tier dropdown, but that is a UI
@@ -624,7 +628,6 @@ public class MarketplaceController : ControllerBase
                 try
                 {
                     await _templateService.IncrementDeploymentCountAsync(templateId);
-                    await _templateService.UpdateTemplateStatsAsync(templateId);
                 }
                 catch (Exception ex)
                 {

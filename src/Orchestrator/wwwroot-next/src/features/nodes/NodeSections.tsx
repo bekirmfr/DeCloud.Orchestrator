@@ -2,6 +2,7 @@ import type { ReactNode, CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import { updatesWaiting, type OrchNode, type NodeResources } from "./useNodes";
 import { Place } from "./Place";
+import { mbps } from "./networkSpeed";
 
 // Shared node-detail building blocks, used by the user detail page (owner sees
 // NodeFullSections + NodeEarnings; a non-owner sees only NodeAvailability) and by
@@ -58,6 +59,13 @@ export function NodeAvailability({ node }: { node: OrchNode }) {
     );
 }
 
+/** Measured by the server, not what the node says of itself. */
+export function MeasuredSpeed({ node: { networkSpeed: s } }: { node: OrchNode }) {
+    return <KV k="Network speed" v={s
+        ? `${mbps(s.downloadBitsPerSecond)} down, ${mbps(s.uploadBitsPerSecond)} up (to DeCloud's server, ${new Date(s.measuredAt).toLocaleDateString()})`
+        : "not measured yet"} />;
+}
+
 /** Owner / admin view: the full resource breakdown across all pools. */
 export function NodeFullSections({ node: n }: { node: OrchNode }) {
     const roles = [n.relayInfo ? "Relay" : null, n.dhtInfo ? "DHT" : null, n.blockStoreInfo ? "Block store" : null].filter(Boolean) as string[];
@@ -106,6 +114,7 @@ export function NodeFullSections({ node: n }: { node: OrchNode }) {
             <Section title="Network">
                 <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                     <KV k="Public address" v={n.publicIp ? `${n.publicIp}${n.agentPort ? `:${n.agentPort}` : ""}` : "—"} />
+                    <MeasuredSpeed node={n} />
                     <KV k="Behind CGNAT" v={n.isBehindCgnat ? "yes" : "no"} />
                     {(loc?.region || loc?.country) && <KV k="Location" v={<Place at={loc} zone />} />}
                     {loc?.jurisdictionTags && loc.jurisdictionTags.length > 0 && <KV k="Jurisdiction" v={loc.jurisdictionTags.join(", ")} />}

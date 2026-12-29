@@ -190,6 +190,7 @@ builder.Services.AddSingleton<HttpClient>();
 builder.Services.AddSingleton<INodeService, NodeService>();
 builder.Services.AddSingleton<NodeAgentKeys>();
 builder.Services.AddSingleton<NodeAgentTls>();
+builder.Services.AddSingleton<VmExportLinks>();
 builder.Services.AddSingleton<IVmNameService, VmNameService>();
 builder.Services.AddSingleton<IVmService, VmService>();
 builder.Services.AddHostedService<TenantVmReconciler>();
@@ -269,6 +270,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 });
 
 builder.Services.AddSingleton<IObligationEligibility, ObligationEligibility>();
+builder.Services.AddSingleton<NetworkSpeedTest>();
 builder.Services.AddSingleton<ObligationStateGenerator>();
 
 // =====================================================
@@ -316,8 +318,8 @@ builder.Services.AddControllers()
         options.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
     });
 
-// Rate limiter for the public, unauthenticated abuse-report intake. Registered globally,
-// but applied ONLY to the [EnableRateLimiting("abuse-intake")] endpoint. Per-IP fixed window.
+// Rate limits apply only to endpoints with [EnableRateLimiting]: the public, unauthenticated
+// abuse-report intake (per address) and the start of a network speed test (per node).
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -333,6 +335,15 @@ builder.Services.AddRateLimiter(options =>
             QueueLimit = 0
         });
     });
+    // A network speed test takes up this server's line, so a node can't do one after the other.
+    options.AddPolicy(NetworkSpeedTest.RateLimit, ctx =>
+        RateLimitPartition.GetFixedWindowLimiter(ctx.User.FindFirst("node_id")?.Value ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 3,
+                Window = TimeSpan.FromMinutes(10),
+                QueueLimit = 0
+            }));
 });
 
 builder.Services.AddEndpointsApiExplorer();
@@ -757,6 +768,10 @@ using (var scope = app.Services.CreateScope())
 
     try
     {
+        // First a copy of what is published, for templates from before versions were kept:
+        // seeding may replace them.
+        await app.Services.GetRequiredService<DataStore>().KeepPublishedTemplatesAsync();
+
         logger.LogInformation("⏳ Auto-seeding marketplace templates...");
 
         // force=false means only create new or update if version is newer

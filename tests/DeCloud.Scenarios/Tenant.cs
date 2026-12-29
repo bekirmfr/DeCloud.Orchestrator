@@ -279,7 +279,7 @@ public sealed class Tenant
     }
 
     /// <summary>As an author: publish a template, approved by the stack's administrator; returns its id.</summary>
-    public async Task<string> PublishTemplateAsync(decimal price)
+    public async Task<string> PublishTemplateAsync(decimal price, int? tcpPort = null)
     {
         using var api = Api();
         var spec = new { virtualCpuCores = 1, memoryBytes = 1L << 30, diskBytes = 10L << 30 };
@@ -294,6 +294,7 @@ public sealed class Tenant
             roleCloudInit = "#cloud-config\nruncmd:\n  - echo hello\n",
             pricingModel = price > 0 ? 1 : 0, // PerDeploy : Free
             templatePrice = price,
+            exposedPorts = tcpPort is { } port ? new[] { new { port, protocol = "tcp", description = "Test port" } } : [],
             // The same address without checksum capitals, as people often paste it.
             authorRevenueWallet = Address.ToLowerInvariant(),
         }), "create template");
@@ -301,11 +302,16 @@ public sealed class Tenant
 
         await ReadAsync(await api.PatchAsync($"/api/marketplace/templates/{templateId}/publish", null), "submit template");
 
-        var admin = Admin(_stack);
-        await admin.SignInAsync();
-        using var adminApi = admin.Api();
-        await ReadAsync(await adminApi.PostAsync($"/api/marketplace/templates/{templateId}/approve", null), "approve template");
+        await ApproveTemplateAsync(_stack, templateId);
         return templateId;
+    }
+
+    public static async Task ApproveTemplateAsync(Stack stack, string templateId)
+    {
+        var admin = Admin(stack);
+        await admin.SignInAsync();
+        using var api = admin.Api();
+        await ReadAsync(await api.PostAsync($"/api/marketplace/templates/{templateId}/approve", null), "approve template");
     }
 
     public async Task<HttpResponseMessage> TryStartVmAsync(string vmId)

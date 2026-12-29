@@ -234,6 +234,25 @@ public class VmService : IVmService
             }
         }
 
+        // The template as it was last published, with its number. An author trying out a draft
+        // gets the draft itself.
+        VmTemplate? template = null;
+        var templateVersionNumber = 0;
+        if (!string.IsNullOrEmpty(request.TemplateId) && string.IsNullOrEmpty(request.CustomCloudInit))
+        {
+            template = await _templateService.GetTemplateByIdAsync(request.TemplateId);
+            var refusal = template == null ? "Template not found." : template.WhyNotDeployable(userId);
+            if (!isSystemVm && refusal != null)
+                return new CreateVmResponse(string.Empty, VmStatus.Pending, refusal, "TEMPLATE_UNAVAILABLE");
+
+            if (template?.Status == TemplateStatus.Published &&
+                await _dataStore.GetNewestTemplateVersionAsync(template.Id) is { } newest)
+            {
+                template = newest.Template;
+                templateVersionNumber = newest.Number;
+            }
+        }
+
         var vm = new VirtualMachine
         {
             Id = Guid.NewGuid().ToString(),
@@ -282,13 +301,13 @@ public class VmService : IVmService
         // Phase 1: Template-based cloud-init (current)
         else if (!string.IsNullOrEmpty(request.TemplateId))
         {
-            var template = await _templateService.GetTemplateByIdAsync(request.TemplateId);
             if (template != null)
             {
                 // Store template metadata
                 vm.TemplateId = template.Id;
                 vm.TemplateName = template.Name;
                 vm.TemplateVersion = template.Version;
+                vm.TemplateVersionNumber = templateVersionNumber;
 
                 // Merge environment variables (template defaults + request overrides)
                 var mergedEnvVars = new Dictionary<string, string>(template.DefaultEnvironmentVariables);
@@ -1061,9 +1080,7 @@ public class VmService : IVmService
 
         string? processedCloudinitUserData = vm.Spec.CloudInitUserData;
 
-        VmTemplate? template = !string.IsNullOrEmpty(vm.TemplateId)
-            ? await _templateService.GetTemplateByIdAsync(vm.TemplateId)
-            : null;
+        var template = await _dataStore.GetTemplateOfVmAsync(vm);
 
         if (!string.IsNullOrEmpty(vm.Spec.CloudInitUserData))
         {

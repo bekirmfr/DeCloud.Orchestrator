@@ -1,3 +1,4 @@
+import type { NetworkSpeed } from "./networkSpeed";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Api } from "../../api/client";
 import { sameAddress } from "../../auth/deriveStatus";
@@ -49,6 +50,7 @@ export interface OrchNode {
   usedResources?: NodeResources;
   allocatedResources?: NodeResources;
   reservedResources?: NodeResources;
+  networkSpeed?: NetworkSpeed | null;
   locality?: NodeLocalityInfo;
   isBehindCgnat?: boolean;
   tags?: string[];
@@ -65,7 +67,7 @@ export interface NodeCapabilities {
   cpuCores?: number;
   cpuModel?: string;
   hasNvmeStorage?: boolean;
-  highBandwidth?: boolean;
+  networkSpeed?: NetworkSpeed | null;
 }
 
 // Public marketplace advertisement returned by /search.

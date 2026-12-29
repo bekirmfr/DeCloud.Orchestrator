@@ -99,6 +99,7 @@ run everything; recipes are for working on one area. On GitHub: Actions, *stack-
 | `ops` | buying credits, creating, restarting and deleting a VM, templates, a VM its node lost | 3 min |
 | `copies` | confirmed copies, rebuilding a lost VM | 12 min |
 | `migration` | moving a VM, and its web address, to another node: by itself, on its owner's word, cancelled, with the new node lost | 9 min |
+| `export` | the image of a VM reaches only its owner, whole or in parts, and not while the VM is held | 1 min |
 | `billing` | running time, copies, low credit, stop at zero, how much credit a new VM needs | 8 min |
 | `settlement` | payouts on the local chain, and the payout contract's own tests | 4 min |
 
@@ -120,6 +121,7 @@ machine (needs `/dev/kvm`): `dev/decloud-dev up`, then `dev/lab/lab.sh up <recip
 | `lost-node` | a node dies; its VM is rebuilt from its copy with every file the same |
 | `migration` | a VM is restarted while it is copied (and its node confirms it), and moves to another node with every file and its last change the same; a cancelled move leaves it running; it comes back when the new node dies on the way |
 | `security` | attacks from the internet: no path through a VM's web address (".." in six spellings) leads to the node's commands, its SSH signing, another customer's site or another port; a visitor can't bring a key; the node's API refuses the internet |
+| `export` | the image of a running and of a stopped VM, downloaded with a break, starts on plain QEMU with every file the same and a network; the VM keeps running and loses nothing it wrote meanwhile |
 | `system-vm-update` | system VMs change version only while their node is logged out; a store and a relay in a bad version give way to the old one, with every block; a customer's port behind the relay comes back; a customer's VM can't get the keys meanwhile |
 
 ## Safety

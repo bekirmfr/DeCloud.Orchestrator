@@ -187,6 +187,12 @@ public class VirtualMachine
     /// </summary>
     public string? TemplateVersion { get; set; }
 
+    /// <summary>
+    /// Which published version of the template this VM came from (<see cref="Models.TemplateVersion.Number"/>).
+    /// 0 for VMs from before versions were kept, and for an author's own draft.
+    /// </summary>
+    public int TemplateVersionNumber { get; set; }
+
     // =========================================================================
     // Service Readiness Tracking (per-service status via qemu-guest-agent)
     // =========================================================================
