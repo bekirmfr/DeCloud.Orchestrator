@@ -174,7 +174,7 @@ cmd_create() {
         echo "  decloud create my-vm ubuntu-24.04"
         echo "  decloud create my-vm ubuntu-22.04 2 4096 40"
         echo ""
-        echo "Available images: ubuntu-24.04, ubuntu-22.04, debian-12, fedora-40, alpine-3.19"
+        echo "Available images: ubuntu-24.04, ubuntu-22.04, debian-12, fedora-45, alpine-3.25"
         return 1
     fi
     

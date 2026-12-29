@@ -67,6 +67,8 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           sudo modprobe wireguard
+          # The nodes filter their VMs' traffic with the legacy ebtables.
+          sudo modprobe -a ebtable_nat ebt_arp ebt_ip
           ls -l /dev/kvm
           nproc; free -g; df -h /
 
