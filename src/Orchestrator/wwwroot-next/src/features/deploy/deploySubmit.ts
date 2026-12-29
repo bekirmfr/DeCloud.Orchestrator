@@ -213,8 +213,8 @@ export async function submitTemplateDeploy(
 
 /**
  * Should the one-time password be revealed? Ported VERBATIM from the legacy
- * afterDeploySuccess sniff: reveal only for the human-readable *memorable*
- * format (contains '-', no '_'). System/other formats are not surfaced.
+ * afterDeploySuccess sniff: reveal only for the format of VM passwords
+ * (groups with '-', no '_'). System/other formats are not surfaced.
  */
 export function shouldRevealPassword(password: string | undefined): password is string {
   return !!password && !password.includes("_") && password.includes("-");
