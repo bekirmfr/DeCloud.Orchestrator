@@ -85,6 +85,8 @@ public class NodeCapabilities
     public bool HasNvmeStorage { get; set; }
     /// <summary>Measured by the server. Null until the node has done the test.</summary>
     public NetworkSpeed? NetworkSpeed { get; set; }
+    /// <summary>Measured by the server. Null until the node has done the test.</summary>
+    public ProcessorSpeed? ProcessorSpeed { get; set; }
     public string CpuModel { get; set; } = string.Empty;
     public int CpuCores { get; set; }
 }

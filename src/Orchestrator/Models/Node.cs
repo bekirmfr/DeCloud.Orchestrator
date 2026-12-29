@@ -96,6 +96,11 @@ public class Node
     /// </summary>
     public NetworkSpeed? NetworkSpeed { get; set; }
     /// <summary>
+    /// What the processor delivered in the server's own test (ProcessorTest). Null until the node
+    /// has done it. Only shown for now: the compute points still come from what the node says.
+    /// </summary>
+    public ProcessorSpeed? ProcessorSpeed { get; set; }
+    /// <summary>
     /// Physical capability totals. Set at evaluate time from HardwareInventory
     /// and PerformanceEvaluation. Represents what the hardware CAN do.
     /// </summary>
