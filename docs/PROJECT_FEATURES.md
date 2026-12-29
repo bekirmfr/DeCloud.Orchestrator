@@ -614,7 +614,9 @@ A solution (`/api/solutions`, `SolutionService`) is a named list of VMs of one o
 - A solution shows a defect when a VM is deleted, stopped or failed, or when a rule doesn't hold any more. Nothing is moved without its owner.
 - A template in a solution is pinned to the version it was added with.
 - Deleting a solution leaves its VMs alone.
-- Setting up a design with one call, and pages for it, are not built yet.
+- `POST /api/solutions/{id}/apply` does what the dry run showed, or nothing. It creates, changes and moves VMs; the passwords of new ones are in the answer and nowhere else. Applying again does only what is left.
+- VMs of a lost node are rebuilt so that the rules hold, or wait and say why. A move by hand that breaks a rule is allowed, with a warning.
+- Pages: "On the same node as" on the Deploy page makes a solution of the two VMs; `/solutions` lists them; a VM's page names its solutions. There is no page yet to design a bigger one.
 
 How VMs are placed together: `docs/SCHEDULING.md`, Path E.
 

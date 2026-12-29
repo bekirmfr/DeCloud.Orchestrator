@@ -14,6 +14,9 @@ public sealed record PlacementPart(string Name, VmSpec Spec)
 
     /// <summary>What it needs on <see cref="Home"/> on top of what it has there. Null if nothing.</summary>
     public VmSpec? Growth { get; init; }
+
+    /// <summary>The only node to look at, because its owner was shown this one. Null: all of them.</summary>
+    public string? OnlyNodeId { get; init; }
 }
 
 /// <summary>Where the VMs go; all of them, or none and the reasons.</summary>
@@ -60,7 +63,7 @@ public sealed class JointPlacementSearch(
         {
             var options = await OptionsAsync(part);
             choices[part.Name] = options.Count(o => o.Reason == null);
-            if (choices[part.Name] == 0) _problems[part.Name] = Reasons(options);
+            if (choices[part.Name] == 0) _problems[part.Name] = Reasons(part, options);
         }
         _checks = 0;
         if (_problems.Count > 0) return Result();
@@ -95,7 +98,7 @@ public sealed class JointPlacementSearch(
         if (index > _furthest && options.All(o => o.Reason != null))
         {
             _furthest = index;
-            _problems = new() { [part.Name] = Reasons(options) };
+            _problems = new() { [part.Name] = Reasons(part, options) };
         }
         foreach (var (node, needs, _, _) in options.Where(o => o.Reason == null))
         {
@@ -120,9 +123,9 @@ public sealed class JointPlacementSearch(
     {
         _ct.ThrowIfCancellationRequested();
         var options = new List<Option>();
-        if (part.Home is { } home)
+        if (part.Home is { } home && (part.OnlyNodeId ?? home.Id) == home.Id)
             options.Add(await OptionAsync(home, part.Growth, part.WhyNotStay, double.MaxValue));
-        foreach (var node in online.Where(n => n.Id != part.Home?.Id))
+        foreach (var node in online.Where(n => n.Id != part.Home?.Id && (part.OnlyNodeId ?? n.Id) == n.Id))
             options.Add(await OptionAsync(node, part.Spec, part.WhyNotMove, null));
         return options.OrderByDescending(o => o.Score).ToList();
 
@@ -146,8 +149,8 @@ public sealed class JointPlacementSearch(
         }
     }
 
-    private List<string> Reasons(List<Option> options) =>
-        options.Count == 0 ? ["No node is online."] : options.Select(o => o.Reason!).ToList();
+    private static List<string> Reasons(PlacementPart part, List<Option> options) =>
+        options.Count == 0 ? [part.OnlyNodeId == null ? "No node is online." : "The node isn't online any more."] : options.Select(o => o.Reason!).ToList();
 
     private static VmSpec Sum(VmSpec? a, VmSpec b) => new()
     {

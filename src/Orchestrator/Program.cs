@@ -187,6 +187,7 @@ builder.Services.AddOptions<MoveOptions>().BindConfiguration("Move");
 builder.Services.AddSingleton<CreditLimit>();
 builder.Services.AddSingleton<VmMover>();
 builder.Services.AddSingleton<SolutionService>();
+builder.Services.AddSingleton<VmPartners>();
 builder.Services.AddSingleton<IWireGuardManager, WireGuardManager>();
 builder.Services.AddSingleton<HttpClient>();
 builder.Services.AddSingleton<INodeService, NodeService>();

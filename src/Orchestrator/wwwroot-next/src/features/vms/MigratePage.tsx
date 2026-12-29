@@ -152,6 +152,11 @@ function MigrateForm({ id, vm }: { id: string; vm: VmDetail }) {
           <dt>Custom ports</dt><dd>{stays ? "stay" : "get new numbers"}</dd>
         </dl>
         {(newSize || !stays) && <p>If anything goes wrong, the VM starts again {stays ? "with its old size" : "as it was, where it was"}.</p>}
+        {!!chosen?.breaks?.length && (
+          <p role="status" className="migrate-no-stay">
+            This VM belongs to a solution, and there this wouldn't hold any more: {chosen.breaks.join("; ")}. You can still do it.
+          </p>
+        )}
         {start.error && <p role="alert" className="migration-error">{start.error.message}</p>}
         <button
           type="button"
