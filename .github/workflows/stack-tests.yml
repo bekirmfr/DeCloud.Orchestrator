@@ -9,7 +9,8 @@
 # other repos build against today (Shared is consumed as source at HEAD).
 #
 # Started by hand, it can run one recipe (dev/README.md) instead of every
-# scenario. Pull requests always run them all.
+# scenario. Pull requests always run them all, in two parts at the same time,
+# each on a stack of its own.
 #
 # The stack is the same one developers run locally: fresh keys, empty database,
 # a local Anvil chain. No secrets are needed or used.
@@ -33,7 +34,7 @@ on:
       recipe:
         description: Which area to test
         type: choice
-        options: [all, security, ops, copies, migration, export, billing, settlement]
+        options: [all, security, ops, copies, migration, export, billing, settlement, solutions]
       orchestrator_ref:
         description: Orchestrator branch, tag or commit (empty = the branch chosen above)
         type: string
@@ -52,6 +53,11 @@ permissions:
 
 jobs:
   scenarios:
+    name: scenarios (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON((inputs.recipe || 'all') == 'all' && '["copies and moves", "the rest"]' || format('["{0}"]', inputs.recipe)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -91,11 +97,13 @@ jobs:
 
       - name: Scenario tests
         env:
-          RECIPE: ${{ inputs.recipe }}
+          PART: ${{ matrix.part }}
+        # "The rest" is whatever the first part leaves out, so that no test can be forgotten.
         run: |
-          case "$RECIPE" in
-            ''|all) DeCloud.Orchestrator/dev/decloud-dev test ;;
-            *) DeCloud.Orchestrator/dev/decloud-dev test "$RECIPE" ;;
+          case "$PART" in
+            'copies and moves') DeCloud.Orchestrator/dev/decloud-dev test --filter 'Recipe=copies|Recipe=migration' ;;
+            'the rest') DeCloud.Orchestrator/dev/decloud-dev test --filter 'Recipe!=copies&Recipe!=migration' ;;
+            *) DeCloud.Orchestrator/dev/decloud-dev test "$PART" ;;
           esac
 
       - name: Stack logs (on failure)

@@ -241,15 +241,17 @@ public sealed class ReplicationTests
     private static async Task<JsonElement?> CopyProgressAsync(Tenant tenant, string vmId) =>
         (await tenant.GetVmAsync(vmId)).GetProperty("vm").TryGetProperty("copyProgress", out var found) ? found : null;
 
-    private async Task<bool> IsConfirmedAsync(string vmId)
+    private Task<bool> IsConfirmedAsync(string vmId) => IsConfirmedAsync(_stack, vmId);
+
+    internal static async Task<bool> IsConfirmedAsync(Stack stack, string vmId)
     {
-        using var http = _stack.NewClient();
+        using var http = stack.NewClient();
         return (await http.GetFromJsonAsync<JsonElement>($"/api/blockstore/audit/{vmId}"))
             .GetProperty("chunksWithSufficientProviders").GetInt32() > 0;
     }
 
     /// <summary>The container of the node that runs this VM.</summary>
-    private static async Task<string> HostOfAsync(string vmId)
+    internal static async Task<string> HostOfAsync(string vmId)
     {
         foreach (var container in SimNodes.Containers)
             if (await SimNodes.CallAsync(container, "GET", $"/api/vms/{vmId}") != null) return container;

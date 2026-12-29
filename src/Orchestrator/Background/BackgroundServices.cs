@@ -206,6 +206,20 @@ public class VmSchedulerService : BackgroundService
         _logger.LogInformation(
             "VmSchedulerService: {Count} VM(s) pending migration", candidates.Count);
 
+        // The disk holds programs for one kind of processor, so only nodes with the same will do.
+        var partners = services.GetRequiredService<VmPartners>();
+        var specs = candidates.ToDictionary(vm => vm.Id, vm =>
+        {
+            var spec = vm.Spec.Copy();
+            spec.Constraints = [.. vm.Spec.Constraints ?? [], new Constraint
+            {
+                Target = ConstraintTargets.Node.Cpu.Architecture,
+                Operator = ConstraintOperators.Eq,
+                Value = allNodesForScan.FirstOrDefault(n => n.Id == vm.NodeId)?.Architecture ?? "x86_64"
+            }];
+            return spec;
+        });
+
         foreach (var vm in candidates)
         {
             if (ct.IsCancellationRequested) break;
@@ -231,7 +245,9 @@ public class VmSchedulerService : BackgroundService
                     }
                     continue;
                 }
-                await MigrateVmAsync(vm, dataStore, blockStoreService, schedulingService, rebuilder, ct);
+                await MigrateVmAsync(vm, specs, partners, dataStore, blockStoreService, schedulingService, rebuilder, ct);
+                // Once it has its new node, those that belong with it have to go there too.
+                if (await dataStore.GetVmAsync(vm.Id) is not { Status: VmStatus.Error }) specs.Remove(vm.Id);
             }
             catch (Exception ex)
             {
@@ -343,6 +359,8 @@ public class VmSchedulerService : BackgroundService
 
     private async Task MigrateVmAsync(
         VirtualMachine vm,
+        IReadOnlyDictionary<string, VmSpec> specs,
+        VmPartners partners,
         DataStore dataStore,
         IBlockStoreService blockStoreService,
         IVmSchedulingService schedulingService,
@@ -370,42 +388,24 @@ public class VmSchedulerService : BackgroundService
 
         // ── Step 2: Select target node ───────────────────────────────────────
         // Region/zone constraints are already in vm.Spec.Constraints (lowered
-        // at VM creation). Architecture stickiness is added as an ephemeral
-        // constraint on a spec clone — a VM that booted on x86_64 has its
-        // overlay disk filled with x86_64 binaries; migration must target
-        // the same architecture. The constraint is NOT persisted on the VM.
-        var sourceNode = await dataStore.GetNodeAsync(vm.NodeId ?? "");
+        // at VM creation); specs adds the architecture. If the VM's solutions tie
+        // it to others, all of those that need a new node are placed together.
+        PartnerRule? rule;
         Node? targetNode;
         var withExtraTerms = 0;
-
-        var originalConstraints = vm.Spec.Constraints;
-        vm.Spec.Constraints = (originalConstraints ?? new List<Constraint>())
-            .Append(new Constraint
-            {
-                Target = ConstraintTargets.Node.Cpu.Architecture,
-                Operator = ConstraintOperators.Eq,
-                Value = sourceNode?.Architecture ?? "x86_64"
-            })
-            .ToList();
-
         try
         {
-            targetNode = await schedulingService.SelectBestNodeForVmAsync(
-                vm.Spec, ct);
+            (rule, targetNode) = await partners.PlaceLostAsync(vm, specs, ct);
+            if (rule == null)
+                targetNode = await schedulingService.SelectBestNodeForVmAsync(specs[vm.Id], ct);
             if (targetNode == null)
-                withExtraTerms = (await schedulingService.GetScoredNodesForVmAsync(vm.Spec, ct))
+                withExtraTerms = (await schedulingService.GetScoredNodesForVmAsync(specs[vm.Id], ct))
                     .Count(scored => scored.TermsToAccept != null);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "VM {VmId}: scheduling service failed during migration", vm.Id);
             return;
-        }
-        finally
-        {
-            // Restore original constraints — the architecture stickiness
-            // constraint is migration-specific and must not persist on the VM.
-            vm.Spec.Constraints = originalConstraints;
         }
 
         if (targetNode == null)
@@ -430,6 +430,8 @@ public class VmSchedulerService : BackgroundService
                     "Migration will proceed automatically when one becomes available" +
                     (withExtraTerms > 0
                         ? $". {withExtraTerms} {(withExtraTerms == 1 ? "node has" : "nodes have")} room but also extra terms: accept them on this VM's page to have it rebuilt there."
+                        : rule != null
+                            ? $". The rules of its solution {rule.Solution} have to hold there too ({rule.Rule}): remove them if it should start without the others."
                         : hasConstraints
                             ? ", or update your scheduling constraints to broaden eligibility."
                             : ".");
