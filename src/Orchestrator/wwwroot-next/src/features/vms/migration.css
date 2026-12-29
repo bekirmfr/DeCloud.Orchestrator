@@ -17,6 +17,8 @@
 .migration-card p.migration-error { color: var(--danger); margin-top: var(--space-2); }
 .migration-buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-4); }
 
+.migrate-size { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: var(--space-3); margin-bottom: var(--space-3); }
+.migration-card p.migrate-no-stay { color: var(--warning); margin-bottom: var(--space-3); }
 .migrate-choices { display: grid; gap: var(--space-2); }
 .migrate-choice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--canvas); cursor: pointer; }
 .migrate-choice:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }

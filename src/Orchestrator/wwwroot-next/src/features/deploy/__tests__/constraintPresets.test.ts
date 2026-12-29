@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { CONSTRAINT_PRESETS, isComplete, togglePreset } from "../constraintPresets";
+import { CONSTRAINT_PRESETS, isComplete, sameConstraint, togglePreset } from "../constraintPresets";
 
 const own = { target: "node.cpu.cores", operator: "gte", value: 8 };
 
@@ -10,6 +10,11 @@ describe("placement presets", () => {
       expect(on).toEqual([own, constraint]);
       expect(togglePreset(on, constraint)).toEqual([own]);
     }
+  });
+  it("knows a rule with a list of values again", () => {
+    const rule = (value: string[]) => ({ target: "node.locality.country", operator: "in", value });
+    expect(sameConstraint(rule(["DE", "NL"]), rule(["DE", "NL"]))).toBe(true);
+    expect(sameConstraint(rule(["DE", "NL"]), rule(["DE"]))).toBe(false);
   });
   it("leaves rows still being filled in out of the count", () => {
     expect(isComplete({ target: "", operator: "", value: "" })).toBe(false);

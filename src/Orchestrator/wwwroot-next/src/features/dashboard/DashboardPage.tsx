@@ -129,7 +129,7 @@ export function DashboardPage() {
                                             {/* dot conveys "running"; only spell out transitional/error states */}
                                             {badge.tone !== "active" && <span style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>{badge.label}</span>}
                                             {vm.complianceHold && <span style={{ fontSize: "var(--text-xs)", color: "var(--warning)" }}>held</span>}
-                                            {vm.move && <span style={{ fontSize: "var(--text-xs)", color: "var(--warning)" }}>migrating to {vm.move.targetNodeName}</span>}
+                                            {vm.move && <span style={{ fontSize: "var(--text-xs)", color: "var(--warning)" }}>{vm.move.staysOnNode ? "changing size" : `migrating to ${vm.move.targetNodeName}`}</span>}
                                         </div>
                                         {unpaidStopTime(vm.status, vm.unpaidStopAt) && (
                                             <div style={{ fontSize: "var(--text-xs)", color: "var(--warning)", marginTop: 1 }}>

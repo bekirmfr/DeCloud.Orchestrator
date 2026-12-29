@@ -1,21 +1,21 @@
 import { mbps } from "../nodes/networkSpeed";
-import { useState, type ReactNode } from "react";
+import { useState, type ChangeEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import { credits } from "../billing/useBalance";
 import { ConstraintBuilder, MatchCount } from "../deploy/ConstraintBuilder";
-import { isComplete } from "../deploy/constraintPresets";
-import { countryName } from "../deploy/constraintNames";
+import { isComplete, sameConstraint } from "../deploy/constraintPresets";
+import { countryName, describeRejection } from "../deploy/constraintNames";
 import { AddressListCredit, CountryCheck } from "../nodes/Place";
 import type { Constraint } from "../deploy/deploySubmit";
 import { useConstraintVocabulary } from "../deploy/useDeploy";
 import { useOnlineNodes } from "../nodes/useNodes";
-import { canMigrate, useMigrationOptions, useStartMigration, type MigrationNode } from "./migration";
+import { canMigrate, useMigrationOptions, useStartMigration, whatHappens, type MigrationNode } from "./migration";
 import { useVm, type VmDetail } from "./useVms";
 import { MoreNodesForVm } from "./VmTerms";
 import "./migration.css";
 
-/** /vms/:id/migrate: where the VM may go, to which node, and when. */
+/** /vms/:id/migrate: how big the VM is, where it may run, on which node, and when it moves. */
 export function MigratePage() {
   const { id = "" } = useParams();
   const { api } = useAuth();
@@ -27,14 +27,15 @@ export function MigratePage() {
   return (
     <section className="migrate-page">
       <Link to={`/vms/${id}`} className="migrate-back">← {data.vm.name}</Link>
-      <h1>Migrate {data.vm.name}</h1>
+      <h1>Size and placement of {data.vm.name}</h1>
       {canMigrate(data.vm)
         ? <MigrateForm id={id} vm={data.vm} />
-        : <p>{data.vm.move ? "This VM is already being migrated." : "Only a running VM can be migrated. Start it first."}</p>}
+        : <p>{data.vm.move ? "This VM is already being changed." : "Only a running VM can be changed or migrated. Start it first."}</p>}
     </section>
   );
 }
 
+const GB = 1024 ** 3;
 const rate = (perHour: number) => `${credits(perHour.toFixed(4))}/h`;
 
 function MigrateForm({ id, vm }: { id: string; vm: VmDetail }) {
@@ -43,85 +44,122 @@ function MigrateForm({ id, vm }: { id: string; vm: VmDetail }) {
   const vocab = useConstraintVocabulary(api);
   const onlineNodes = useOnlineNodes(api);
   const [constraints, setConstraints] = useState<Constraint[]>(vm.spec.constraints ?? []);
-  const [nodeId, setNodeId] = useState<string>();           // undefined = choose for me
+  const [size, setSize] = useState({
+    cpu: vm.spec.virtualCpuCores, memoryGb: vm.spec.memoryBytes / GB, diskGb: vm.spec.diskBytes / GB,
+  });
+  const [nodeId, setNodeId] = useState<string>();           // undefined = stay if possible, "" = choose for me
   const [whenISaySo, setWhenISaySo] = useState(false);
 
   const complete = constraints.filter(isComplete);
-  const options = useMigrationOptions(api, id, complete);
+  const wanted = {
+    virtualCpuCores: size.cpu, memoryBytes: Math.round(size.memoryGb * GB), diskBytes: Math.round(size.diskGb * GB),
+  };
+  const isSize = Number.isInteger(size.cpu) && size.cpu > 0 && size.memoryGb > 0 && size.diskGb > 0; // false while a field is empty
+  const options = useMigrationOptions(api, id, complete, isSize ? wanted : undefined);
   const start = useStartMigration(api, id);
 
+  // The VM has the rules of its template's author among its own. They are shown, but not to change.
+  const fixed = options.data?.fixedRules ?? [];
+  const isFixed = (c: Constraint) => fixed.some((f) => sameConstraint(f, c));
+  const sent = [...complete, ...fixed.filter((f) => !complete.some((c) => sameConstraint(c, f)))];
+
   const nodes = [...(options.data?.nodes ?? [])].sort((a, b) => a.hourlyRate - b.hourlyRate);
-  const chosen = nodes.find((n) => n.nodeId === nodeId);
+  const own = options.data?.ownNodeRejection ? undefined : options.data?.ownNode ?? undefined;
+  const chosen = nodeId === "" ? undefined : nodes.find((n) => n.nodeId === nodeId) ?? own;
+  const stays = !!chosen && chosen === own;
+  const newSize = !!options.data?.newSize;
+  const changed = !stays || newSize || JSON.stringify(complete) !== JSON.stringify(vm.spec.constraints ?? []);
+  const field = (key: keyof typeof size) => ({
+    type: "number", value: Number.isNaN(size[key]) ? "" : size[key],
+    onChange: (e: ChangeEvent<HTMLInputElement>) => setSize({ ...size, [key]: e.target.valueAsNumber }),
+  });
 
   return (
     <div className="migrate-columns">
       <div className="migrate-steps">
         <section className="migration-card">
-          <h2>1. Where it may run</h2>
-          <ConstraintBuilder vocab={vocab.data} nodes={onlineNodes} locked={[]} value={constraints} onChange={setConstraints}>
+          <h2>1. Size</h2>
+          <div className="migrate-size">
+            <label className="field"><span>CPU cores</span><input min={1} max={32} {...field("cpu")} /></label>
+            <label className="field"><span>Memory (GB)</span><input min={0.5} max={128} step="any" {...field("memoryGb")} /></label>
+            <label className="field"><span>Disk (GB)</span><input min={vm.spec.diskBytes / GB} max={2000} step="any" {...field("diskGb")} /></label>
+          </div>
+          <p>A disk can only grow. For a new size, the VM is off for a moment.</p>
+        </section>
+
+        <section className="migration-card">
+          <h2>2. Where it may run</h2>
+          <ConstraintBuilder vocab={vocab.data} nodes={onlineNodes} locked={fixed}
+            value={constraints.filter((c) => !isFixed(c))}
+            onChange={(own) => setConstraints([...own, ...constraints.filter(isFixed)])}>
             <MatchCount
               data={options.data && { ...options.data, eligible: options.data.nodes.length }}
               error={options.error}
               stale={options.isPlaceholderData}
-              constraints={complete}
+              constraints={sent}
             >
-              and have room for this VM. The node it is on now is not counted.
+              and have room for this VM. The node it is on now is shown below, but not counted here.
             </MatchCount>
           </ConstraintBuilder>
         </section>
 
         <section className="migration-card">
-          <h2>2. Node</h2>
-          {nodes.length === 0 ? (
-            <p>No node to show. Change the constraints above to see nodes again.</p>
+          <h2>3. Node</h2>
+          {options.data?.ownNode && options.data.ownNodeRejection && (
+            <p className="migrate-no-stay">It can't stay on {options.data.ownNode.name}: {describeRejection(options.data.ownNodeRejection, sent)}</p>
+          )}
+          {nodes.length === 0 && !own ? (
+            <p>No node to show. Change the size or the constraints above to see nodes again.</p>
           ) : (
             <div role="radiogroup" aria-label="Node" className="migrate-choices">
-              <Choice name="node" checked={!chosen} onChoose={() => setNodeId(undefined)}
-                title="Choose for me" detail="The best match at the moment of migrating" />
+              {own && (
+                <Choice name="node" checked={stays} onChoose={() => setNodeId(own.nodeId)}
+                  title={`${own.name} (stays here)`} detail={describeNode(own)} price={rate(own.hourlyRate)} />
+              )}
+              {nodes.length > 0 && (
+                <Choice name="node" checked={!chosen} onChoose={() => setNodeId("")}
+                  title="Another node, choose for me" detail="The best match at the moment of migrating" />
+              )}
               {nodes.map((n) => (
                 <Choice key={n.nodeId} name="node" checked={chosen?.nodeId === n.nodeId} onChoose={() => setNodeId(n.nodeId)}
                   title={n.name} detail={describeNode(n)} price={rate(n.hourlyRate)} />
               ))}
             </div>
           )}
-          <MoreNodesForVm api={api} vmId={id} constraints={complete} />
-          {nodes.some((n) => n.countryConfirmed) && <AddressListCredit />}
+          <MoreNodesForVm api={api} vmId={id} constraints={complete} size={isSize ? wanted : undefined} />
+          {[own, ...nodes].some((n) => n?.countryConfirmed) && <AddressListCredit />}
         </section>
 
-        <section className="migration-card">
-          <h2>3. When to switch over</h2>
+        {!stays && <section className="migration-card">
+          <h2>4. When to switch over</h2>
           <div role="radiogroup" aria-label="When to switch over" className="migrate-choices">
             <Choice name="when" checked={!whenISaySo} onChoose={() => setWhenISaySo(false)}
               title="As soon as everything is ready" detail="The VM is shut down and started on the new node by itself." />
             <Choice name="when" checked={whenISaySo} onChoose={() => setWhenISaySo(true)}
               title="When I say so" detail="This VM's page shows when the copy is ready. The VM keeps running until you press Switch over." />
           </div>
-        </section>
+        </section>}
       </div>
 
       <section className="migration-card migrate-summary">
         <h2>What will happen</h2>
-        <ol>
-          <li>A full copy is made on the new node. Your VM keeps running.</li>
-          <li>The VM is shut down normally and the last changes are copied.</li>
-          <li>It starts on the new node. Expect it to be off for some minutes.</li>
-        </ol>
+        <ol>{whatHappens(stays, newSize, changed).map((step) => <li key={step}>{step}</li>)}</ol>
         <dl>
           <dt>Price now</dt><dd>{options.data ? rate(options.data.currentHourlyRate) : "…"}</dd>
           <dt>Price after</dt><dd>{priceAfter(nodes, chosen)}</dd>
           <dt>Files and passwords</dt><dd>stay</dd>
           <dt>Web address</dt><dd>stays</dd>
-          <dt>Custom ports</dt><dd>get new numbers</dd>
+          <dt>Custom ports</dt><dd>{stays ? "stay" : "get new numbers"}</dd>
         </dl>
-        <p>If anything goes wrong, the VM starts again where it was.</p>
+        {(newSize || !stays) && <p>If anything goes wrong, the VM starts again {stays ? "with its old size" : "as it was, where it was"}.</p>}
         {start.error && <p role="alert" className="migration-error">{start.error.message}</p>}
         <button
           type="button"
           className="btn-primary"
-          disabled={nodes.length === 0 || options.isPlaceholderData || start.isPending}
-          onClick={() => start.mutate({ constraints: complete, nodeId: chosen?.nodeId, whenISaySo }, { onSuccess: () => navigate(`/vms/${id}`) })}
+          disabled={(!own && nodes.length === 0) || !changed || !isSize || !!options.error || options.isPlaceholderData || start.isPending}
+          onClick={() => start.mutate({ constraints: complete, size: wanted, nodeId: chosen?.nodeId, whenISaySo: !stays && whenISaySo }, { onSuccess: () => navigate(`/vms/${id}`) })}
         >
-          {start.isPending ? "Starting…" : "Start migration"}
+          {start.isPending ? "Starting…" : !stays ? "Start migration" : newSize ? "Change size and restart" : "Save rules"}
         </button>
         <Link to={`/vms/${id}`} className="btn-ghost">Cancel</Link>
       </section>

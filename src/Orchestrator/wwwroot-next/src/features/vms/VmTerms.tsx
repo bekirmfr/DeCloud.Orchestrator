@@ -5,7 +5,7 @@ import type { Api } from "../../api/client";
 import type { Constraint } from "../deploy/deploySubmit";
 import { acceptAll, NOTHING_ACCEPTED, type AcceptedTerms, type NodeTerms } from "../nodes/nodeTerms";
 import { MoreNodesWithTerms, TermsList } from "../nodes/TermsViews";
-import { useMigrationOptions } from "./migration";
+import { useMigrationOptions, type VmSize } from "./migration";
 
 /** Accepting extra terms of nodes for a VM that exists already. */
 function useAcceptTerms(api: Api, vmId: string) {
@@ -51,17 +51,17 @@ export function NewTermsOfNode({ api, vmId, terms, moveAt, canMove }: {
 }
 
 /** Nodes that could take this VM, moved or rebuilt, if its owner accepted their terms. */
-export function MoreNodesForVm({ api, vmId, constraints }: {
-  api: Api; vmId: string; constraints: Constraint[];
+export function MoreNodesForVm({ api, vmId, constraints, size }: {
+  api: Api; vmId: string; constraints: Constraint[]; size?: VmSize;
 }) {
   const [accepted, setAccepted] = useState(NOTHING_ACCEPTED);
-  const { data: options } = useMigrationOptions(api, vmId, constraints);
+  const { data: options } = useMigrationOptions(api, vmId, constraints, size);
   const accept = useAcceptTerms(api, vmId);
   if (!options?.termsToAccept.length) return null;
   const nothing = accepted.forbidden.length + accepted.conditionsUrls.length === 0;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-3)", marginTop: "var(--space-3)" }}>
-      <MoreNodesWithTerms fit={options.nodes.length} nodes={options.termsToAccept} accepted={accepted} onChange={setAccepted} />
+      <MoreNodesWithTerms fit={options.nodes.length + (options.ownNode && !options.ownNodeRejection ? 1 : 0)} nodes={options.termsToAccept} accepted={accepted} onChange={setAccepted} />
       <Failed error={accept.error} />
       {!nothing && (
         <button type="button" className="btn-primary" style={{ alignSelf: "start" }} disabled={accept.isPending}

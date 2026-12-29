@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using DeCloud.Shared.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Orchestrator.Interfaces.VmScheduling;
@@ -9,7 +10,7 @@ using Orchestrator.Services;
 namespace Orchestrator.Controllers;
 
 /// <summary>
-/// Moving a VM to another node because its owner asks for it. How far a move is comes with the
+/// Another size, other placement rules or another node for a VM, because its owner asks for it. How far a move is comes with the
 /// VM itself (<see cref="VirtualMachine.Move"/>).
 /// </summary>
 [ApiController]
@@ -18,7 +19,10 @@ namespace Orchestrator.Controllers;
 public class VmMigrationController(
     DataStore dataStore, VmMover mover, IConstraintEvaluator constraints) : ControllerBase
 {
-    /// <summary>The nodes that the VM could move to under these rules, the best first.</summary>
+    /// <summary>
+    /// The nodes that the VM could move to with this size and these rules, the best first, and
+    /// whether it can stay where it is.
+    /// </summary>
     [HttpPost("options")]
     public async Task<ActionResult<ApiResponse<MigrationOptionsResponse>>> Options(
         string vmId, [FromBody] MigrationOptionsRequest request, CancellationToken ct)
@@ -26,15 +30,25 @@ public class VmMigrationController(
         var (vm, refusal) = await FindAsync(vmId, request.Constraints);
         if (vm == null) return refusal!;
 
-        var targets = await mover.TargetsAsync(vm, request.Constraints, ct);
+        VmSize? size;
+        try { size = await SizeAsync(vm, request.Size); }
+        catch (MoveRefusedException ex) { return BadRequest(ApiResponse<bool>.Fail(ex.Code, ex.Message)); }
+
+        var rules = await mover.RulesAsync(vm, request.Constraints);
+        var own = await mover.OwnNodeAsync(vm, rules, size, ct);
+        var targets = await mover.TargetsAsync(vm, rules, size, ct);
         return Ok(ApiResponse<MigrationOptionsResponse>.Ok(new MigrationOptionsResponse(
             targets.Count,
             VmsController.CountRejections(targets.Select(t => t.RejectionReason)),
-            targets.Where(t => t.RejectionReason == null).Select(t => new MigrationOption(
-                t.Node.Id, t.Node.Name, t.Node.Locality?.Country, t.Node.Locality?.CountryConfirmed == true, t.Node.Locality?.Region,
-                t.HourlyRate, t.Node.UptimePercentage, t.Node.NetworkSpeed)).ToList(),
+            targets.Where(t => t.RejectionReason == null).Select(Option).ToList(),
             vm.BillingInfo.HourlyRateCrypto,
-            targets.Select(t => t.TermsToAccept).OfType<NodeTerms>().ToList())));
+            own == null ? null : Option(own), own?.RejectionReason, size != null,
+            await mover.RulesAsync(vm, []),
+            targets.Append(own).Select(t => t?.TermsToAccept).OfType<NodeTerms>().ToList())));
+
+        static MigrationOption Option(MoveTarget t) => new(
+            t.Node.Id, t.Node.Name, t.Node.Locality?.Country, t.Node.Locality?.CountryConfirmed == true, t.Node.Locality?.Region,
+            t.HourlyRate, t.Node.UptimePercentage, t.Node.NetworkSpeed);
     }
 
     [HttpPost]
@@ -44,8 +58,8 @@ public class VmMigrationController(
         var (vm, refusal) = await FindAsync(vmId, request.Constraints);
         if (vm == null) return refusal!;
 
-        return await RunAsync(() => mover.StartAsync(
-            vmId, request.Constraints, request.NodeId, request.WhenISaySo, byOwner: true, ct));
+        return await RunAsync(async () => await mover.StartAsync(
+            vmId, request.Constraints, await SizeAsync(vm, request.Size), request.NodeId, request.WhenISaySo, byOwner: true, ct));
     }
 
     /// <summary>The VM may be shut down now, for a move that waits for its owner.</summary>
@@ -60,6 +74,9 @@ public class VmMigrationController(
         await FindAsync(vmId) is { Refusal: { } refusal }
             ? refusal
             : await RunAsync(() => mover.CancelAsync(vmId, ct));
+
+    private async Task<VmSize?> SizeAsync(VirtualMachine vm, SizeRequest? size) =>
+        size == null ? null : await mover.SizeAsync(vm, size.VirtualCpuCores, size.MemoryBytes, size.DiskBytes);
 
     private async Task<(VirtualMachine? Vm, ActionResult? Refusal)> FindAsync(string vmId, List<Constraint>? rules = null)
     {
@@ -89,17 +106,28 @@ public class VmMigrationController(
         }
     }
 
-    public record MigrationOptionsRequest(List<Constraint>? Constraints);
+    public record SizeRequest(int VirtualCpuCores, long MemoryBytes, long DiskBytes);
 
-    /// <param name="NodeId">Null for the best node that the rules allow.</param>
-    public record StartMigrationRequest(List<Constraint>? Constraints, string? NodeId = null, bool WhenISaySo = false);
+    /// <param name="Size">Null: as it is.</param>
+    public record MigrationOptionsRequest(List<Constraint>? Constraints, SizeRequest? Size = null);
+
+    /// <param name="NodeId">Null for the best other node that the rules allow. The VM's own node: it stays there.</param>
+    /// <param name="Size">Null: as it is.</param>
+    public record StartMigrationRequest(
+        List<Constraint>? Constraints, string? NodeId = null, bool WhenISaySo = false, SizeRequest? Size = null);
 
     /// <param name="TotalOnline">Online nodes, without the one that the VM is on.</param>
     /// <param name="Nodes">Those that the VM can move to.</param>
-    /// <param name="TermsToAccept">Of the nodes that it could move to if its owner accepted them.</param>
+    /// <param name="OwnNode">Where the VM is now, with its price there.</param>
+    /// <param name="OwnNodeRejection">Why the VM can't stay there, null if it can.</param>
+    /// <param name="NewSize">Whether the size changes: then the VM is off for a moment even if it stays.</param>
+    /// <param name="FixedRules">The rules of the template's author, which always apply.</param>
+    /// <param name="TermsToAccept">Of the nodes, its own too, that could take it if its owner accepted them.</param>
     public record MigrationOptionsResponse(
         int TotalOnline, List<VmsController.RejectionReasonCount> RejectionReasons,
-        List<MigrationOption> Nodes, decimal CurrentHourlyRate, List<NodeTerms> TermsToAccept);
+        List<MigrationOption> Nodes, decimal CurrentHourlyRate,
+        MigrationOption? OwnNode, string? OwnNodeRejection, bool NewSize, List<Constraint> FixedRules,
+        List<NodeTerms> TermsToAccept);
 
     /// <param name="NetworkBitsPerSecond">What the network card can do, not a measurement.</param>
     public record MigrationOption(

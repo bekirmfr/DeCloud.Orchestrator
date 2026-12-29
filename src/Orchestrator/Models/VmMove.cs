@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using DeCloud.Shared.Models;
 
 namespace Orchestrator.Models;
 
@@ -20,6 +21,9 @@ public enum VmMoveStep
 /// <summary>
 /// A VM on its way to another node. Until it runs there, the old node keeps it, so a move
 /// that fails ends with the VM starting again where it was. See <see cref="Services.VmMover"/>.
+///
+/// Also a VM that gets a new size and stays on its node (<see cref="StaysOnNode"/>): it only
+/// goes through <see cref="VmMoveStep.Stopping"/> and <see cref="VmMoveStep.Starting"/>.
 /// </summary>
 public class VmMove
 {
@@ -29,6 +33,14 @@ public class VmMove
 
     /// <summary>What the VM will cost per hour there, for <see cref="Services.CreditLimit"/>.</summary>
     public decimal HourlyRate { get; set; }
+
+    /// <summary>The size that the VM gets on the way. Null if it stays the same.</summary>
+    public VmSize? Size { get; set; }
+
+    public bool StaysOnNode => SourceNodeId == TargetNodeId;
+
+    /// <summary>Whether the VM's node reports it running with the new size. Only if it stays there.</summary>
+    public bool HasNewSize { get; set; }
 
     /// <summary>The placement rules that apply once the VM runs on the new node.</summary>
     public List<Constraint>? Constraints { get; set; }

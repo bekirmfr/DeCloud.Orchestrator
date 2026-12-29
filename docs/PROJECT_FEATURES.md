@@ -589,6 +589,23 @@ All SSH access uses certificate-based authentication via a per-platform CA. VM c
 
 **Files:** `SshCertificateService.cs`, `WalletSshKeyService.cs`
 
+### Size and Placement of a Running VM
+
+The page "Size and placement" (`/vms/:id/migrate`, `VmMigrationController`) takes a size, placement rules and a node together. What happens follows from them:
+
+| Asked for | What happens |
+|---|---|
+| Rules that the VM's node keeps, same size | The rules are saved. The VM is not touched. |
+| A new size, and its node has room for it | Shut down, changed, started again on the same node (`VmMove.StaysOnNode`). |
+| Anything else | A normal migration. The VM starts on the new node with the new size. |
+
+- A disk only grows. A VM is never smaller than its template's minimum, and the rules of a template's author always apply (`VmTemplate.WhyTooSmall`, `WithFixedRules`): on every way of creating a VM, and for every change.
+- The node changes the size while it starts the VM (`StartVm` with a `VmSize`). If the VM doesn't start, the node puts everything back, the disk too, and the VM starts with its old size. The price changes when the node reports the VM running with its new size.
+- A node says in its heartbeat that it can do this (`CanChangeVmSize`). Without that, a new size means a migration.
+- Not possible: a new size without a restart, another quality tier, containers.
+
+---
+
 ### VM Attestation
 
 Each VM runs an attestation agent (`/usr/local/bin/decloud-agent`) exposing a challenge/response endpoint at port 9999. The orchestrator verifies VM identity before issuing certificates. Agent is deployed via cloud-init with `NoNewPrivileges`, `ProtectSystem=strict`, `PrivateTmp` hardening.

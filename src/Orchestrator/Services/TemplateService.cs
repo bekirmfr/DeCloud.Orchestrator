@@ -3,6 +3,7 @@ using DeCloud.Orchestrator.Services.CloudInit;
 using DeCloud.Shared.Enums;
 using DeCloud.Shared.Models;
 using Orchestrator.Interfaces;
+using Orchestrator.Interfaces.VmScheduling;
 using Orchestrator.Models;
 using Orchestrator.Persistence;
 using System.Text.RegularExpressions;
@@ -20,6 +21,7 @@ public class TemplateService : ITemplateService
     private readonly IWalletBlocklistService _blocklist;
     private readonly ITosService _tos;
     private readonly IBaseTenantSource _baseTenantSource;
+    private readonly IConstraintEvaluator _constraints;
     private readonly ILogger<TemplateService> _logger;
 
     // Cloud-init variable pattern: ${VARIABLE_NAME}
@@ -37,6 +39,7 @@ public class TemplateService : ITemplateService
         IWalletBlocklistService blocklist,
         ITosService tos,
         IBaseTenantSource baseTenantSource,
+        IConstraintEvaluator constraints,
         ILogger<TemplateService> logger)
     {
         _dataStore = dataStore;
@@ -44,6 +47,7 @@ public class TemplateService : ITemplateService
         _blocklist = blocklist;
         _tos = tos;
         _baseTenantSource = baseTenantSource;
+        _constraints = constraints;
         _logger = logger;
     }
 
@@ -810,6 +814,13 @@ public class TemplateService : ITemplateService
                 errors.Add("Template price cannot exceed 1000 credits");
         }
 
+        foreach (var rules in new[] { template.MinimumSpec?.Constraints, template.RecommendedSpec?.Constraints })
+        {
+            if (rules is not { Count: > 0 }) continue;
+            if (_constraints.ValidateSet(rules) is { } error) errors.Add($"Placement rules: {error}");
+            else foreach (var rule in rules) rule.NormalizeValue(); // for MongoDB
+        }
+
         // Validate specifications
         if (template.MinimumSpec == null)
         {
@@ -1000,27 +1011,6 @@ public class TemplateService : ITemplateService
             if (spec.GpuMode == GpuMode.None && template.DefaultGpuMode != GpuMode.None)
             {
                 spec.GpuMode = template.DefaultGpuMode;
-            }
-        }
-
-        // Enforce the template's mandatory (MinimumSpec) constraints server-side.
-        // These are the "locked rows" the deploy UI shows as non-removable, but
-        // the UI is not a security boundary — a custom spec could omit them.
-        // Append any that the request did not already carry (dedup by
-        // target+operator+value) so the template author's requirements always
-        // apply. This is additive: it can only narrow eligibility, never widen.
-        var mandatory = template.MinimumSpec?.Constraints;
-        if (mandatory is { Count: > 0 })
-        {
-            spec.Constraints ??= new List<Constraint>();
-            foreach (var mc in mandatory)
-            {
-                var already = spec.Constraints.Any(c =>
-                    c.Target == mc.Target &&
-                    c.Operator == mc.Operator &&
-                    Equals(c.Value, mc.Value));
-                if (!already)
-                    spec.Constraints.Add(mc);
             }
         }
 

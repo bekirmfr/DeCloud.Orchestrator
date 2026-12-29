@@ -1294,6 +1294,7 @@ public class NodeService : INodeService
             node.AgentVersion = heartbeat.AgentVersion;
         }
         node.SystemVmUpdatesWaiting = heartbeat.SystemVmUpdatesWaiting ?? [];
+        node.CanChangeVmSize = heartbeat.CanChangeVmSize;
 
         // The agent's HTTPS port and certificate. The heartbeat is signed in with
         // the node's token, so this is the node's own word; pin what it says.
@@ -1412,24 +1413,29 @@ public class NodeService : INodeService
 
         var allNodeVms = await _dataStore.GetVmsByNodeAsync(nodeId);
 
-        // Room is also held for VMs that are still on their way here from another node.
+        // Room is also held for VMs that are still on their way here from another node, and for
+        // what a VM here is about to get more.
         var stillProvisioningVms = allNodeVms
             .Where(v => v.Status == VmStatus.Provisioning
                      && !reportedVmIds.Contains(v.Id)) // confirmed-running VMs excluded
-            .Concat(await _dataStore.GetVmsMovingToAsync(nodeId))
+            .Select(v => v.Spec)
+            .Concat((await _dataStore.GetVmsMovingToAsync(nodeId)).Select(v => v.Spec.With(v.Move!.Size)))
+            .Concat(allNodeVms
+                .Where(v => v.Move is { StaysOnNode: true, HasNewSize: false })
+                .Select(v => v.Spec.GrowthTo(v.Spec.With(v.Move!.Size))))
             .ToList();
 
         var prevReservedMemory = node.ReservedResources.MemoryBytes;
 
         node.ReservedResources = new ResourceSnapshot
         {
-            ComputePoints = stillProvisioningVms.Sum(v => v.Spec.ComputePointCost),
-            MemoryBytes = stillProvisioningVms.Sum(v => v.Spec.MemoryBytes),
-            StorageBytes = stillProvisioningVms.Sum(v => v.Spec.DiskBytes),
+            ComputePoints = stillProvisioningVms.Sum(s => s.ComputePointCost),
+            MemoryBytes = stillProvisioningVms.Sum(s => s.MemoryBytes),
+            StorageBytes = stillProvisioningVms.Sum(s => s.DiskBytes),
             GpuVramBytes = stillProvisioningVms
-                .Where(v => v.Spec.GpuMode == GpuMode.Proxied
-                         && v.Spec.GpuVramBytes is > 0)
-                .Sum(v => v.Spec.GpuVramBytes!.Value),
+                .Where(s => s.GpuMode == GpuMode.Proxied
+                         && s.GpuVramBytes is > 0)
+                .Sum(s => s.GpuVramBytes!.Value),
         };
 
         if (prevReservedMemory != node.ReservedResources.MemoryBytes)
@@ -1636,7 +1642,7 @@ public class NodeService : INodeService
 
         var vmsHere = await _dataStore.GetVmsByNodeAsync(nodeId);
         var heldVmIds = vmsHere.Where(v => v.ComplianceHold).Select(v => v.Id).ToList();
-        var movingVmIds = vmsHere.Where(v => v.Move?.SourceNodeId == nodeId).Select(v => v.Id).ToList();
+        var movingVmIds = vmsHere.Where(v => v.Move is { StaysOnNode: false } m && m.SourceNodeId == nodeId).Select(v => v.Id).ToList();
 
         return new NodeHeartbeatResponse(
         true,
@@ -2026,7 +2032,7 @@ public class NodeService : INodeService
                     affectedVm.Id,
                     VmStatus.Error,
                     TransitionContext.CommandFailed(commandId, nodeId,
-                        $"Creation failed: {ack.ErrorMessage ?? "Unknown error"}"));
+                        $"{(registration?.CommandType == NodeCommandType.StartVm ? "Start" : "Creation")} failed: {ack.ErrorMessage ?? "Unknown error"}"));
 
                 // Roll back the migration authority transfer. The create never
                 // succeeded, so restore NodeId to the source node and clear the
@@ -2186,7 +2192,7 @@ public class NodeService : INodeService
             // ── Post-migration replication recovery ──────────────────────────────
             // LazysyncStatus.Migrating is only set by VmRebuilder — this branch
             // fires exclusively on successful migration acks, not on fresh creates.
-            if (affectedVm.Move != null)
+            if (affectedVm.Move is { StaysOnNode: false })
             {
                 await _serviceProvider.GetRequiredService<VmRebuilder>().FinishMoveAsync(affectedVm);
             }
@@ -2972,6 +2978,14 @@ public class NodeService : INodeService
 
                     if (accessChanged)
                         await _notifications.BroadcastAccessInfoAsync(vm.Id, vm.AccessInfo!);
+                }
+
+                if (vm.Move is { StaysOnNode: true, Step: VmMoveStep.Starting, HasNewSize: false, Size: { } size } change &&
+                    reported.State == nameof(VmStatus.Running) && reported.VirtualCpuCores == size.VirtualCpuCores &&
+                    reported.MemoryBytes == size.MemoryBytes && reported.DiskBytes == size.DiskBytes)
+                {
+                    change.HasNewSize = true;
+                    await _dataStore.SaveVmAsync(vm);
                 }
 
                 if (vm.Move is { } move && move.LastVersion != reported.StoppedVersion)

@@ -7,7 +7,7 @@ import type { VmDetail } from "./useVms";
 import { copySpeed, isStalled, timeLeft } from "./vmCopies";
 import { normalizeStatus, vmStatusBadge, type BadgeTone } from "./vmStatus";
 
-// Migrating a VM to another node on its owner's request (VmMigrationController). How far
+// Another size, other placement rules or another node for a VM on its owner's request (VmMigrationController). How far
 // it is comes with the VM itself, as vm.move; the server does every step on its own.
 
 export type VmMoveStep = "Copying" | "Ready" | "Stopping" | "LastCopy" | "Starting";
@@ -15,6 +15,7 @@ export type VmMoveStep = "Copying" | "Ready" | "Stopping" | "LastCopy" | "Starti
 export interface VmMove {
   targetNodeName: string;
   waitForOwner: boolean;
+  staysOnNode?: boolean;         // it only gets a new size: Stopping, then Starting
   step: VmMoveStep;
   offSince?: string | null;
   blocksThere?: number | null;   // blocks of the disk that the new node has; null = not counted yet
@@ -38,7 +39,27 @@ export interface MigrationOptions {
   rejectionReasons: SchedulingPreview["rejectionReasons"];
   nodes: MigrationNode[];        // the best match first
   currentHourlyRate: number;
+  ownNode?: MigrationNode | null;
+  ownNodeRejection?: string | null; // why the VM can't stay there
+  newSize: boolean;
+  fixedRules: Constraint[];         // of the template's author
   termsToAccept: SchedulingPreview["termsToAccept"];
+}
+
+export interface VmSize { virtualCpuCores: number; memoryBytes: number; diskBytes: number }
+
+/** What applying it does to the VM, step by step. */
+export function whatHappens(stays: boolean, newSize: boolean, changed: boolean): string[] {
+  if (!stays) return [
+    "A full copy is made on the new node. Your VM keeps running.",
+    "The VM is shut down normally and the last changes are copied.",
+    `It starts on the new node${newSize ? " with its new size" : ""}. Expect it to be off for some minutes.`,
+  ];
+  if (newSize) return [
+    "The VM is shut down normally.",
+    "Its node changes the size and starts it again. Expect it to be off for a minute or two.",
+  ];
+  return [changed ? "The new rules are saved. Your VM keeps running where it is." : "Nothing. The VM has this size and these rules already."];
 }
 
 /** From the shutdown on: the VM is off, and nobody can use it or change its state. */
@@ -47,7 +68,7 @@ export const isSwitchingOver = (move?: VmMove | null) =>
 
 /** What a VM's badge says. Its own status only tells what the old or new node does with it. */
 export const vmBadge = (vm: Pick<VmDetail, "status" | "isRecovering" | "move" | "isRestarting">): { label: string; tone: BadgeTone } =>
-  isSwitchingOver(vm.move) ? vmStatusBadge("Migrating")
+  isSwitchingOver(vm.move) ? (vm.move?.staysOnNode ? { label: "Changing size", tone: "transitional" } : vmStatusBadge("Migrating"))
     : vm.isRestarting ? { label: "Restarting", tone: "transitional" }
     : vmStatusBadge(vm.status, vm.isRecovering);
 
@@ -66,8 +87,15 @@ function pace(blocksLeft: number, perMinute?: number | null): string {
   return ` · ${copySpeed(perMinute)} · ${timeLeft(blocksLeft, perMinute)} left`;
 }
 
-/** The three things an owner sees happen. */
+/** The things an owner sees happen. */
 export function moveStages(move: VmMove): MoveStage[] {
+  if (move.staysOnNode) {
+    const starting = move.step === "Starting";
+    return [
+      { label: "Shut down", state: starting ? "done" : "now", detail: starting ? "The VM is off." : "The VM is shutting down." },
+      { label: "Start with the new size", state: starting ? "now" : "next", detail: "If it doesn't start, it gets its old size back." },
+    ];
+  }
   const { blocksThere: there, blocksTotal: total } = move;
   const counted = there != null && !!total;
   const blocks = counted
@@ -98,8 +126,8 @@ export function moveStages(move: VmMove): MoveStage[] {
 }
 
 /** Which nodes the VM can move to under these constraints, with room for it and what it costs there. */
-export function useMigrationOptions(api: Api, id: string, constraints: Constraint[]) {
-  const body = useDebounced(JSON.stringify({ constraints }), 500);
+export function useMigrationOptions(api: Api, id: string, constraints: Constraint[], size?: VmSize) {
+  const body = useDebounced(JSON.stringify({ constraints, size }), 500);
   return useQuery({
     queryKey: ["migration-options", id, body],
     queryFn: () => api<MigrationOptions>(`/api/vms/${id}/migration/options`, { method: "POST", body }),
@@ -109,7 +137,7 @@ export function useMigrationOptions(api: Api, id: string, constraints: Constrain
   });
 }
 
-export interface MigrationRequest { constraints: Constraint[]; nodeId?: string; whenISaySo: boolean }
+export interface MigrationRequest { constraints: Constraint[]; size: VmSize; nodeId?: string; whenISaySo: boolean }
 
 function useMigrationCall<T>(api: Api, id: string, call: (api: Api, request: T) => Promise<boolean>) {
   const qc = useQueryClient();

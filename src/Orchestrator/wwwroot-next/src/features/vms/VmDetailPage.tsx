@@ -219,7 +219,7 @@ export function VmDetailPage() {
           {actions.map((a) => (
             <button key={a} className="btn-ghost" onClick={() => onAction(a)} disabled={action.isPending}>{a === "ForceStop" ? "Force stop" : a}</button>
           ))}
-          {canMigrate(vm) && <Link to="migrate" className="btn-ghost">Migrate</Link>}
+          {canMigrate(vm) && <Link to="migrate" className="btn-ghost">Size and placement</Link>}
           <button className="btn-ghost" onClick={onDelete} disabled={del.isPending || vm.complianceHold} style={{ color: "var(--danger)", borderColor: "var(--danger)" }}>Delete</button>
         </div>
       </header>

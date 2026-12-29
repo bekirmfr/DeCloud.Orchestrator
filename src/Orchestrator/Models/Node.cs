@@ -179,6 +179,9 @@ public class Node
     public DateTime? LastHeartbeat { get; set; } = null;
     public string AgentVersion { get; set; } = string.Empty;
 
+    /// <summary>Whether its program can change the size of a VM.</summary>
+    public bool CanChangeVmSize { get; set; }
+
     /// <summary>
     /// Roles whose system VM runs an older version than the node has received,
     /// from the last heartbeat. Only the operator updates them, while logged out.

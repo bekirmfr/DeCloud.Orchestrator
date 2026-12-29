@@ -231,6 +231,7 @@ services:
       # Enough disk blocks that a few seconds of storing them cost more than
       # 0.000001 USDC, the smallest amount that can be paid.
       Sim__VmDiskBlocks: "2000"
+      Sim__FailResizeToCores: "3"
 
   node-2:
     <<: *sim-node
@@ -250,3 +251,4 @@ services:
       Sim__BenchmarkScore: "2500"
       Sim__StorageGb: "120"
       Sim__VmDiskBlocks: "2000"
+      Sim__FailResizeToCores: "3"

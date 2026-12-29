@@ -253,6 +253,14 @@ public class VmService : IVmService
                 template = newest.Template;
                 templateVersionNumber = newest.Number;
             }
+
+            // What the author asks for holds whichever way the VM is created.
+            if (!isSystemVm && template != null)
+            {
+                if (template.WhyTooSmall(request.Spec) is { } tooSmall)
+                    return new CreateVmResponse(string.Empty, VmStatus.Pending, tooSmall, "BELOW_TEMPLATE_MINIMUM");
+                request.Spec.Constraints = template.WithFixedRules(request.Spec.Constraints);
+            }
         }
 
         var vm = new VirtualMachine
@@ -632,7 +640,7 @@ public class VmService : IVmService
         };
     }
 
-    public async Task<bool> PerformVmActionAsync(string vmId, VmAction action, string? userId = null, bool forMove = false)
+    public async Task<bool> PerformVmActionAsync(string vmId, VmAction action, string? userId = null, bool forMove = false, VmSize? size = null)
     {
         var vm = await _dataStore.GetVmAsync(vmId);
         if (vm == null)
@@ -665,7 +673,9 @@ public class VmService : IVmService
                 Action = action.ToString(),
                 // Propagate force so the node powers off immediately (virsh destroy)
                 // for ForceStop, rather than a graceful shutdown the guest can ignore.
-                Force = action == VmAction.ForceStop
+                Force = action == VmAction.ForceStop,
+                // With Start: change the VM to this size first.
+                Size = size
             })
         );
 

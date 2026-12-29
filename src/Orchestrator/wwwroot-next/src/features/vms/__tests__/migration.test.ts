@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { canMigrate, isSwitchingOver, moveStages, vmBadge, type VmMove } from "../migration";
+import { canMigrate, isSwitchingOver, moveStages, vmBadge, whatHappens, type VmMove } from "../migration";
 
 const move = (step: VmMove["step"], more: Partial<VmMove> = {}): VmMove => ({ targetNodeName: "b", waitForOwner: false, step, ...more });
 const vm = { status: "Running", complianceHold: false, move: null, spec: { virtualCpuCores: 1, memoryBytes: 1, diskBytes: 1 } } as const;
@@ -20,6 +20,16 @@ describe("migration", () => {
     expect(vmBadge({ status: "Stopped", move: move("LastCopy") }).label).toBe("Migrating");
     expect(vmBadge({ status: "Provisioning", move: move("Starting") }).label).toBe("Migrating");
     expect(vmBadge({ status: "Stopped", move: null }).label).toBe("Stopped");
+  });
+  it("shows a VM that only gets a new size without any copying", () => {
+    expect(vmBadge({ status: "Stopped", move: move("Starting", { staysOnNode: true }) }).label).toBe("Changing size");
+    expect(moveStages(move("Stopping", { staysOnNode: true })).map((s) => s.state)).toEqual(["now", "next"]);
+    expect(moveStages(move("Starting", { staysOnNode: true })).map((s) => s.state)).toEqual(["done", "now"]);
+  });
+  it("says before whether the VM will be off", () => {
+    expect(whatHappens(true, false, true).join(" ")).toContain("keeps running where it is");
+    expect(whatHappens(true, true, true).join(" ")).toContain("shut down");
+    expect(whatHappens(false, true, true).join(" ")).toContain("with its new size");
   });
   it("shows one stage at a time, with the blocks of the copy under way", () => {
     const states = (m: VmMove) => moveStages(m).map((s) => s.state);

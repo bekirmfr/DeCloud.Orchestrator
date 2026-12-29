@@ -12,10 +12,10 @@ export function MigrationCard({ id, move }: { id: string; move: VmMove }) {
 
   return (
     <section className="migration-card" aria-label="Migration">
-      <h2>Migrating to {move.targetNodeName}</h2>
+      <h2>{move.staysOnNode ? "Changing the size" : `Migrating to ${move.targetNodeName}`}</h2>
       {move.offSince && (
         <p className="migration-off">
-          The VM has been off since {new Date(move.offSince).toLocaleTimeString(undefined, { timeStyle: "short" })} while it changes nodes. It starts again by itself.
+          The VM has been off since {new Date(move.offSince).toLocaleTimeString(undefined, { timeStyle: "short" })} while it changes {move.staysOnNode ? "size" : "nodes"}. It starts again by itself.
         </p>
       )}
       <ol className="migration-stages">
@@ -28,7 +28,7 @@ export function MigrationCard({ id, move }: { id: string; move: VmMove }) {
               Switch over
             </button>
           )}
-          <button type="button" className="btn-ghost" disabled={busy} onClick={() => cancel.mutate()}>Cancel migration</button>
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => cancel.mutate()}>{move.staysOnNode ? "Cancel" : "Cancel migration"}</button>
         </div>
       )}
       {error && <p role="alert" className="migration-error">{error.message}</p>}

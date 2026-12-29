@@ -1,6 +1,7 @@
 using MongoDB.Bson.Serialization.Attributes;
 using DeCloud.Shared.Models;
 using DeCloud.Shared.Enums;
+using System.Text.Json;
 
 namespace Orchestrator.Models;
 
@@ -381,6 +382,30 @@ public class VmTemplate
         // Its author may try out a template before it is approved, nobody else.
         : Status != TemplateStatus.Published && AuthorId != userId ? "This template is not available for deployment."
         : null;
+
+    /// <summary>Why a VM of this size can't be made from the template, or null if it can.</summary>
+    /// <param name="now">What a VM has already is never refused, even below the minimum.</param>
+    public string? WhyTooSmall(VmSpec spec, VmSpec? now = null)
+    {
+        if (MinimumSpec is not { } least) return null;
+        const double gb = 1024.0 * 1024 * 1024;
+        return spec.VirtualCpuCores < Math.Min(least.VirtualCpuCores, now?.VirtualCpuCores ?? int.MaxValue)
+                ? $"This template needs at least {least.VirtualCpuCores} CPU core{(least.VirtualCpuCores == 1 ? "" : "s")}."
+            : spec.MemoryBytes < Math.Min(least.MemoryBytes, now?.MemoryBytes ?? long.MaxValue)
+                ? FormattableString.Invariant($"This template needs at least {least.MemoryBytes / gb:0.##} GB of memory.")
+            : spec.DiskBytes < Math.Min(least.DiskBytes, now?.DiskBytes ?? long.MaxValue)
+                ? FormattableString.Invariant($"This template needs at least {least.DiskBytes / gb:0.##} GB of disk.")
+            : now == null && !QualityTierComparison.MeetsFloor(spec.QualityTier, least.QualityTier)
+                ? $"This template requires at least the {least.QualityTier} tier."
+            : null;
+    }
+
+    /// <summary>The customer's placement rules, and after them those that the author fixed.</summary>
+    public List<Constraint> WithFixedRules(IEnumerable<Constraint>? rules)
+    {
+        static string Key(Constraint c) => $"{c.Target} {c.Operator} {JsonSerializer.Serialize(c.Value)}";
+        return [.. (rules ?? []).Concat(MinimumSpec?.Constraints ?? []).DistinctBy(Key)];
+    }
 
     /// <summary>Takes over what a template gathered, when new content replaces the old.</summary>
     public void KeepHistoryOf(VmTemplate old)
