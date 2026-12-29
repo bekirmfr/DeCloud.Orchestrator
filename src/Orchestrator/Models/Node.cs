@@ -96,6 +96,13 @@ public class Node
     /// </summary>
     public NetworkSpeed? NetworkSpeed { get; set; }
     /// <summary>
+    /// How many nodes this one can serve as a relay: one for every 10 Mbps of its line, at most
+    /// what the relay VM is made for. Nodes it already has stay when its line gets slower.
+    /// </summary>
+    [BsonIgnore]
+    public int RelaySeats =>
+        (int)Math.Min((NetworkSpeed?.SlowerBitsPerSecond ?? 0) / 10_000_000, RelayVmSpec.MaxNodes);
+    /// <summary>
     /// Physical capability totals. Set at evaluate time from HardwareInventory
     /// and PerformanceEvaluation. Represents what the hardware CAN do.
     /// </summary>
@@ -408,6 +415,7 @@ public record CommandRegistration(
 /// <summary>
 /// Configuration for nodes acting as relays
 /// </summary>
+[BsonIgnoreExtraElements] // stored ones may still have fields of an earlier release
 public class RelayNodeInfo
 {
     /// <summary>
@@ -442,12 +450,6 @@ public class RelayNodeInfo
     public int RelaySubnet { get; set; } = 0;
 
     /// <summary>
-    /// Maximum number of CGNAT nodes this relay can serve
-    /// Based on available bandwidth and CPU
-    /// </summary>
-    public int MaxCapacity { get; set; } = 50;
-
-    /// <summary>
     /// Current number of CGNAT nodes using this relay
     /// </summary>
     public int CurrentLoad { get; set; } = 0;
@@ -459,11 +461,6 @@ public class RelayNodeInfo
     public List<string> ConnectedNodeIds { get; set; } = new();
 
     /// <summary>
-    /// Relay service fee (USDC per hour per connected node)
-    /// </summary>
-    public decimal RelayFeePerHour { get; set; } = 0.001m;
-
-    /// <summary>
     /// Geographic region for this relay
     /// </summary>
     public string Region { get; set; } = "default";
@@ -472,6 +469,10 @@ public class RelayNodeInfo
     /// Relay health status
     /// </summary>
     public RelayStatus Status { get; set; } = RelayStatus.Active;
+
+    /// <summary>False once the relay has been silent for minutes; a short silence is only Degraded.</summary>
+    [BsonIgnore]
+    public bool IsWorking => Status is RelayStatus.Active or RelayStatus.Degraded;
 
     /// <summary>
     /// Last health check timestamp

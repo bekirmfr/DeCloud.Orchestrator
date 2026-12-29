@@ -37,7 +37,7 @@ namespace Orchestrator.Models.Payment
         [BsonRepresentation(BsonType.Decimal128)] public decimal Gpu { get; set; }
         [BsonRepresentation(BsonType.Decimal128)] public decimal Replication { get; set; }
         [BsonRepresentation(BsonType.Decimal128)] public decimal TemplateFees { get; set; }
-        /// <summary>For relays. Nothing is charged for them yet, so always 0.</summary>
+        /// <summary>For being the relay of other nodes: a part of what those earn.</summary>
         [BsonRepresentation(BsonType.Decimal128)] public decimal Relay { get; set; }
         /// <summary>From before we recorded what a charge was made of.</summary>
         [BsonRepresentation(BsonType.Decimal128)] public decimal Unspecified { get; set; }
@@ -66,6 +66,11 @@ namespace Orchestrator.Models.Payment
                 if (c.Kind == UsageKind.TemplateFee)
                 {
                     sums[6] += c.NodeShare;
+                    continue;
+                }
+                if (c.Kind == UsageKind.Relay)
+                {
+                    sums[7] += c.NodeShare;
                     continue;
                 }
                 var share = c.TotalCost == 0m ? 0m : c.NodeShare / c.TotalCost;

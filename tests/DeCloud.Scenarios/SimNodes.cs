@@ -50,13 +50,39 @@ public static class SimNodes
             $"db.vms.updateOne({{_id: '{vmId}'}}, {{$set: {{NonCompliantSince: new Date(), NonComplianceReason: 'scenario test'}}}}).modifiedCount"));
 
     /// <summary>As if the owner of the VM had not accepted the new terms of its node for 24 hours. Restarts the orchestrator.</summary>
-    public static async Task EndTermsGraceAsync(Stack stack, string vmId)
+    public static Task EndTermsGraceAsync(Stack stack, string vmId) =>
+        ChangeDatabaseAsync(stack, $"db.vms.updateOne({{_id: '{vmId}'}}, {{$set: {{MoveForTermsAt: new Date()}}}}).modifiedCount", "1");
+
+    /// <summary>
+    /// As if one node were behind the other's relay, or no longer. There is no relay VM here, so the
+    /// orchestrator gives the relay up after a few minutes of silence. Restarts the orchestrator.
+    /// </summary>
+    public static Task PutBehindRelayAsync(Stack stack, string nodeId, string relayNodeId, bool behind, bool relayWorks = true) =>
+        ChangeDatabaseAsync(stack, behind
+            ? $$"""
+               const node = db.nodes.findOne({_id: '{{nodeId}}'});
+               const nat = typeof node.HardwareInventory.Network.NatType === 'string' ? 'Symmetric' : 5;
+               db.nodes.updateOne({_id: '{{relayNodeId}}'}, {$set: {RelayInfo: {
+                 WireGuardPublicKey: 'there is no relay VM behind this key', TunnelIp: '10.20.250.250', RelaySubnet: 250, ConnectedNodeIds: ['{{nodeId}}'], CurrentLoad: 1,
+                 Status: typeof nat === 'string' ? '{{(relayWorks ? "Active" : "Offline")}}' : {{(relayWorks ? 1 : 3)}} } } }).modifiedCount
+               + db.nodes.updateOne({_id: '{{nodeId}}'}, {$set: {'HardwareInventory.Network.NatType': nat, CgnatInfo: {
+                 AssignedRelayNodeId: '{{relayNodeId}}', TunnelIp: node.HardwareInventory.Network.PrivateIp} } }).modifiedCount
+               """
+            : $$"""
+               const node = db.nodes.findOne({_id: '{{nodeId}}'});
+               const none = typeof node.HardwareInventory.Network.NatType === 'string' ? 'None' : 1;
+               db.nodes.updateOne({_id: '{{relayNodeId}}'}, {$unset: {RelayInfo: 1} }).modifiedCount
+               + db.nodes.updateOne({_id: '{{nodeId}}'}, {$set: {'HardwareInventory.Network.NatType': none}, $unset: {CgnatInfo: 1} }).modifiedCount
+               """, "2");
+
+    /// <summary>Changes the database while the orchestrator is stopped, or it would overwrite the change.</summary>
+    private static async Task ChangeDatabaseAsync(Stack stack, string script, string expected)
     {
         await RunOrchestratorAsync(false);
         try
         {
-            Assert.Contains("1", await DockerAsync("exec", "decloud-dev-mongo-1", "mongosh", "--quiet", "decloud_dev", "--eval",
-                $"db.vms.updateOne({{_id: '{vmId}'}}, {{$set: {{MoveForTermsAt: new Date()}}}}).modifiedCount"));
+            Assert.Equal(expected, (await DockerAsync(
+                "exec", "decloud-dev-mongo-1", "mongosh", "--quiet", "decloud_dev", "--eval", script))?.Trim());
         }
         finally
         {

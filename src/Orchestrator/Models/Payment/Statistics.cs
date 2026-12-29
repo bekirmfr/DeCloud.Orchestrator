@@ -45,6 +45,8 @@ public sealed record EarningsRow
     public decimal Settled { get; init; }
     /// <summary>For a node: what tenants paid for. Zero for a template.</summary>
     public CostSplit Resources { get; init; } = new();
+    /// <summary>For a node: what it earned as the relay of other nodes. Not in <see cref="Resources"/>.</summary>
+    public decimal Relay { get; init; }
     /// <summary>Earned before the split was recorded, so it is not known what for.</summary>
     public decimal Unspecified { get; init; }
 }
@@ -75,6 +77,7 @@ public sealed record TransactionRow
     public decimal PlatformFee { get; init; }
     public CostSplit Resources { get; init; } = new();
     public decimal TemplateFees { get; init; }
+    public decimal Relay { get; init; }
     /// <summary>Charged before the split was recorded, so it is not known what for.</summary>
     public decimal Unspecified { get; init; }
 }

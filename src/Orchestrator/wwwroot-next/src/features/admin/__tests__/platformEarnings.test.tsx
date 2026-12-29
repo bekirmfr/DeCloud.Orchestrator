@@ -12,8 +12,8 @@ vi.mock("../../../auth/AuthProvider", () => ({ useAuth: () => ({ api }) }));
 const split = { cpu: 0, memory: 0, storage: 0, bandwidth: 0, gpu: 0, replication: 0 };
 const today = periodStarts("Day")[29]!.toISOString();
 const rows = [
-  { start: today, source: "Node" as const, sourceId: "n1", sourceName: "Alpha", total: 1.5, settled: 0, resources: { ...split, cpu: 1.5 }, unspecified: 0 },
-  { start: today, source: "Template" as const, sourceId: "t1", sourceName: '=HYPERLINK("x")', total: 0.3, settled: 0, resources: split, unspecified: 0 },
+  { start: today, source: "Node" as const, sourceId: "n1", sourceName: "Alpha", total: 1.5, settled: 0, resources: { ...split, cpu: 1.5 }, relay: 0, unspecified: 0 },
+  { start: today, source: "Template" as const, sourceId: "t1", sourceName: '=HYPERLINK("x")', total: 0.3, settled: 0, resources: split, relay: 0, unspecified: 0 },
 ];
 const checks: Record<string, unknown> = {
   "/api/payment/ledger-check": { checkedAt: today, owed: 4, companyBalance: 17.5 },
@@ -55,7 +55,7 @@ describe("platform earnings", () => {
 
   it("exports names that cannot run as a formula", () => {
     const text = platformText(rows.map(fromEarnings), "USDC", ",").split("\r\n");
-    expect(text[1]).toBe(`${today},"Alpha",1.5,1.5,0,0,0,0,0,0,0`);
+    expect(text[1]).toBe(`${today},"Alpha",1.5,1.5,0,0,0,0,0,0,0,0`);
     expect(text[2]).toContain(`"'=HYPERLINK(""x"")",0.3`);
   });
 });

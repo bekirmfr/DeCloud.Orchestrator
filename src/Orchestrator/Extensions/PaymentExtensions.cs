@@ -83,6 +83,11 @@ public static class PaymentExtensions
                     throw new ArgumentException("PlatformFeeRatio must be at least 0 and below 1");
                 }
 
+                if (config.RelayShareRatio < 0m || config.RelayShareRatio >= 1m)
+                {
+                    throw new ArgumentException("RelayShareRatio must be at least 0 and below 1");
+                }
+
                 // Validate orchestrator wallet (critical for settlements)
                 if (string.IsNullOrWhiteSpace(config.OrchestratorWalletAddress) ||
                     config.OrchestratorWalletAddress == "0x0000000000000000000000000000000000000000")

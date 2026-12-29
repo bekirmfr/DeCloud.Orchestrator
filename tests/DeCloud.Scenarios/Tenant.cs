@@ -383,6 +383,14 @@ public sealed class Tenant
         return body.GetProperty("data").GetProperty("walletAddress").GetString()!;
     }
 
+    /// <summary>The other of the two simulated nodes.</summary>
+    public async Task<string> GetOtherNodeAsync(string nodeId)
+    {
+        using var api = Api();
+        var nodes = (await ReadAsync(await api.GetAsync("/api/nodes/search"), "search nodes")).GetProperty("data");
+        return nodes.EnumerateArray().Select(n => n.GetProperty("nodeId").GetString()!).Single(id => id != nodeId);
+    }
+
     /// <summary>"spending" or "earnings" per month: the period that a test is least likely to straddle.</summary>
     public async Task<List<JsonElement>> GetStatisticsAsync(string what)
     {

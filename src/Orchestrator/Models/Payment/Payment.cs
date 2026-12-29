@@ -28,7 +28,9 @@ public enum UsageKind
     /// <summary>Keeping copies of a VM's disk: paid to the operator of the node that holds them.</summary>
     StorageReward = 3,
     /// <summary>Reserved: donation to the platform.</summary>
-    Donation = 4
+    Donation = 4,
+    /// <summary>The relay's part of a Compute or StorageReward charge: paid to the operator of the relay that the earning node is behind.</summary>
+    Relay = 5
 }
 
 /// <summary>
@@ -47,7 +49,7 @@ public class UsageRecord
     public string VmId { get; set; } = string.Empty;
     public string UserId { get; set; } = string.Empty;
 
-    /// <summary>The node that is paid: the host (compute) or the holder of copies (storage reward). Empty for template fees.</summary>
+    /// <summary>The node that is paid: the host (compute), the holder of copies (storage reward) or the relay. Empty for template fees.</summary>
     public string NodeId { get; set; } = string.Empty;
 
     /// <summary>
@@ -71,7 +73,7 @@ public class UsageRecord
     public decimal PlatformFee { get; set; }     // PaymentConfig.PlatformFeeRatio when charged
 
     // What TotalCost is made of. For compute and storage rewards the six parts
-    // add up to TotalCost exactly. All null when the split is not known: template fees,
+    // add up to TotalCost exactly; for a relay they are its part of each. All null when the split is not known: template fees,
     // and compute recorded before the split existed.
     [BsonRepresentation(BsonType.Decimal128)]
     public decimal? CpuCost { get; set; }
@@ -95,6 +97,46 @@ public class UsageRecord
     public string? SettlementTxHash { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>
+    /// Takes the relay's part out of this charge and returns it as a charge of its own.
+    /// Together they cost the customer exactly what this one did, for the same resources.
+    /// </summary>
+    public UsageRecord TakeOutForRelay(string relayNodeId, decimal ratio)
+    {
+        // 12 decimals: far below USDC's 6, and still exact when it is subtracted.
+        decimal? Part(decimal? cost) => cost is { } c ? Math.Round(c * ratio, 12, MidpointRounding.ToZero) : null;
+
+        var relay = new UsageRecord
+        {
+            Kind = UsageKind.Relay,
+            VmId = VmId,
+            UserId = UserId,
+            NodeId = relayNodeId,
+            PeriodStart = PeriodStart,
+            PeriodEnd = PeriodEnd,
+            CreatedAt = CreatedAt,
+            CpuCost = Part(CpuCost),
+            MemoryCost = Part(MemoryCost),
+            StorageCost = Part(StorageCost),
+            BandwidthCost = Part(BandwidthCost),
+            GpuCost = Part(GpuCost),
+            ReplicationCost = Part(ReplicationCost)
+        };
+        relay.TotalCost = CpuCost == null
+            ? Part(TotalCost)!.Value
+            : (relay.CpuCost + relay.MemoryCost + relay.StorageCost
+               + relay.BandwidthCost + relay.GpuCost + relay.ReplicationCost)!.Value;
+
+        TotalCost -= relay.TotalCost;
+        CpuCost -= relay.CpuCost;
+        MemoryCost -= relay.MemoryCost;
+        StorageCost -= relay.StorageCost;
+        BandwidthCost -= relay.BandwidthCost;
+        GpuCost -= relay.GpuCost;
+        ReplicationCost -= relay.ReplicationCost;
+        return relay;
+    }
 }
 
 /// <summary>
@@ -150,6 +192,12 @@ public class PaymentConfig
     /// the company wallet. A change counts for new charges only.
     /// </summary>
     public decimal PlatformFeeRatio { get; set; } = 0.15m;
+
+    /// <summary>
+    /// The part of what a node behind a relay earns that goes to the relay's operator
+    /// (0.05 = 5%). The customer pays the same. A change counts for new charges only.
+    /// </summary>
+    public decimal RelayShareRatio { get; set; } = 0.05m;
 }
 
 /// <summary>

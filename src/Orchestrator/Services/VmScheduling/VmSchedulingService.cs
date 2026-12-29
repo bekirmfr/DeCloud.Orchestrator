@@ -373,6 +373,15 @@ public class VmSchedulingService : IVmSchedulingService
             return "Node not scheduling-ready (operator logged out)";
 
         // =====================================================
+        // FILTER 1.6: Reachable
+        //
+        // A node behind CGNAT is Online by its own heartbeat, but its VMs can
+        // only be reached through a relay.
+        // =====================================================
+        if (await _dataStore.LacksRelayAsync(node))
+            return "Node can't be reached: no relay works for it";
+
+        // =====================================================
         // FILTER 2: Tier eligibility
         //
         // Tier is an execution parameter (it sets CPU quota on the node and
