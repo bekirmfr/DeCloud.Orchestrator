@@ -487,6 +487,9 @@ public class VmSpec
     // SSH key for access
     public string? SshPublicKey { get; set; }
 
+    /// <summary>Over SSH only keys log in, no password. Written into the VM when it is made.</summary>
+    public bool SshKeyOnly { get; set; }
+
     /// <summary>
     /// SSH username for terminal access. "root" for standard platform VMs;
     /// inherited from VmTemplate.DefaultUsername for marketplace deployments

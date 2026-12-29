@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { shouldRevealPassword } from "../deploySubmit";
+import { shouldRevealPassword, takesSshKeys, type VmTemplate } from "../deploySubmit";
 import { runwayDays, creditNeeded, templateFee, specFloorErrors, allowedQualityTiers, allowedBandwidthTiers, CUSTOMIZE_HINTS, resolveImageId, operatorsForTarget, valueIsList, scalarKindForType, constraintTargetGroup, REPLICATION_VALUES, REPLICATION_FACTORS } from "../useDeploy";
 
 describe("REPLICATION_VALUES — grounded against VmService's allowed set", () => {
@@ -218,5 +218,14 @@ describe("allowedBandwidthTiers — NOT inverted (0=Basic lowest, 3=Unmetered)",
     // bandwidth minimum offered only Unmetered.
     expect(allowedBandwidthTiers(undefined)).toEqual([0, 1, 2, 3]);
     expect(allowedBandwidthTiers(null)).toEqual([0, 1, 2, 3]);
+  });
+});
+
+describe("takesSshKeys — whether \"SSH key only\" may be offered", () => {
+  const template = (names?: string[]) => ({ id: "t", slug: "t", name: "t", variables: names?.map((name) => ({ name })) }) as VmTemplate;
+  it("only for templates that put the account's keys into the VM", () => {
+    expect(takesSshKeys(template(["VM_ID", "SSH_AUTHORIZED_KEYS_BLOCK"]))).toBe(true);
+    expect(takesSshKeys(template(["VM_ID"]))).toBe(false);
+    expect(takesSshKeys(template())).toBe(false);
   });
 });

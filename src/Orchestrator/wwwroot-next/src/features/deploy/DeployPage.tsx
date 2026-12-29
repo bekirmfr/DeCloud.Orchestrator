@@ -9,13 +9,14 @@ import {
     usePriceEstimate, useDebounced,
 } from "./useDeploy";
 import { ConstraintBuilder, MatchingNodes } from "./ConstraintBuilder";
-import { shouldRevealPassword, type DeployResult, type TemplateSpec, type Constraint } from "./deploySubmit";
+import { shouldRevealPassword, takesSshKeys, type DeployResult, type TemplateSpec, type Constraint } from "./deploySubmit";
 import { useDeployTerms } from "./useDeployTerms";
 import { DeployTarget } from "./DeployTarget";
 import { DeployCost } from "./DeployCost";
 import { DepositModal } from "../billing/DepositModal";
 import { credits } from "../billing/useBalance";
 import { PasswordReveal } from "./PasswordReveal";
+import { SshLogin } from "./SshLogin";
 import type { AppError } from "../../api/errors";
 import { useOnlineNodes } from "../nodes/useNodes";
 import { cores, VmSpec } from "../vms/VmSpec";
@@ -101,6 +102,7 @@ export function DeployPage() {
     const [vmName, setVmName] = useState("");
     const [customize, setCustomize] = useState(false);
     // Spec inputs live in human units (cores / GB); converted on submit.
+    const [sshKeyOnly, setSshKeyOnly] = useState(false);
     const [cpu, setCpu] = useState<number | null>(null);
     const [memGb, setMemGb] = useState<number | null>(null);
     const [diskGb, setDiskGb] = useState<number | null>(null);
@@ -222,7 +224,7 @@ export function DeployPage() {
                 // One-click sends NO customSpec so the server applies RecommendedSpec
                 // *and* its own template defaults. Customise sends a full spec — which
                 // is why customSpec above re-applies bandwidth/GPU explicitly.
-                payload: { vmName: name, customSpec: customize ? customSpec : null, environmentVariables: hasEnv ? environmentVariables : undefined, nodeId: pinnedNodeId, acceptedTerms: terms.accepted },
+                payload: { vmName: name, customSpec: customize ? customSpec : null, environmentVariables: hasEnv ? environmentVariables : undefined, nodeId: pinnedNodeId, acceptedTerms: terms.accepted, sshKeyOnly },
             });
             // Reveal only the human-readable generated password (legacy sniff).
             if (shouldRevealPassword(result.password)) {
@@ -277,6 +279,11 @@ export function DeployPage() {
                 <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-xs)", marginTop: 6 }}>
                     A unique suffix is appended automatically.
                 </p>
+                {takesSshKeys(template) && (
+                    <div style={{ marginTop: 16 }}>
+                        <SshLogin api={api} keyOnly={sshKeyOnly} onChange={setSshKeyOnly} />
+                    </div>
+                )}
 
                 {userVars.length > 0 && (
                     <div style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 12 }}>

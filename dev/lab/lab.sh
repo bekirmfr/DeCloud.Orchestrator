@@ -12,7 +12,8 @@
 #
 #   dev/decloud-dev up        first, the usual stack
 #   dev/lab/lab.sh up <recipe>   then this: isolation, network, lost-node,
-#                             migration, export, system-vm-update or security;
+#                             migration, export, system-vm-update, security
+#                             or ssh-keys;
 #                             needs /dev/kvm and WireGuard in the kernel
 #   dev/lab/lab.sh logs       nodes, VMs, tunnels
 #   dev/lab/lab.sh down       remove the lab (then dev/decloud-dev down)
@@ -308,7 +309,7 @@ blockstore_vm() {
 
 # --- The recipes. Each starts from a fresh, ready lab (cmd_up) and may leave it
 # broken: a recipe is free to lose a node for good.
-RECIPES=(isolation network lost-node migration export system-vm-update security)
+RECIPES=(isolation network lost-node migration export system-vm-update security ssh-keys)
 
 # customer_vm <name> <copies>: a VM on node B, running; its id in VM.
 customer_vm() {
@@ -990,6 +991,72 @@ recipe_security() {
     delete_vm "$shop"
     TENANT_TOKEN="$private_token"
     delete_vm "$private"
+}
+
+# ssh_vm <key|password> <container> <host> <port>: logs in as root, prints what root's id prints or the refusal.
+ssh_vm() {
+    local how="$1" from="$2" options=(-o BatchMode=yes -o PasswordAuthentication=no)
+    [ "$how" = key ] || options=(-o PubkeyAuthentication=no -o NumberOfPasswordPrompts=1)
+    docker exec -e SSH_ASKPASS=/tmp/lab-askpass -e SSH_ASKPASS_REQUIRE=force -e LAB_PASSWORD="$VM_PASSWORD" "$from" \
+        ssh -i /tmp/lab-key "${options[@]}" -o ConnectTimeout=8 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+        -o LogLevel=ERROR -p "$4" "root@$3" 'id -u' 2>&1 || true
+}
+key_opens() { [ "$(ssh_vm key "$NAT" 198.51.100.21 "$(port_of "$1")")" = 0 ]; }
+# Keys open the VM from the internet, the password doesn't. That the password is right is shown from the VM's own
+# node, where the terminal and the files in the browser come from.
+only_keys() { # only_keys <vm id> <node container it runs on>
+    local got ip
+    wait_for 900 "the owner's key to open VM $1 from the internet" key_opens "$1"
+    ip="$(api GET "/api/vms/$1" | jq -er '.vm.networkConfig.privateIp')" || die "VM $1 has no address"
+    got="$(ssh_vm password "$2" "$ip" 22)"
+    [ "$got" = 0 ] || die "the password does not open VM $1 from its own node, so terminal and files would not work: $got"
+    got="$(ssh_vm password "$NAT" 198.51.100.21 "$(port_of "$1")")"
+    [[ "$got" == *"Permission denied (publickey)"* ]] || die "from the internet VM $1 answered a password with: $got"
+}
+
+# "SSH key only" holds on every system we offer, on a public node and behind a relay, after a restart and a move.
+recipe_ssh_keys() {
+    say "SSH keys: a customer with a key"
+    new_tenant
+    local c image images vm node boot
+    docker exec "$NAT" sh -c 'rm -f /tmp/lab-key*; ssh-keygen -q -t ed25519 -N "" -f /tmp/lab-key'
+    for c in "$NAT" "$NODE_A" "$NODE_B"; do
+        docker exec "$c" sh -c 'printf "#!/bin/sh\necho \"\$LAB_PASSWORD\"\n" >/tmp/lab-askpass && chmod 755 /tmp/lab-askpass'
+    done
+    api POST /api/user/me/ssh-keys "$(jq -n --arg k "$(docker exec "$NAT" cat /tmp/lab-key.pub)" '{name:"lab", publicKey:$k}')" >/dev/null \
+        || die "the key was not saved"
+
+    images="$(curl -fsS "$ORCH_URL/api/system/images" | jq -r '.data[].id')"
+    [ -n "$images" ] || die "the orchestrator offers no system"
+    for image in $images; do
+        # The default system on the public node too; every system behind the relay.
+        for node in "$B_ID" $([ "$image" != ubuntu-22.04 ] || echo "$A_ID"); do
+            c="$NODE_B"; [ "$node" = "$B_ID" ] || c="$NODE_A"
+            say "SSH keys: $image on $c"
+            sign_in
+            vm="$(api POST /api/vms "$(jq -n --arg n "$node" --arg i "$image" '{name:"lab-keys", nodeId:$n, spec:{virtualCpuCores:1,
+                memoryBytes:1073741824, diskBytes:10737418240, replicationFactor:0, imageId:$i, sshKeyOnly:true}}')")" || die "no VM with $image"
+            VM_PASSWORD="$(jq -er .password <<<"$vm")" || die "the VM came without a password"
+            vm="$(jq -r .vmId <<<"$vm")"
+            wait_for 1500 "VM $vm to run" vm_is "$vm" 3
+            wait_for 600 "the orchestrator to know the VM's address" vm_has_address "$vm"
+            api POST "/api/vms/$vm/direct-access/ports" '{"vmPort":22,"label":"ssh"}' >/dev/null || die "no port was opened"
+            only_keys "$vm" "$c"
+            if [ "$image" = ubuntu-22.04 ] && [ "$c" = "$NODE_B" ]; then
+                say "SSH keys: still so after a restart"
+                boot="$(boot_id "$c" "$vm")"
+                api POST "/api/vms/$vm/action" '{"action":2}' >/dev/null || die "the restart was refused"
+                wait_for 300 "VM $vm to boot again" booted_again "$c" "$vm" "$boot"
+                only_keys "$vm" "$c"
+                say "SSH keys: still so after a move to node A"
+                sign_in; migrate "$vm" "$A_ID" false
+                wait_for 2400 "VM $vm to run on node A" runs_on "$vm" "$A_ID"
+                wait_for 600 "the orchestrator to know the VM's new address" vm_has_address "$vm"
+                only_keys "$vm" "$NODE_A"
+            fi
+            sign_in; delete_vm "$vm"
+        done
+    done
 }
 
 cmd_up() {
