@@ -24,6 +24,12 @@ public sealed class MoveOptions
     /// </summary>
     public TimeSpan CountInterval { get; set; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>For a VM's owner to accept new terms of its node, or to move it themselves.</summary>
+    public TimeSpan TermsGrace { get; set; } = TimeSpan.FromHours(24);
+
+    /// <summary>Before a VM that has to leave its node, but fits nowhere, is tried again.</summary>
+    public TimeSpan RetryInterval { get; set; } = TimeSpan.FromMinutes(1);
+
     /// <summary>For the VM to shut down. A guest may ignore it.</summary>
     public TimeSpan StopPatience { get; set; } = TimeSpan.FromMinutes(5);
 
@@ -79,6 +85,9 @@ public sealed class VmMover : BackgroundService
     /// when it was asked last. Only for those that hold <see cref="_oneAtATime"/>.
     /// </summary>
     private readonly Dictionary<string, (HashSet<string> Blocks, DateTime AskedAt)> _seen = new();
+
+    /// <summary>When a VM that has to leave its node last fitted nowhere. Only for the loop.</summary>
+    private readonly Dictionary<string, DateTime> _fittedNowhereAt = new();
 
     private const int BlocksPerQuestion = 250; // about 15 KB, and as much for the answer
 
@@ -139,8 +148,10 @@ public sealed class VmMover : BackgroundService
 
     /// <param name="nodeId">Null: the best node that the rules allow.</param>
     /// <param name="byOwner">Whether the owner asks for it: then their credit must allow a higher price.</param>
+    /// <param name="forNoMore">Only to a node where the VM costs no more than now.</param>
     public async Task StartAsync(
-        string vmId, List<Constraint>? constraints, string? nodeId, bool waitForOwner, bool byOwner, CancellationToken ct)
+        string vmId, List<Constraint>? constraints, string? nodeId, bool waitForOwner, bool byOwner, CancellationToken ct,
+        bool forNoMore = false)
     {
         await _oneAtATime.WaitAsync(ct);
         try
@@ -158,13 +169,14 @@ public sealed class VmMover : BackgroundService
                 throw new MoveRefusedException("NO_BLOCK_STORE", "This VM's node is offline or has no block store, so its disk can't be copied.");
 
             var targets = await TargetsAsync(vm, constraints, ct);
+            if (forNoMore) targets.RemoveAll(t => t.HourlyRate > vm.BillingInfo.HourlyRateCrypto);
             var chosen = nodeId != null
                 ? targets.FirstOrDefault(t => t.Node.Id == nodeId)
                 : targets.FirstOrDefault(t => t.RejectionReason == null);
             if (chosen == null)
                 throw new MoveRefusedException("NO_NODE", nodeId != null
                     ? "This node isn't available."
-                    : "No other node fits this VM and these rules now.");
+                    : $"No other node fits this VM and these rules now{(forNoMore ? " without costing more" : "")}.");
             if (chosen.RejectionReason != null)
                 throw new MoveRefusedException("NODE_REJECTED", $"This node can't take the VM: {chosen.RejectionReason}");
 
@@ -214,6 +226,8 @@ public sealed class VmMover : BackgroundService
     {
         if (vm.Move!.Step == VmMoveStep.Starting)
             throw new MoveRefusedException("TOO_LATE", "The VM is already starting on the new node.");
+        if (await MustLeaveAsync(vm))
+            throw new MoveRefusedException("TERMS_NOT_ACCEPTED", "This VM can only stay if you accept the terms of its node.");
         await EndAsync(vm, "The move was cancelled. The VM stays where it is.", VmMessageLevel.Info);
     }, ct);
 
@@ -242,6 +256,8 @@ public sealed class VmMover : BackgroundService
             {
                 foreach (var vmId in await _dataStore.GetNonCompliantVmIdsAsync())
                     await TryAsync(vmId, () => MoveNonCompliantAsync(vmId, stoppingToken));
+                foreach (var vmId in await _dataStore.GetVmIdsWithNodeTermsAsync())
+                    await TryAsync(vmId, () => WatchTermsAsync(vmId, stoppingToken));
                 foreach (var vmId in await _dataStore.GetMovingVmIdsAsync())
                     await TryAsync(vmId, async () =>
                     {
@@ -270,7 +286,7 @@ public sealed class VmMover : BackgroundService
     /// </summary>
     private async Task MoveNonCompliantAsync(string vmId, CancellationToken ct)
     {
-        if (await _dataStore.GetVmAsync(vmId) is not { Status: VmStatus.Running, Move: null, ComplianceHold: false } vm) return;
+        if (await _dataStore.GetVmAsync(vmId) is not { Status: VmStatus.Running, Move: null, ComplianceHold: false } vm || TriedJustNow(vmId)) return;
         try
         {
             await StartAsync(vmId, vm.Spec.Constraints, nodeId: null, waitForOwner: false, byOwner: false, ct);
@@ -278,10 +294,66 @@ public sealed class VmMover : BackgroundService
         }
         catch (MoveRefusedException ex)
         {
+            _fittedNowhereAt[vmId] = DateTime.UtcNow;
             var message = $"This VM's node no longer keeps to its rules ({vm.NonComplianceReason}), and it can't be moved yet: {ex.Message}";
             if (vm.StatusMessage != message) await SaveAsync(vm, message, VmMessageLevel.Warning);
         }
     }
+
+    /// <summary>
+    /// The VM's node got new terms. Its owner has <see cref="MoveOptions.TermsGrace"/> to accept
+    /// them or to move the VM themselves. Then it is moved, but never for a higher price, and as
+    /// long as no node fits it keeps running where it is.
+    /// </summary>
+    private async Task WatchTermsAsync(string vmId, CancellationToken ct)
+    {
+        if (await _dataStore.GetVmAsync(vmId) is not { Move: null } vm) return;
+        if (!NodeTerms.MissingFor(vm, await _dataStore.GetNodeAsync(vm.NodeId)))
+        {
+            if (vm.MoveForTermsAt == null) return;
+            vm.MoveForTermsAt = null;
+            await SaveAsync(vm);
+            return;
+        }
+        if (vm.MoveForTermsAt is not { } due)
+        {
+            due = DateTime.UtcNow + _options.TermsGrace;
+            vm.MoveForTermsAt = due;
+            // For the log only: the VM's page shows the terms and the date itself.
+            vm.LogMessage($"The node this VM runs on has new terms. Accept them or migrate the VM by {due:d MMM yyyy HH:mm} UTC. " +
+                          "After that it is moved to another node.", VmMessageLevel.Warning, "move");
+            await SaveAsync(vm);
+            _logger.LogInformation("VM {VmId}: node {NodeId} has terms that its owner hasn't accepted; it is moved from {Due:u}", vmId, vm.NodeId, due);
+            return;
+        }
+        if (due > DateTime.UtcNow || vm.Status != VmStatus.Running || vm.ComplianceHold || TriedJustNow(vmId)) return;
+        try
+        {
+            await StartAsync(vmId, vm.Spec.Constraints, nodeId: null, waitForOwner: false, byOwner: false, ct, forNoMore: true);
+            _logger.LogInformation("VM {VmId} is moved, its owner hasn't accepted the terms of node {NodeId}", vmId, vm.NodeId);
+        }
+        catch (MoveRefusedException ex)
+        {
+            _fittedNowhereAt[vmId] = DateTime.UtcNow;
+            var message = $"The terms of this VM's node are not accepted, and it can't be moved yet: {ex.Message}";
+            if (vm.Messages.Any(m => m.Text == message)) return;
+            vm.LogMessage(message, VmMessageLevel.Warning, "move");
+            await SaveAsync(vm);
+        }
+    }
+
+    private bool TriedJustNow(string vmId)
+    {
+        if (!_fittedNowhereAt.TryGetValue(vmId, out var at)) return false;
+        if (DateTime.UtcNow - at < _options.RetryInterval) return true;
+        _fittedNowhereAt.Remove(vmId);
+        return false;
+    }
+
+    /// <summary>The time to accept the terms of its node is over.</summary>
+    private async Task<bool> MustLeaveAsync(VirtualMachine vm) =>
+        vm.MoveForTermsAt <= DateTime.UtcNow &&
+        await _dataStore.GetNodeAsync(vm.Move!.SourceNodeId) is { Terms: { } terms } && !terms.AcceptedBy(vm.Spec.AcceptedTerms);
 
     private async Task AdvanceAsync(string vmId, CancellationToken ct)
     {
@@ -331,7 +403,7 @@ public sealed class VmMover : BackgroundService
         {
             case VmMoveStep.Copying or VmMoveStep.Ready when vm.Status == VmStatus.Running:
                 if (!await IsCopiedAsync(vm, target, ct)) return;
-                if (move.WaitForOwner)
+                if (move.WaitForOwner && !await MustLeaveAsync(vm))
                 {
                     if (move.Step != VmMoveStep.Ready)
                         await StepAsync(vm, VmMoveStep.Ready, "The new node has a copy. The VM moves when you switch it over.");
@@ -451,6 +523,8 @@ public sealed class VmMover : BackgroundService
     {
         _seen.Remove(vm.Id);
         vm.Move = null;
+        // The VM may have been off for a move that failed. That isn't done to it again and again.
+        if (vm.MoveForTermsAt <= DateTime.UtcNow) vm.MoveForTermsAt = DateTime.UtcNow + _options.TermsGrace;
         if (vm.LazysyncStatus == LazysyncStatus.Migrating)
             vm.LazysyncStatus = vm.Spec.ReplicationFactor > 0 ? LazysyncStatus.Replicating : LazysyncStatus.Pending;
         await SaveAsync(vm, message, level);

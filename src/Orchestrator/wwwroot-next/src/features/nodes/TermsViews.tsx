@@ -116,8 +116,13 @@ export function NodeTermsForm({ api, node }: { api: Api; node: OrchNode }) {
         <input type="url" value={link} placeholder="https://" onChange={(e) => change(() => setLink(e.target.value))} />
       </label>
       <p style={{ margin: 0, color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>
-        New terms count for new VMs. Customers who are already here are asked to accept them.
+        Customers who are already here have 24 hours to accept new terms. After that, their VM is moved as soon as another node fits.
       </p>
+      {!!node.vmsWithoutTerms && (
+        <p role="status" style={{ margin: 0, color: "var(--warning)", fontSize: "var(--text-sm)" }}>
+          {node.vmsWithoutTerms === 1 ? "1 VM is" : `${node.vmsWithoutTerms} VMs are`} still here without having accepted these terms.
+        </p>
+      )}
       {save.error && <p role="alert" style={{ margin: 0, color: "var(--danger)", fontSize: "var(--text-sm)" }}>{save.error.message}</p>}
       <div style={{ display: "flex", alignItems: "center", gap: "var(--space-3)" }}>
         <button type="button" className="btn-primary" disabled={save.isPending}

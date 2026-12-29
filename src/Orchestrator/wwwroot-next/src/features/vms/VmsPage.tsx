@@ -54,6 +54,9 @@ function VmName({ vm }: { vm: VmSummary }) {
       {vm.move && (
         <span style={{ marginLeft: 8, fontSize: "var(--text-xs)", color: "var(--warning)" }}>migrating to {vm.move.targetNodeName}</span>
       )}
+      {vm.moveForTermsAt && !vm.move && (
+        <span style={{ marginLeft: 8, fontSize: "var(--text-xs)", color: "var(--warning)" }}>its node has new terms</span>
+      )}
       {stops && (
         <span style={{ marginLeft: 8, fontSize: "var(--text-xs)", color: "var(--warning)" }}>
           credit ran out, stopping since {stops}

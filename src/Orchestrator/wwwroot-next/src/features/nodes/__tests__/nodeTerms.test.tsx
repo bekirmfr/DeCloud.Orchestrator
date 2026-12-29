@@ -3,7 +3,9 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import { MoreNodesWithTerms, NodeTermsForm } from "../TermsViews";
+import { NewTermsOfNode } from "../../vms/VmTerms";
 import { acceptAll, isAccepted, NOTHING_ACCEPTED, termsToAccept, type NodeTerms } from "../nodeTerms";
 
 const mining: NodeTerms = { forbidden: ["crypto-mining"], conditionsUrl: null };
@@ -69,5 +71,17 @@ describe("terms of nodes", () => {
     expect(api).toHaveBeenCalledWith("/api/nodes/n1/terms",
       { method: "PUT", body: JSON.stringify({ forbidden: ["crypto-mining"], conditionsUrl: null }) });
     expect(host.textContent).toContain("Saved");
+  });
+
+  it("tell the owner of a VM until when they can accept new ones, and what happens then", async () => {
+    const show = (moveAt: number) => act(async () => root.render(
+      <QueryClientProvider client={new QueryClient()}><MemoryRouter>
+        <NewTermsOfNode api={vi.fn() as never} vmId="v1" terms={mining} moveAt={new Date(moveAt).toISOString()} canMove />
+      </MemoryRouter></QueryClientProvider>));
+    await show(Date.now() + 3_600_000);
+    expect(host.textContent).toContain("After that we move it for you");
+    await show(Date.now() - 1000);
+    expect(host.textContent).toContain("The time to accept them is over");
+    expect(host.textContent).toContain("I accept");
   });
 });

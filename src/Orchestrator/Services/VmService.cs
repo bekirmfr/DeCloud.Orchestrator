@@ -616,7 +616,8 @@ public class VmService : IVmService
                 UnpaidStopAt: v.BillingInfo?.UnpaidStopAt,
                 IsRecovering: v.IsRecovering,
                 Move: v.Move,
-                IsRestarting: v.IsRestarting
+                IsRestarting: v.IsRestarting,
+                MoveForTermsAt: v.MoveForTermsAt
             );
         });
 
