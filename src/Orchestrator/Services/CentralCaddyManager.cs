@@ -505,7 +505,25 @@ public class CentralCaddyManager : ICentralCaddyManager
                             output = "file",
                             filename = "/var/log/caddy/central-ingress.log"
                         },
-                        encoder = new { format = "json" }
+                        // A failed request is logged with its address. These two let their
+                        // bearer into a terminal, files or the image of a VM.
+                        encoder = new
+                        {
+                            format = "filter",
+                            wrap = new { format = "json" },
+                            fields = new Dictionary<string, object>
+                            {
+                                ["request>uri"] = new
+                                {
+                                    filter = "query",
+                                    actions = new[]
+                                    {
+                                        new { type = "delete", parameter = "token" },
+                                        new { type = "delete", parameter = VmExportLinks.Parameter },
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             },
