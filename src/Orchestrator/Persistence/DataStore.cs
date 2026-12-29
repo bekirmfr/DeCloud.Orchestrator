@@ -89,6 +89,9 @@ public class DataStore
     private IMongoCollection<MarketplaceReview>? ReviewsCollection =>
         _database?.GetCollection<MarketplaceReview>("marketplaceReviews");
 
+    private IMongoCollection<Solution>? SolutionsCollection =>
+        _database?.GetCollection<Solution>("solutions");
+
     public DataStore(
         IMongoDatabase? database,
         ILogger<DataStore> logger)
@@ -238,6 +241,13 @@ public class DataStore
                 new CreateIndexModel<TemplateVersion>(
                     Builders<TemplateVersion>.IndexKeys.Ascending(v => v.TemplateId).Descending(v => v.Number),
                     new CreateIndexOptions { Name = "idx_template_number" })
+            ]).Wait();
+
+            TryCreateIndexesAsync(SolutionsCollection!, "solutions",
+            [
+                new CreateIndexModel<Solution>(
+                    Builders<Solution>.IndexKeys.Ascending(s => s.OwnerId),
+                    new CreateIndexOptions { Name = "idx_owner" })
             ]).Wait();
 
             // Template indexes
@@ -695,6 +705,33 @@ public class DataStore
             .Find(vm => vm.OwnerId == ownerId && vm.Status == statusFilter)
             .ToListAsync();
     }
+
+    // Solutions are always read from the database: nothing needs them often.
+
+    public async Task<List<Solution>> GetSolutionsAsync(string ownerId) =>
+        _useMongoDB
+            ? await SolutionsCollection!.Find(s => s.OwnerId == ownerId).SortBy(s => s.CreatedAt).ToListAsync()
+            : [];
+
+    public async Task<Solution?> GetSolutionAsync(string id, string ownerId) =>
+        _useMongoDB
+            ? await SolutionsCollection!.Find(s => s.Id == id && s.OwnerId == ownerId).FirstOrDefaultAsync()
+            : null;
+
+    public Task AddSolutionAsync(Solution solution) => SolutionsCollection!.InsertOneAsync(solution);
+
+    /// <summary>Saves it as the next revision. False if it was changed meanwhile, or is gone.</summary>
+    public async Task<bool> ReplaceSolutionAsync(Solution solution)
+    {
+        var seen = solution.Revision++;
+        solution.UpdatedAt = DateTime.UtcNow;
+        var result = await SolutionsCollection!.ReplaceOneAsync(
+            s => s.Id == solution.Id && s.OwnerId == solution.OwnerId && s.Revision == seen, solution);
+        return result.MatchedCount == 1;
+    }
+
+    public async Task<bool> DeleteSolutionAsync(string id, string ownerId) =>
+        _useMongoDB && (await SolutionsCollection!.DeleteOneAsync(s => s.Id == id && s.OwnerId == ownerId)).DeletedCount == 1;
 
     /// <summary>What statistics call a VM. Deleted VMs included.</summary>
     public sealed record VmLabel(string Name, string? TemplateId, string? TemplateName);
@@ -1972,6 +2009,13 @@ public class DataStore
                 .SortByDescending(v => v.Number).FirstOrDefaultAsync()
             : null;
 
+    public async Task<TemplateVersion?> GetTemplateVersionAsync(string templateId, int number)
+    {
+        if (!_useMongoDB) return null;
+        var id = $"{templateId}:{number}";
+        return await TemplateVersionsCollection!.Find(v => v.Id == id).FirstOrDefaultAsync();
+    }
+
     /// <summary>All published versions, the newest first.</summary>
     public async Task<List<TemplateVersionSummary>> GetTemplateVersionsAsync(string templateId) =>
         _useMongoDB
@@ -2001,8 +2045,7 @@ public class DataStore
         if (string.IsNullOrEmpty(vm.TemplateId)) return null;
         if (vm.TemplateVersionNumber == 0 || !_useMongoDB) return await GetTemplateByIdAsync(vm.TemplateId);
 
-        var id = $"{vm.TemplateId}:{vm.TemplateVersionNumber}";
-        return (await TemplateVersionsCollection!.Find(v => v.Id == id).FirstOrDefaultAsync())?.Template;
+        return (await GetTemplateVersionAsync(vm.TemplateId, vm.TemplateVersionNumber))?.Template;
     }
 
     /// <summary>Copies of what was published before versions were kept.</summary>

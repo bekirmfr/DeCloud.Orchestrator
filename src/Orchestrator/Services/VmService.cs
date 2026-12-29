@@ -83,31 +83,6 @@ public class VmService : IVmService
         var isSystemVm = request.Role is VmRole.Relay or VmRole.Dht or VmRole.BlockStore;
 
         // ════════════════════════════════════════════════════════════════════════
-        // Validate scheduling constraints (Phase B). Reject malformed constraints
-        // before any resource is allocated. ValidateSet walks the list and
-        // returns the first error prefixed with the constraint's index, e.g.:
-        //   "Constraint #2: Unknown target 'node.foobar'"
-        // See docs/SCHEDULING.md §7 for the constraint vocabulary.
-        // ════════════════════════════════════════════════════════════════════════
-        if (request.Spec.Constraints is { Count: > 0 })
-        {
-            var constraintError = _constraintEvaluator.ValidateSet(request.Spec.Constraints);
-            if (constraintError is not null)
-            {
-                _logger.LogWarning(
-                    "VM creation rejected for user {UserId}: {Error}",
-                    userId, constraintError);
-                return new CreateVmResponse(string.Empty, VmStatus.Pending,
-                    $"Invalid constraint: {constraintError}", "INVALID_CONSTRAINT");
-            }
-            // Unwrap JsonElement values (from JSON deserialization) into native
-            // C# types. MongoDB's ObjectSerializer cannot serialize JsonElement
-            // directly. Must run after ValidateSet (which reads Value) and before
-            // any SaveVmAsync call.
-            foreach (var c in request.Spec.Constraints) c.NormalizeValue();
-        }
-
-        // ════════════════════════════════════════════════════════════════════════
         // VM Name Pipeline: sanitize → validate → unique suffix → uniqueness check
         // System VMs (relay, DHT) pass through as-is (names are code-generated)
         // ════════════════════════════════════════════════════════════════════════
@@ -147,121 +122,14 @@ public class VmService : IVmService
                 "TOS_NOT_ACCEPTED");
         }
 
-        request.Spec.AcceptedTerms = AcceptedTerms.Add(null, request.Spec.AcceptedTerms);
+        var (prepared, template, templateVersionNumber, unprepared) = await PrepareAsync(
+            userId, request with { Name = canonicalName });
+        if (unprepared != null) return unprepared;
+        request = prepared;
+        var replicationFactor = request.Spec.ReplicationFactor;
 
         // Generate memorable password
         var password = isSystemVm ? null : GenerateMemorablePassword();
-
-        // Validate and apply replication factor.
-        // System VMs are always ephemeral (factor=0): they redeploy from cloud-init,
-        // not from disk state. Tenant VMs default to 3, validated to allowed tiers.
-        var replicationFactor = isSystemVm
-            ? 0
-            : request.Spec.ReplicationFactor switch
-            {
-                0 or 1 or 3 or 5 => request.Spec.ReplicationFactor,
-                _ => 3 // Clamp unsupported values to default
-            };
-        request.Spec.ReplicationFactor = replicationFactor;
-
-        // ════════════════════════════════════════════════════════════════════════
-        // Default base image for tenant VMs
-        // ════════════════════════════════════════════════════════════════════════
-        // The OS is a user CHOICE WITH A DEFAULT. OS-agnostic templates leave
-        // RecommendedSpec.ImageId empty on purpose; templates whose cloud-init is
-        // OS-specific pin it themselves. Until now that default lived only inside
-        // the legacy create-VM form (and template-detail.js hardcoded
-        // "ubuntu-22.04"), so a deploy from any other client — API, CLI, the new
-        // app — sent an empty ImageId. BaseImageUrlResolver then had nothing to
-        // resolve, and the node correctly rejected the payload as
-        // "missing BaseImageUrl on a fresh deploy".
-        //
-        // ubuntu-22.04 is the default because it is the only registry image with a
-        // PINNED SHA256 — so the path most VMs take is the content-verified one.
-        // Before moving the default to ubuntu-24.04 (longer support runway), pin
-        // its hash in the image registry first, or the default silently drops to
-        // permissive download-and-record mode.
-        //
-        // Scoped to tenant VMs deliberately: system VMs (Relay/DHT/BlockStore) are
-        // debian-12 based and set their own image. Silently handing one an Ubuntu
-        // base would be worse than the loud empty-value failure it replaces — the
-        // node's guard stays the backstop there.
-        if (!isSystemVm && string.IsNullOrWhiteSpace(request.Spec.ImageId))
-        {
-            request.Spec.ImageId =
-                _configuration["PlatformDefaults:DefaultImageId"] ?? "ubuntu-22.04";
-
-            _logger.LogDebug(
-                "VM {Name}: no ImageId specified — applying platform default {ImageId}",
-                canonicalName, request.Spec.ImageId);
-        }
-
-        // ════════════════════════════════════════════════════════════════════════
-        // P2.2 — Default TemplateId to platform-general for tenant General VMs
-        // ════════════════════════════════════════════════════════════════════════
-        // Per UNIFIED_CLOUDINIT_PIPELINE.md §5 Phase 2.2: every General tenant VM
-        // goes through the platform-general template (seeded by P2.1). The cloud-
-        // init processing block below detects request.TemplateId and routes to the
-        // "Phase 1: Template-based" branch — this default fills in TemplateId for
-        // requests that arrived without one.
-        //
-        // Custom cloud-init still takes priority — users explicitly bringing their
-        // own cloud-init bypass the template. System VMs are unaffected (handled
-        // by the obligation pipeline, not by VmService.CreateVmAsync).
-        //
-        // On seeder failure (platform-general not in MongoDB), log a warning and
-        // fall through to the legacy "no template" path on the node-agent. This is
-        // deliberate conservatism for Phase 2 — a transient seed failure shouldn't
-        // break tenant deploys. Phase 4 cleanup removes the legacy path entirely.
-        if (!isSystemVm
-            && request.Role == VmRole.General
-            && string.IsNullOrEmpty(request.TemplateId)
-            && string.IsNullOrEmpty(request.CustomCloudInit))
-        {
-            var general = await _templateService.GetTemplateBySlugAsync("platform-general");
-            if (general is not null)
-            {
-                request = request with { TemplateId = general.Id };
-                _logger.LogDebug(
-                    "VM {Name}: defaulted to platform-general template (id={TemplateId})",
-                    canonicalName, general.Id);
-            }
-            else
-            {
-                _logger.LogWarning(
-                    "VM {Name}: no TemplateId or CustomCloudInit provided and platform-general " +
-                    "not found in MongoDB (seeder may have failed or not run yet) — falling " +
-                    "through to legacy node-side cloud-init path.",
-                    canonicalName);
-            }
-        }
-
-        // The template as it was last published, with its number. An author trying out a draft
-        // gets the draft itself.
-        VmTemplate? template = null;
-        var templateVersionNumber = 0;
-        if (!string.IsNullOrEmpty(request.TemplateId) && string.IsNullOrEmpty(request.CustomCloudInit))
-        {
-            template = await _templateService.GetTemplateByIdAsync(request.TemplateId);
-            var refusal = template == null ? "Template not found." : template.WhyNotDeployable(userId);
-            if (!isSystemVm && refusal != null)
-                return new CreateVmResponse(string.Empty, VmStatus.Pending, refusal, "TEMPLATE_UNAVAILABLE");
-
-            if (template?.Status == TemplateStatus.Published &&
-                await _dataStore.GetNewestTemplateVersionAsync(template.Id) is { } newest)
-            {
-                template = newest.Template;
-                templateVersionNumber = newest.Number;
-            }
-
-            // What the author asks for holds whichever way the VM is created.
-            if (!isSystemVm && template != null)
-            {
-                if (template.WhyTooSmall(request.Spec) is { } tooSmall)
-                    return new CreateVmResponse(string.Empty, VmStatus.Pending, tooSmall, "BELOW_TEMPLATE_MINIMUM");
-                request.Spec.Constraints = template.WithFixedRules(request.Spec.Constraints);
-            }
-        }
 
         var vm = new VirtualMachine
         {
@@ -366,24 +234,6 @@ public class VmService : IVmService
                     }
                 }
 
-                // Set container image from template (for GPU container deployment)
-                if (!string.IsNullOrEmpty(template.ContainerImage))
-                {
-                    vm.Spec.ContainerImage = template.ContainerImage;
-                }
-
-                // ── GPU mode propagation ─────────────────────────────────────
-                // If the request didn't explicitly set a GpuMode, inherit from
-                // the template so the scheduler picks a GPU-capable node and the
-                // node agent receives the correct gpuMode in the CreateVm payload.
-                if (vm.Spec.GpuMode == GpuMode.None && template.DefaultGpuMode != GpuMode.None)
-                {
-                    vm.Spec.GpuMode = template.DefaultGpuMode;
-                    _logger.LogInformation(
-                        "VM {VmId} inherited GpuMode={GpuMode} from template {TemplateName}",
-                        vm.Id, template.DefaultGpuMode, template.Name);
-                }
-
                 if (!string.IsNullOrEmpty(template.DefaultUsername))
                     vm.Spec.SshUsername = template.DefaultUsername;
 
@@ -481,6 +331,187 @@ public class VmService : IVmService
             "VM created and queued for scheduling",
             Error: null,
             Password: password);
+    }
+
+    /// <inheritdoc />
+    public async Task<PreparedVm> PrepareAsync(string userId, CreateVmRequest request)
+    {
+        var isSystemVm = request.Role is VmRole.Relay or VmRole.Dht or VmRole.BlockStore;
+        PreparedVm Refuse(string message, string code) =>
+            new(request, null, 0, new CreateVmResponse(string.Empty, VmStatus.Pending, message, code));
+
+        if (!isSystemVm && (request.Spec.VirtualCpuCores < 1 || request.Spec.MemoryBytes < 1 ||
+                            request.Spec.DiskBytes < 1 || request.Spec.GpuVramBytes < 0))
+            return Refuse("A VM needs at least 1 CPU core, and some memory and disk.", "INVALID_SIZE");
+
+        // ════════════════════════════════════════════════════════════════════════
+        // Validate scheduling constraints (Phase B). Reject malformed constraints
+        // before any resource is allocated. ValidateSet walks the list and
+        // returns the first error prefixed with the constraint's index, e.g.:
+        //   "Constraint #2: Unknown target 'node.foobar'"
+        // See docs/SCHEDULING.md §7 for the constraint vocabulary.
+        // ════════════════════════════════════════════════════════════════════════
+        if (request.Spec.Constraints is { Count: > 0 })
+        {
+            var constraintError = _constraintEvaluator.ValidateSet(request.Spec.Constraints);
+            if (constraintError is not null)
+            {
+                _logger.LogWarning(
+                    "VM rejected for user {UserId}: {Error}",
+                    userId, constraintError);
+                return Refuse($"Invalid constraint: {constraintError}", "INVALID_CONSTRAINT");
+            }
+            // Unwrap JsonElement values (from JSON deserialization) into native
+            // C# types. MongoDB's ObjectSerializer cannot serialize JsonElement
+            // directly. Must run after ValidateSet (which reads Value) and before
+            // any SaveVmAsync call.
+            foreach (var c in request.Spec.Constraints) c.NormalizeValue();
+        }
+
+        request.Spec.AcceptedTerms = AcceptedTerms.Add(null, request.Spec.AcceptedTerms);
+
+        // Validate and apply replication factor.
+        // System VMs are always ephemeral (factor=0): they redeploy from cloud-init,
+        // not from disk state. Tenant VMs default to 3, validated to allowed tiers.
+        var replicationFactor = isSystemVm
+            ? 0
+            : request.Spec.ReplicationFactor switch
+            {
+                0 or 1 or 3 or 5 => request.Spec.ReplicationFactor,
+                _ => 3 // Clamp unsupported values to default
+            };
+        request.Spec.ReplicationFactor = replicationFactor;
+
+        // ════════════════════════════════════════════════════════════════════════
+        // Default base image for tenant VMs
+        // ════════════════════════════════════════════════════════════════════════
+        // The OS is a user CHOICE WITH A DEFAULT. OS-agnostic templates leave
+        // RecommendedSpec.ImageId empty on purpose; templates whose cloud-init is
+        // OS-specific pin it themselves. Until now that default lived only inside
+        // the legacy create-VM form (and template-detail.js hardcoded
+        // "ubuntu-22.04"), so a deploy from any other client — API, CLI, the new
+        // app — sent an empty ImageId. BaseImageUrlResolver then had nothing to
+        // resolve, and the node correctly rejected the payload as
+        // "missing BaseImageUrl on a fresh deploy".
+        //
+        // ubuntu-22.04 is the default because it is the only registry image with a
+        // PINNED SHA256 — so the path most VMs take is the content-verified one.
+        // Before moving the default to ubuntu-24.04 (longer support runway), pin
+        // its hash in the image registry first, or the default silently drops to
+        // permissive download-and-record mode.
+        //
+        // Scoped to tenant VMs deliberately: system VMs (Relay/DHT/BlockStore) are
+        // debian-12 based and set their own image. Silently handing one an Ubuntu
+        // base would be worse than the loud empty-value failure it replaces — the
+        // node's guard stays the backstop there.
+        if (!isSystemVm && string.IsNullOrWhiteSpace(request.Spec.ImageId))
+        {
+            request.Spec.ImageId =
+                _configuration["PlatformDefaults:DefaultImageId"] ?? "ubuntu-22.04";
+
+            _logger.LogDebug(
+                "VM {Name}: no ImageId specified — applying platform default {ImageId}",
+                request.Name, request.Spec.ImageId);
+        }
+
+        // ════════════════════════════════════════════════════════════════════════
+        // P2.2 — Default TemplateId to platform-general for tenant General VMs
+        // ════════════════════════════════════════════════════════════════════════
+        // Per UNIFIED_CLOUDINIT_PIPELINE.md §5 Phase 2.2: every General tenant VM
+        // goes through the platform-general template (seeded by P2.1). The cloud-
+        // init processing block below detects request.TemplateId and routes to the
+        // "Phase 1: Template-based" branch — this default fills in TemplateId for
+        // requests that arrived without one.
+        //
+        // Custom cloud-init still takes priority — users explicitly bringing their
+        // own cloud-init bypass the template. System VMs are unaffected (handled
+        // by the obligation pipeline, not by VmService.CreateVmAsync).
+        //
+        // On seeder failure (platform-general not in MongoDB), log a warning and
+        // fall through to the legacy "no template" path on the node-agent. This is
+        // deliberate conservatism for Phase 2 — a transient seed failure shouldn't
+        // break tenant deploys. Phase 4 cleanup removes the legacy path entirely.
+        if (!isSystemVm
+            && request.Role == VmRole.General
+            && string.IsNullOrEmpty(request.TemplateId)
+            && string.IsNullOrEmpty(request.CustomCloudInit))
+        {
+            var general = await _templateService.GetTemplateBySlugAsync("platform-general");
+            if (general is not null)
+            {
+                request = request with { TemplateId = general.Id };
+                _logger.LogDebug(
+                    "VM {Name}: defaulted to platform-general template (id={TemplateId})",
+                    request.Name, general.Id);
+            }
+            else
+            {
+                _logger.LogWarning(
+                    "VM {Name}: no TemplateId or CustomCloudInit provided and platform-general " +
+                    "not found in MongoDB (seeder may have failed or not run yet) — falling " +
+                    "through to legacy node-side cloud-init path.",
+                    request.Name);
+            }
+        }
+
+        // The template as it was last published, or the version asked for, with its number. An
+        // author trying out a draft gets the draft itself.
+        VmTemplate? template = null;
+        var templateVersionNumber = 0;
+        if (!string.IsNullOrEmpty(request.TemplateId) && string.IsNullOrEmpty(request.CustomCloudInit))
+        {
+            template = await _templateService.GetTemplateByIdAsync(request.TemplateId);
+            var refusal = template == null ? "Template not found." : template.WhyNotDeployable(userId);
+            if (!isSystemVm && refusal != null) return Refuse(refusal, "TEMPLATE_UNAVAILABLE");
+
+            if (request.TemplateVersion is { } number)
+            {
+                if (await _dataStore.GetTemplateVersionAsync(request.TemplateId, number) is not { } asked)
+                    return Refuse($"This template has no version {number}.", "TEMPLATE_UNAVAILABLE");
+                template = asked.Template;
+                templateVersionNumber = asked.Number;
+            }
+            else if (template?.Status == TemplateStatus.Published &&
+                await _dataStore.GetNewestTemplateVersionAsync(template.Id) is { } newest)
+            {
+                template = newest.Template;
+                templateVersionNumber = newest.Number;
+            }
+
+            // What the author asks for holds whichever way the VM is created.
+            if (!isSystemVm && template != null)
+            {
+                if (template.WhyTooSmall(request.Spec) is { } tooSmall)
+                    return Refuse(tooSmall, "BELOW_TEMPLATE_MINIMUM");
+                request.Spec.Constraints = template.WithFixedRules(request.Spec.Constraints);
+            }
+        }
+
+        if (template != null)
+        {
+            // Set container image from template (for GPU container deployment)
+            if (!string.IsNullOrEmpty(template.ContainerImage))
+            {
+                request.Spec.ContainerImage = template.ContainerImage;
+            }
+
+            // ── GPU mode propagation ─────────────────────────────────────
+            // If the request didn't explicitly set a GpuMode, inherit from
+            // the template so the scheduler picks a GPU-capable node and the
+            // node agent receives the correct gpuMode in the CreateVm payload.
+            if (request.Spec.GpuMode == GpuMode.None && template.DefaultGpuMode != GpuMode.None)
+            {
+                request.Spec.GpuMode = template.DefaultGpuMode;
+                _logger.LogInformation(
+                    "VM {Name} inherited GpuMode={GpuMode} from template {TemplateName}",
+                    request.Name, template.DefaultGpuMode, template.Name);
+            }
+        }
+
+        if (!isSystemVm)
+            request.Spec.ComputePointCost = (await _configService.GetConfigAsync()).PointsFor(request.Spec);
+
+        return new PreparedVm(request, template, templateVersionNumber, null);
     }
 
     public async Task<bool> SecurePasswordAsync(string vmId, string userId, string encryptedPassword)

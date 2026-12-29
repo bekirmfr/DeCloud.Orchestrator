@@ -606,6 +606,20 @@ The page "Size and placement" (`/vms/:id/migrate`, `VmMigrationController`) take
 
 ---
 
+### Solutions: Several VMs Together
+
+A solution (`/api/solutions`, `SolutionService`) is a named list of VMs of one owner, running or still to be made, with rules between them: same node, different nodes, same country, same region.
+
+- `POST /api/solutions/check` is the dry run: where every VM would go now, price per hour, one-time template fees, whether the credit lasts for all of them, and for each VM that has no place what stands in the way. It holds and starts nothing.
+- A solution shows a defect when a VM is deleted, stopped or failed, or when a rule doesn't hold any more. Nothing is moved without its owner.
+- A template in a solution is pinned to the version it was added with.
+- Deleting a solution leaves its VMs alone.
+- Setting up a design with one call, and pages for it, are not built yet.
+
+How VMs are placed together: `docs/SCHEDULING.md`, Path E.
+
+---
+
 ### VM Attestation
 
 Each VM runs an attestation agent (`/usr/local/bin/decloud-agent`) exposing a challenge/response endpoint at port 9999. The orchestrator verifies VM identity before issuing certificates. Agent is deployed via cloud-init with `NoNewPrivileges`, `ProtectSystem=strict`, `PrivateTmp` hardening.

@@ -154,10 +154,12 @@ public class VmSchedulingService : IVmSchedulingService
     /// <summary>
     /// Score a node for VM placement with all filters and scoring
     /// </summary>
+    /// <param name="alongside">What other VMs, not placed yet, are to take on this node.</param>
     private async Task<ScoredNode> ScoreNodeForVmAsync(
             Node node,
             VmSpec spec,
-            CancellationToken ct = default)
+            CancellationToken ct = default,
+            VmSpec? alongside = null)
     {
         try
         {
@@ -169,12 +171,12 @@ public class VmSchedulingService : IVmSchedulingService
             // STEP 1: CAN THE NODE HOST IT? (filters and capacity)
             // =====================================================
 
-            var (rejectionReason, availability) = await CheckNodeForVmAsync(node, spec, config, ct);
+            var (rejectionReason, availability) = await CheckNodeForVmAsync(node, spec, config, ct, alongside);
             scored.Availability = availability;
 
             if (rejectionReason != null)
             {
-                _logger.LogInformation("Node {NodeId} rejected: {Reason}", node.Id, rejectionReason);
+                _logger.LogDebug("Node {NodeId} rejected: {Reason}", node.Id, rejectionReason);
                 scored.RejectionReason = rejectionReason;
                 scored.TotalScore = 0;
                 return scored;
@@ -210,6 +212,13 @@ public class VmSchedulingService : IVmSchedulingService
         var config = await _configService.GetConfigAsync(ct);
         return (await CheckNodeForVmAsync(node, spec, config, ct)).Rejection;
     }
+
+    /// <inheritdoc />
+    public async Task<JointPlacement> PlaceTogetherAsync(
+        IReadOnlyList<PlacementPart> parts, IReadOnlyList<SolutionRule> rules, CancellationToken ct = default) =>
+        await new JointPlacementSearch(
+            parts, rules, await _dataStore.GetAllNodesAsync(NodeStatus.Online),
+            (node, spec, alongside) => ScoreNodeForVmAsync(node, spec, ct, alongside)).RunAsync(ct);
 
     /// <inheritdoc />
     public async Task<(Node? Node, string? Rejection)> ReserveNodeForVmAsync(
@@ -284,17 +293,21 @@ public class VmSchedulingService : IVmSchedulingService
             Node node,
             VmSpec spec,
             SchedulingConfig config,
-            CancellationToken ct)
+            CancellationToken ct,
+            VmSpec? alongside = null)
     {
         if (!config.Tiers.TryGetValue(spec.QualityTier, out var tierConfig))
             return ($"No tier configuration found for tier {spec.QualityTier}", null);
 
-        var rejection = await ApplyHardFiltersAsync(node, spec, tierConfig, config, ct);
+        var rejection = await ApplyHardFiltersAsync(node, spec, tierConfig, config, alongside, ct);
         if (rejection != null)
             return (rejection, null);
 
         var availability = await CalculateResourceAvailabilityAsync(node, spec.QualityTier, ct);
         availability.RequiredComputePoints = spec.ComputePointCost;
+        availability.AllocatedComputePoints += alongside?.ComputePointCost ?? 0;
+        availability.AllocatedMemoryBytes += alongside?.MemoryBytes ?? 0;
+        availability.AllocatedStorageBytes += alongside?.DiskBytes ?? 0;
 
         if (!availability.CanFit(spec))
         {
@@ -339,6 +352,7 @@ public class VmSchedulingService : IVmSchedulingService
             VmSpec spec,
             TierConfiguration tierConfig,
             SchedulingConfig config,
+            VmSpec? alongside,
             CancellationToken ct = default)
     {
         // =====================================================
@@ -405,7 +419,8 @@ public class VmSchedulingService : IVmSchedulingService
                     .Where(g => g.IsAvailableForProxiedSharing)
                     .Sum(g => g.MemoryBytes);
             var committedVram = node.UsedResources.GpuVramBytes
-                              + node.ReservedResources.GpuVramBytes;
+                              + node.ReservedResources.GpuVramBytes
+                              + (alongside?.GpuVramBytes ?? 0);
             var availableVram = totalProxiedVram - committedVram;
 
             if (availableVram < spec.GpuVramBytes.Value)
@@ -432,7 +447,7 @@ public class VmSchedulingService : IVmSchedulingService
         if (node.LatestMetrics?.HostFreeMemoryBytes is not { } hostFreeMemory)
             return "Node does not report its free memory (update the node)";
 
-        var neededMemory = spec.MemoryBytes + config.Limits.MinFreeMemoryMb * 1024 * 1024;
+        var neededMemory = spec.MemoryBytes + (alongside?.MemoryBytes ?? 0) + config.Limits.MinFreeMemoryMb * 1024 * 1024;
         if (hostFreeMemory < neededMemory)
             return FormattableString.Invariant(
                 $"Not enough free memory on the node ({hostFreeMemory / (1024.0 * 1024 * 1024):F1} GB free, {neededMemory / (1024.0 * 1024 * 1024):F1} GB needed)");
