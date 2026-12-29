@@ -594,6 +594,7 @@ public class MarketplaceController : ControllerBase
 
             // Only the customer accepts terms, never a template's author in its spec.
             vmRequest.Spec.AcceptedTerms = request.AcceptedTerms;
+            vmRequest.Spec.SshKeyOnly = request.SshKeyOnly;
 
             if (!string.IsNullOrEmpty(request.NodeId))
             {
@@ -1393,6 +1394,9 @@ public class DeployTemplateRequest
 
     /// <summary>Beside the spec, because a deploy with the recommended settings sends none.</summary>
     public AcceptedTerms? AcceptedTerms { get; set; }
+
+    /// <summary>Over SSH only keys log in. Beside the spec for the same reason.</summary>
+    public bool SshKeyOnly { get; set; }
 }
 
 /// <summary>

@@ -1,4 +1,5 @@
 using DeCloud.Orchestrator.Interfaces.CloudInit;
+using DeCloud.Orchestrator.Services.CloudInit;
 using DeCloud.Shared.Enums;
 using DeCloud.Shared.Json;
 using DeCloud.Shared.Models;
@@ -285,6 +286,16 @@ public class VmService : IVmService
             {
                 _logger.LogWarning("Template {TemplateId} not found for VM creation", request.TemplateId);
             }
+        }
+
+        if (vm.Spec.SshKeyOnly)
+        {
+            if (string.IsNullOrWhiteSpace(vm.Spec.SshPublicKey) && user?.SshKeys.Any() != true)
+                return (null, new CreateVmResponse(string.Empty, VmStatus.Pending,
+                    "Add an SSH key to your profile first. Without one nobody could log in to this VM over SSH.", "SSH_KEY_REQUIRED"));
+            if (!SshKeyOnly.Fits(vm.Spec.CloudInitUserData))
+                return (null, new CreateVmResponse(string.Empty, VmStatus.Pending,
+                    "This template doesn't put your SSH keys into the VM, so \"SSH key only\" would lock you out.", "SSH_KEY_ONLY_UNAVAILABLE"));
         }
 
         // Its owner says what opens by itself: so for the web address as for the ports.
@@ -1256,6 +1267,9 @@ public class VmService : IVmService
                         Artifacts = new(),
                     },
                     ctx, CancellationToken.None, strictValidation: strict);
+
+                if (vm.Spec.SshKeyOnly)
+                    processedCloudinitUserData = SshKeyOnly.AddTo(processedCloudinitUserData);
             }
             catch (Exception ex)
             {

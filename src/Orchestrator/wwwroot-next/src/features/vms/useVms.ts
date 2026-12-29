@@ -23,6 +23,7 @@ export interface VmSpec {
   deploymentMode?: string | number; // DeploymentMode enum (1 = Container: no disk of its own)
   constraints?: Constraint[] | null;
   acceptedTerms?: AcceptedTerms | null; // extra terms of nodes that its owner accepted for it
+  sshKeyOnly?: boolean;                  // over SSH only keys log in, no password
 }
 
 export interface VmSummary {

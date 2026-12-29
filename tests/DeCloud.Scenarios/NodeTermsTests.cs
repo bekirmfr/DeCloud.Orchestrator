@@ -98,7 +98,11 @@ public sealed class NodeTermsTests
 
             // Accepting them, or the owner of the node taking them back, ends the countdown.
             await Tenant.ReadAsync(await api.PostAsJsonAsync($"/api/vms/{vmId}/accepted-terms", Accepting(["gambling"], [])), "accept");
-            await Stack.Eventually("no countdown after accepting", TimeSpan.FromSeconds(20), async () => await MoveAtAsync() == null);
+            // At once: the owner goes back to their list and must not find the old warning there.
+            var listed = (await Tenant.ReadAsync(await api.GetAsync("/api/vms?page=1&pageSize=20"), "list")).GetProperty("data").GetProperty("items")
+                .EnumerateArray().Single(v => v.GetProperty("id").GetString() == vmId);
+            Assert.False(listed.TryGetProperty("moveForTermsAt", out var left) && left.ValueKind != JsonValueKind.Null, "the list still has the countdown");
+            Assert.Null(await MoveAtAsync());
             Assert.Equal(0, await VmsWithoutTermsAsync(owners[0], nodes[0]));
             await SetTermsAsync(owners[0], nodes[0], new { forbidden = new[] { "torrents" } });
             await Stack.Eventually("the next countdown", TimeSpan.FromSeconds(20), async () => await MoveAtAsync() != null);

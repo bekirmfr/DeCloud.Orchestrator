@@ -10,7 +10,7 @@ const SSH_PORT = 22;
 const LONG_PASSWORDS_SINCE = Date.parse("2027-01-01");
 
 /** SSH from the owner's own terminal, straight to the VM's node: opens port 22 and gives the command. */
-export function SshAccess({ api, vmId, running, createdAt }: { api: Api; vmId: string; running: boolean; createdAt: string }) {
+export function SshAccess({ api, vmId, running, createdAt, keyOnly }: { api: Api; vmId: string; running: boolean; createdAt: string; keyOnly: boolean }) {
   const info = useDirectAccessInfo(api, vmId);
   const open = useQuickAddService(api, vmId);
   const close = useRemovePort(api, vmId);
@@ -31,13 +31,15 @@ export function SshAccess({ api, vmId, running, createdAt }: { api: Api; vmId: s
     <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "10px 0" }}>
       {info.isLoading ? <p style={small}>Loading…</p> : isOpen ? (
         <>
-          <p style={small}>{command ? "Run this in your own terminal and log in with your SSH key or the VM’s password:" : "SSH is open, but its address is not known yet. Try again in a minute."}</p>
+          <p style={small}>{command ? `Run this in your own terminal and log in with your SSH key${keyOnly ? "" : " or the VM’s password"}:` : "SSH is open, but its address is not known yet. Try again in a minute."}</p>
           {command && <code style={{ fontFamily: "var(--font-mono)", fontSize: 12.5, padding: "8px 10px", background: "var(--surface-2)", borderRadius: "var(--radius-sm)", overflowWrap: "anywhere" }}>
             {command}
           </code>}
           {command && hasNewerKey && (
             <p style={small}>
-              You added an SSH key after this VM was made. To put it in, run <code style={{ overflowWrap: "anywhere" }}>{command.replace("ssh ", "ssh-copy-id ")}</code>.
+              You added an SSH key after this VM was made. To put it in, {keyOnly
+                ? <>open the terminal on this page and add the key to <code>~/.ssh/authorized_keys</code></>
+                : <>run <code style={{ overflowWrap: "anywhere" }}>{command.replace("ssh ", "ssh-copy-id ")}</code></>}.
             </p>
           )}
           <div style={{ display: "flex", gap: 8 }}>
