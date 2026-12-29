@@ -57,13 +57,14 @@ public static class SimNodes
     /// As if one node were behind the other's relay, or no longer. There is no relay VM here, so the
     /// orchestrator gives the relay up after a few minutes of silence. Restarts the orchestrator.
     /// </summary>
-    public static Task PutBehindRelayAsync(Stack stack, string nodeId, string relayNodeId, bool behind) =>
+    public static Task PutBehindRelayAsync(Stack stack, string nodeId, string relayNodeId, bool behind, bool relayWorks = true) =>
         ChangeDatabaseAsync(stack, behind
             ? $$"""
                const node = db.nodes.findOne({_id: '{{nodeId}}'});
                const nat = typeof node.HardwareInventory.Network.NatType === 'string' ? 'Symmetric' : 5;
                db.nodes.updateOne({_id: '{{relayNodeId}}'}, {$set: {RelayInfo: {
-                 WireGuardPublicKey: 'there is no relay VM behind this key', TunnelIp: '10.20.250.250', RelaySubnet: 250, ConnectedNodeIds: ['{{nodeId}}'], CurrentLoad: 1} } }).modifiedCount
+                 WireGuardPublicKey: 'there is no relay VM behind this key', TunnelIp: '10.20.250.250', RelaySubnet: 250, ConnectedNodeIds: ['{{nodeId}}'], CurrentLoad: 1,
+                 Status: typeof nat === 'string' ? '{{(relayWorks ? "Active" : "Offline")}}' : {{(relayWorks ? 1 : 3)}} } } }).modifiedCount
                + db.nodes.updateOne({_id: '{{nodeId}}'}, {$set: {'HardwareInventory.Network.NatType': nat, CgnatInfo: {
                  AssignedRelayNodeId: '{{relayNodeId}}', TunnelIp: node.HardwareInventory.Network.PrivateIp} } }).modifiedCount
                """

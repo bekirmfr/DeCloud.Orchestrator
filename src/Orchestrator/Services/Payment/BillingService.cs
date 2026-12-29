@@ -235,8 +235,11 @@ public class BillingService : BackgroundService
         // Billing follows node liveness. If the host hasn't heartbeat recently,
         // we cannot confirm the VM is operating — pause until heartbeat returns.
         // Replaces the prior attestation-based pause/verified-runtime logic.
+        // A node behind CGNAT sends its heartbeat past the relay, so it can be fresh
+        // while nobody reaches the VM: without a working relay billing waits as well.
 
         const string PauseReasonStaleHeartbeat = "Node heartbeat stale";
+        const string PauseReasonNoRelay = "Node has no working relay";
         const string PauseReasonInsufficientBalance = "Insufficient balance";
         // Smallest amount worth billing.
         const decimal MinimumBillableCost = 0.0001m;
@@ -250,18 +253,20 @@ public class BillingService : BackgroundService
                 vm.Id, vm.NodeId);
             return;
         }
-        var heartbeatStale = heartbeatAge > stalenessThreshold;
+        var pauseReason = heartbeatAge > stalenessThreshold ? PauseReasonStaleHeartbeat
+            : await LacksRelayAsync(node) ? PauseReasonNoRelay
+            : null;
 
-        if (heartbeatStale && evt.Trigger != BillingTrigger.VmStop)
+        if (pauseReason != null && evt.Trigger != BillingTrigger.VmStop)
         {
             if (!vm.BillingInfo.IsPaused)
             {
                 _logger.LogWarning(
-                    "VM {VmId}: node {NodeId} heartbeat stale ({AgeSec:F0}s ago) — pausing billing",
-                    vm.Id, vm.NodeId, heartbeatAge.TotalSeconds);
+                    "VM {VmId}: pausing billing: {Reason} (node {NodeId}, last heartbeat {AgeSec:F0}s ago)",
+                    vm.Id, pauseReason, vm.NodeId, heartbeatAge.TotalSeconds);
                 vm.BillingInfo.IsPaused = true;
                 vm.BillingInfo.PausedAt = DateTime.UtcNow;
-                vm.BillingInfo.PauseReason = PauseReasonStaleHeartbeat;
+                vm.BillingInfo.PauseReason = pauseReason;
                 // Advance the period start so when the node returns we don't
                 // bill the gap from now until resume.
                 vm.BillingInfo.CurrentPeriodStart = DateTime.UtcNow;
@@ -274,7 +279,7 @@ public class BillingService : BackgroundService
         // PAUSED-STATE GUARD
         // ═══════════════════════════════════════════════════════════════════════
         // A pause ends when its cause is gone, whatever event brought us here: the
-        // heartbeat is fresh again, or the balance is back.
+        // node can be reached again, or the balance is back.
 
         if (vm.BillingInfo.IsPaused)
         {
@@ -284,8 +289,8 @@ public class BillingService : BackgroundService
             // credit cannot be read this throws and nothing changes: "we don't know"
             // must not stop a VM.
             var shouldResume =
-                vm.BillingInfo.PauseReason != PauseReasonInsufficientBalance || // stale heartbeat: it returned
-                                                                                // early above if still stale
+                vm.BillingInfo.PauseReason != PauseReasonInsufficientBalance || // the node: it returned
+                                                                                // early above if still away
                 await _balanceService.GetAvailableBalanceAsync(vm.OwnerId) >= vm.BillingInfo.HourlyRateCrypto;
 
             if (shouldResume)
@@ -550,11 +555,18 @@ public class BillingService : BackgroundService
         var payable = new List<(string, decimal)>();
         foreach (var (nodeId, share) in vm.ReplicaShares ?? [])
         {
-            if (nodeId != vm.NodeId && await _dataStore.GetNodeAsync(nodeId) is { Status: NodeStatus.Online })
+            if (nodeId != vm.NodeId && await _dataStore.GetNodeAsync(nodeId) is { Status: NodeStatus.Online } holder
+                && !await LacksRelayAsync(holder))
                 payable.Add((nodeId, share));
         }
         return payable;
     }
+
+    /// <summary>Whether nobody can reach the node: it is behind CGNAT and no relay works for it.</summary>
+    private async Task<bool> LacksRelayAsync(Node node) =>
+        node.IsBehindCgnat
+        && (node.CgnatInfo?.AssignedRelayNodeId is not { Length: > 0 } relayNodeId
+            || (await _dataStore.GetNodeAsync(relayNodeId))?.RelayInfo?.IsWorking != true);
 
     /// <summary>Divide an amount by share. The last holder takes what rounding leaves, so the parts add up exactly.</summary>
     private static IEnumerable<(string NodeId, decimal Amount)> Divide(

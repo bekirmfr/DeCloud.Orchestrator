@@ -184,6 +184,41 @@ public sealed class BillingTests
     }
 
     [Fact]
+    public async Task Nobody_pays_or_earns_while_a_node_has_no_working_relay()
+    {
+        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
+        var vmId = await tenant.CreateVmAsync(cpuCores: 4, memoryGb: 4);
+        var host = (await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout)).GetProperty("nodeId").GetString()!;
+        var relay = await tenant.GetOtherNodeAsync(host);
+        async Task<int> ChargesAsync() => (await tenant.GetUsageAsync(vmId)).Count();
+        await Stack.Eventually("the first charge", TimeSpan.FromMinutes(1), async () => await ChargesAsync() > 0);
+        int charges;
+        try
+        {
+            await SimNodes.PutBehindRelayAsync(_stack, host, relay, behind: true, relayWorks: false);
+            await Stack.Eventually("billing to pause", TimeSpan.FromMinutes(1), async () =>
+                (await SimNodes.OrchestratorLogAsync()).Contains($"VM {vmId}: pausing billing: Node has no working relay"));
+            charges = await ChargesAsync();
+            await Task.Delay(TimeSpan.FromSeconds(20)); // Four billing rounds.
+            Assert.Equal(charges, await ChargesAsync());
+            // The machine is fine and says so: the VM keeps running where it is.
+            var vm = await tenant.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.Zero);
+            Assert.Equal(host, vm.GetProperty("nodeId").GetString());
+        }
+        finally
+        {
+            await SimNodes.PutBehindRelayAsync(_stack, host, relay, behind: false);
+        }
+        var back = DateTime.UtcNow;
+        await Stack.Eventually("billing to go on", TimeSpan.FromMinutes(2), async () => await ChargesAsync() > charges);
+        // The time without a relay is not charged afterwards.
+        Assert.All((await tenant.GetUsageAsync(vmId)).Where(u => u.GetProperty("createdAt").GetDateTime() > back), u =>
+            Assert.True(u.GetProperty("createdAt").GetDateTime() - TimeSpan.Parse(u.GetProperty("duration").GetString()!)
+                > back - TimeSpan.FromSeconds(20)));
+        await tenant.DeleteVmAsync(vmId);
+    }
+
+    [Fact]
     public async Task A_vm_is_warned_about_when_credit_gets_low_stopped_at_zero_and_starts_again_after_buying_credits()
     {
         // Credit for about two and a half minutes of this VM. The stack warns when less than two

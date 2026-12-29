@@ -470,6 +470,10 @@ public class RelayNodeInfo
     /// </summary>
     public RelayStatus Status { get; set; } = RelayStatus.Active;
 
+    /// <summary>False once the relay has been silent for minutes; a short silence is only Degraded.</summary>
+    [BsonIgnore]
+    public bool IsWorking => Status is RelayStatus.Active or RelayStatus.Degraded;
+
     /// <summary>
     /// Last health check timestamp
     /// </summary>

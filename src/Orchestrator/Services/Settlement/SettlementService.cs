@@ -156,7 +156,7 @@ public class SettlementService : ISettlementService
             return null;
         if ((await _dataStore.GetNodeAsync(charge.NodeId))?.CgnatInfo?.AssignedRelayNodeId is not { Length: > 0 } relayNodeId)
             return null;
-        return (await _dataStore.GetNodeAsync(relayNodeId))?.RelayInfo?.Status is RelayStatus.Active or RelayStatus.Degraded
+        return (await _dataStore.GetNodeAsync(relayNodeId))?.RelayInfo?.IsWorking == true
             ? relayNodeId
             : null;
     }
