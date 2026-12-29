@@ -318,20 +318,24 @@ customer_vm() {
     wait_for 1500 "VM $VM to run" vm_is "$VM" 3
     [ "$(vm_node "$VM")" = "$B_ID" ] || die "VM $VM runs on $(vm_node "$VM"), not node B"
 }
+# apply_solution <design as JSON>: saves it and does it, as it is shown; its id in SOLUTION, the results in APPLIED.
+apply_solution() {
+    local solution check
+    solution="$(api POST /api/solutions "$1" | jq .solution)"
+    check="$(api POST /api/solutions/check "$solution")"
+    jq -e .fits <<<"$check" >/dev/null || die "the solution doesn't fit: $check"
+    SOLUTION="$(jq -r .id <<<"$solution")"
+    APPLIED="$(api POST "/api/solutions/$SOLUTION/apply" "$(jq --argjson r "$(jq .revision <<<"$solution")" \
+        '{revision:$r, nodes:(.parts | map({(.name):.nodeId}) | add), hourlyRate, templateFees}' <<<"$check")")" || die "the solution was not applied"
+}
 # vm_beside <vm id> <name> <copies>: a VM that has to stay on that VM's node, made
 # as the Deploy page does it (a solution of the two); its id in VM.
 vm_beside() {
-    local design solution check applied
-    design="$(jq -n --arg id "$1" --arg name "$2" --argjson copies "$3" '{name:"Lab", rules:[{kind:"same-node", parts:["first", $name]}],
+    apply_solution "$(jq -n --arg id "$1" --arg name "$2" --argjson copies "$3" '{name:"Lab", rules:[{kind:"same-node", parts:["first", $name]}],
         parts:[{name:"first", vmId:$id}, {name:$name, new:{spec:{virtualCpuCores:1, memoryBytes:1073741824,
             diskBytes:10737418240, replicationFactor:$copies}}}]}')"
-    solution="$(api POST /api/solutions "$design" | jq .solution)"
-    check="$(api POST /api/solutions/check "$solution")"
-    jq -e .fits <<<"$check" >/dev/null || die "VM $2 has no place beside VM $1: $check"
-    applied="$(api POST "/api/solutions/$(jq -r .id <<<"$solution")/apply" "$(jq --argjson r "$(jq .revision <<<"$solution")" \
-        '{revision:$r, nodes:(.parts | map({(.name):.nodeId}) | add), hourlyRate, templateFees}' <<<"$check")")"
-    VM="$(jq -r --arg name "$2" '.results[] | select(.name == $name) | .vmId // empty' <<<"$applied")"
-    [ -n "$VM" ] || die "VM $2 was not created: $applied"
+    VM="$(jq -r --arg name "$2" '.results[] | select(.name == $name) | .vmId // empty' <<<"$APPLIED")"
+    [ -n "$VM" ] || die "VM $2 was not created: $APPLIED"
     wait_for 1500 "VM $VM to run" vm_is "$VM" 3
     [ "$(vm_node "$VM")" = "$(vm_node "$1")" ] || die "VM $VM doesn't run on the node of VM $1"
 }
@@ -1016,95 +1020,89 @@ recipe_security() {
     delete_vm "$private"
 }
 
-# --- Private lines between VMs: WireGuard inside the VMs, over a custom port.
-line_vm() { # line_vm <name> <node id> <image>: a VM that is being made; its id in VM
-    VM="$(api POST /api/vms "$(jq -n --arg n "$2" --arg name "$1" --arg image "$3" '{name:$name, nodeId:$n,
-        spec:{virtualCpuCores:1, memoryBytes:1073741824, diskBytes:10737418240, replicationFactor:0, imageId:$image}}')" | jq -r .vmId)"
+# --- Private connections: WireGuard inside the VMs, set up by their nodes. One
+# VM for each system we offer calls a database VM, from its own node and from
+# the other one, before and after that VM moves.
+line_vm() { # line_vm <name> <node id> <spec as JSON> [<template id>]: a VM that is being made; its id in VM
+    VM="$(api POST /api/vms "$(jq -n --arg n "$2" --arg name "$1" --argjson spec "$3" --arg t "${4:-}" '{name:$name, nodeId:$n,
+        templateId:(if $t == "" then null else $t end), spec:$spec}')" | jq -r .vmId)"
     [ -n "$VM" ] && [ "$VM" != null ] || die "VM $1 was not created"
 }
-LINE_TOOLS='set -e
-    if command -v apt-get >/dev/null; then
-        export DEBIAN_FRONTEND=noninteractive
-        apt-get -o DPkg::Lock::Timeout=240 update -q; apt-get -o DPkg::Lock::Timeout=240 install -qy --no-install-recommends wireguard-tools nftables
-    elif command -v dnf >/dev/null; then dnf install -qy wireguard-tools nftables
-    else apk add -q wireguard-tools nftables; fi >/tmp/lines.log 2>&1 </dev/null
-    mkdir -p /etc/wireguard; umask 077
-    [ -s /etc/wireguard/decloud.key ] || wg genkey >/etc/wireguard/decloud.key
-    wg pubkey </etc/wireguard/decloud.key'
-line_up() { # line_up <node container> <vm id> <its address> <its nft rules> <its [Peer] parts> <its names>
-    in_vm "$1" "$2" "set -e; umask 077
-        printf '%s\n' 'table inet decloud' 'delete table inet decloud' 'table inet decloud {' 'chain lines {' \
-            'type filter hook prerouting priority mangle' 'iifname \"decloud\" ct state established,related accept' \
-            '$4' 'iifname \"decloud\" drop' '}' '}' >/etc/wireguard/decloud.nft
-        { echo '[Interface]'; echo \"PrivateKey = \$(cat /etc/wireguard/decloud.key)\"; printf '%s\n' 'Address = $3/32' \
-            'ListenPort = 51871' 'MTU = 1280' 'PreUp = nft -f /etc/wireguard/decloud.nft' '$5'; } >/etc/wireguard/decloud.conf
-        sed -i '/# decloud line/d' /etc/hosts; umask 022; printf '%s # decloud line\n' '$6' >>/etc/hosts
-        wg-quick down decloud >/dev/null 2>&1 || true
-        wg-quick up decloud 2>&1; if command -v systemctl >/dev/null; then systemctl enable -q wg-quick@decloud; fi"
+lines_are() { api GET "/api/solutions/$1" | tee "$RUN_DIR/lines.json" | jq -e --arg s "$2" '.health.lines | length > 0 and all(.state == $s)' >/dev/null; }
+wait_for_lines() { # wait_for_lines <seconds> <solution id> <what>
+    (wait_for "$1" "$3" lines_are "$2" up) || die "$3: $(jq -c '.health.lines[] | select(.state != "up")' "$RUN_DIR/lines.json")"
 }
 line_gets() { [ "$(in_vm "$1" "$2" "curl -s -m 10 http://$3:$4/f | wc -c")" = 5000000 ]; }
+nothing_left() { api GET "/api/vms/$1" | jq -e '.vm.lines == null' >/dev/null; }
+# What a program in the calling VM does: address and login come from the one file.
+LINE_SQL='of() { grep "_5432_$1=" /etc/decloud/connections.env | cut -d= -f2; }
+    PGPASSWORD="$(of PASSWORD)" PGCONNECT_TIMEOUT=10 psql -h "$(of HOST)" -p "$(of PORT)" -U "$(of USER)" -d "$(of DATABASE)" -tAqc'
 
 recipe_lines() {
-    say "Lines: five VMs, one for each system we offer"
+    say "Lines: a database VM from our template on node B, and four callers, one for each system we offer"
     new_tenant
-    local db c i images=(ubuntu-24.04 debian-12 fedora-40 alpine-3.19) nodes=("$NODE_A" "$NODE_B" "$NODE_A" "$NODE_A") ids=("$A_ID" "$B_ID" "$A_ID" "$A_ID")
-    local callers=() usable=() key rules="" peers="" caller_peer port
-    line_vm lab-db "$B_ID" ubuntu-22.04; db="$VM"
-    for i in 0 1 2 3; do line_vm "lab-${images[i]//./-}" "${ids[i]}" "${images[i]}"; callers+=("$VM"); done
+    local images=(ubuntu-24.04 debian-12 fedora-40 alpine-3.19) nodes=("$NODE_A" "$NODE_B" "$NODE_A" "$NODE_B") ids=("$A_ID" "$B_ID" "$A_ID" "$B_ID")
+    local small='{virtualCpuCores:1, memoryBytes:1073741824, diskBytes:10737418240, replicationFactor:0' callers=() db i c host solution id boot
+    line_vm lab-db "$B_ID" "$(jq -n "$small, imageId:\"debian-12\"} | .virtualCpuCores = 2 | .memoryBytes = 2147483648 | .diskBytes = 21474836480")" \
+        "$(api GET /api/marketplace/templates/postgresql | jq -r .id)"; db="$VM"
+    for i in "${!images[@]}"; do line_vm "lab-${images[i]//./-}" "${ids[i]}" "$(jq -n "$small, imageId:\"${images[i]}\"}")"; callers+=("$VM"); done
     wait_for 1500 "VM $db to run" vm_is "$db" 3
     wait_for 900 "VM $db to finish its first boot" vm_settled "$NODE_B" "$db"
-    local db_key; db_key="$(in_vm "$NODE_B" "$db" "$LINE_TOOLS")" || die "no WireGuard in the database VM: $(in_vm "$NODE_B" "$db" 'tail -5 /tmp/lines.log')"
-    for i in 0 1 2 3; do
-        c="${callers[i]}"
-        if (wait_for 900 "${images[i]} to run" vm_is "$c" 3; wait_for 900 "${images[i]} to settle" vm_settled "${nodes[i]}" "$c") &&
-            key="$(in_vm "${nodes[i]}" "$c" "$LINE_TOOLS")" && [ -n "$key" ]; then
-            say "Lines: ${images[i]} has WireGuard"
-            usable+=("$i")
-            # The last one gets no line to the port, only a key that is known.
-            rules+="iifname \"decloud\" ip saddr 10.128.0.$((i + 10)) tcp dport 5432 accept"$'\n'
-            peers+="[Peer]"$'\n'"PublicKey = $key"$'\n'"AllowedIPs = 10.128.0.$((i + 10))/32"$'\n'
-        else
-            say "Lines: ${images[i]} can NOT take part: $(in_vm "${nodes[i]}" "$c" 'tail -5 /tmp/lines.log; uname -r' || true)"
-        fi
+    for i in "${!images[@]}"; do
+        wait_for 900 "${images[i]} to run" vm_is "${callers[i]}" 3
+        wait_for 900 "${images[i]} to finish its first boot" vm_settled "${nodes[i]}" "${callers[i]}"
     done
-    [ "${#usable[@]}" -gt 0 ] || die "no VM can call"
-    in_vm "$NODE_B" "$db" 'mkdir -p /srv/f; cd /srv/f; head -c 5000000 /dev/urandom >f
-        for p in 5432 5433; do setsid python3 -m http.server $p >/dev/null 2>&1 </dev/null & done' || die "no service in the database VM"
+    in_vm "$NODE_B" "$db" 'mkdir -p /srv/f; head -c 5000000 /dev/urandom >/srv/f/f
+        for p in 8000 8001; do
+            printf "[Service]\nExecStart=/usr/bin/python3 -m http.server %s -d /srv/f\n[Install]\nWantedBy=multi-user.target\n" $p >/etc/systemd/system/files-$p.service
+            systemctl enable -q --now files-$p
+        done' || die "no service in the database VM"
+    in_vm "$NODE_A" "${callers[0]}" 'apt-get -o DPkg::Lock::Timeout=240 -qy install postgresql-client >/dev/null 2>&1 </dev/null' || die "no psql in the first caller"
 
-    say "Lines: the database VM opens its door"
-    wait_for 300 "the orchestrator to know its address" vm_has_address "$db"
-    port="$(api POST "/api/vms/$db/direct-access/ports" '{"vmPort":51871,"protocol":2,"label":"lines"}' | jq -er .publicPort)" || die "no port was opened"
-    line_up "$NODE_B" "$db" 10.128.0.1 "$rules" "$peers" "10.128.0.1 lab-db.internal" || die "the database VM's side did not start"
-    endpoint_for() { if [ "$1" = "$2" ]; then echo 192.168.122.1; else echo 198.51.100.21; fi; } # same node: by the host
-    connect() { # connect <index> <node container the database runs on> <port>
-        caller_peer="[Peer]"$'\n'"PublicKey = $db_key"$'\n'"AllowedIPs = 10.128.0.1/32"$'\n'"Endpoint = $(endpoint_for "${nodes[$1]}" "$2"):$3"$'\n'"PersistentKeepalive = 25"
-        line_up "${nodes[$1]}" "${callers[$1]}" "10.128.0.$(($1 + 10))" "" "$caller_peer" "10.128.0.1 lab-db.internal"
+    say "Lines: every caller may reach port 8000; the first one also the database"
+    solution="$(jq -n --arg db "$db" '{name:"Lines", rules:[], parts:[{name:"db", vmId:$db}], lines:[{from:"c0", to:"db", port:5432}]}')"
+    for i in "${!images[@]}"; do
+        solution="$(jq --arg n "c$i" --arg id "${callers[i]}" '.parts += [{name:$n, vmId:$id}] | .lines += [{from:$n, to:"db", port:8000}]' <<<"$solution")"
+    done
+    wait_for 300 "the orchestrator to know the database VM's address" vm_has_address "$db"
+    apply_solution "$solution"; id="$SOLUTION"
+    wait_for_lines 900 "$id" "all lines to be up"
+    host="$(jq -r '.health.lines[0].address' "$RUN_DIR/lines.json")"
+    every_caller() { # every_caller <seconds> <when>
+        local i
+        for i in "${!images[@]}"; do
+            wait_for "$1" "${images[i]} to get 5 MB $2" line_gets "${nodes[i]}" "${callers[i]}" "$host" 8000
+            if line_gets "${nodes[i]}" "${callers[i]}" "$host" 8001; then die "${images[i]} reached a port without a line"; fi
+            say "Lines: ${images[i]} on ${nodes[i]##*-} gets its data $2, and only on its port"
+        done
     }
-    for i in "${usable[@]}"; do
-        connect "$i" "$NODE_B" "$port" || die "${images[i]}: its side did not start"
-        wait_for 60 "${images[i]} to get 5 MB over its line" line_gets "${nodes[i]}" "${callers[i]}" lab-db.internal 5432
-        if line_gets "${nodes[i]}" "${callers[i]}" lab-db.internal 5433; then die "${images[i]} reached a port without a line"; fi
-        say "Lines: ${images[i]} on ${nodes[i]##*-} gets its data, and only on that port"
-    done
+    every_caller 60 "over its line"
+    in_vm "$NODE_A" "${callers[0]}" "$LINE_SQL 'create table notes(text text)' && $LINE_SQL \"insert into notes values ('kept')\"" \
+        || die "the caller can't use the database with its own login"
+    # 28: no answer at all. The database would hang up at once.
+    in_vm "$NODE_A" "${callers[2]}" "curl -s -m 5 http://$host:5432; [ \$? = 28 ]" || die "a caller without a line to the database got through to it"
 
-    say "Lines: after a restart the line is there by itself"
-    i="${usable[0]}"; local boot; boot="$(boot_id "${nodes[i]}" "${callers[i]}")"
-    api POST "/api/vms/${callers[i]}/action" '{"action":2}' >/dev/null || die "the restart was refused"
-    wait_for 300 "the caller to boot again" booted_again "${nodes[i]}" "${callers[i]}" "$boot"
-    wait_for 180 "the line after the restart" line_gets "${nodes[i]}" "${callers[i]}" lab-db.internal 5432
+    say "Lines: after a restart the line and the name are there by themselves"
+    boot="$(boot_id "$NODE_A" "${callers[0]}")"
+    api POST "/api/vms/${callers[0]}/action" '{"action":2}' >/dev/null || die "the restart was refused"
+    wait_for 300 "the caller to boot again" booted_again "$NODE_A" "${callers[0]}" "$boot"
+    wait_for 180 "the line after the restart" line_gets "$NODE_A" "${callers[0]}" "$host" 8000
 
-    say "Lines: the database moves to node A; the callers only get its new door"
+    say "Lines: the database moves to node A, and every line follows"
     sign_in; migrate "$db" "$A_ID" false
     wait_for 2400 "VM $db to run on node A" runs_on "$db" "$A_ID"
     wait_for 600 "the VM to boot on node A" vm_answers "$NODE_A" "$db"
-    in_vm "$NODE_A" "$db" 'wg show decloud listen-port; cd /srv/f; setsid python3 -m http.server 5432 >/dev/null 2>&1 </dev/null &' || true
-    new_door() { port="$(api GET "/api/vms/$db/direct-access" | jq -er '.portMappings[] | select(.vmPort == 51871 and .publicPort > 0) | .publicPort')"; }
-    wait_for 300 "the new door" new_door
-    for i in "${usable[@]}"; do
-        connect "$i" "$NODE_A" "$port" || die "${images[i]}: its side did not start again"
-        wait_for 90 "${images[i]} to get 5 MB after the move" line_gets "${nodes[i]}" "${callers[i]}" lab-db.internal 5432
-        say "Lines: ${images[i]} has its line again"
-    done
+    every_caller 300 "after the move"
+    [ "$(in_vm "$NODE_A" "${callers[0]}" "$LINE_SQL 'select text from notes'")" = kept ] || die "the caller lost its login or its data with the move"
+
+    say "Lines: without the solution, nothing is left in any VM"
+    api DELETE "/api/solutions/$id" >/dev/null || die "the solution was not deleted"
+    for c in "$db" "${callers[@]}"; do wait_for 300 "VM $c to have no lines" nothing_left "$c"; done
+    if line_gets "$NODE_A" "${callers[0]}" "$host" 8000; then die "the line still works"; fi
+    in_vm "$NODE_A" "$db" "! ip link show decloud 2>/dev/null && ! grep -q '# decloud\$' /etc/hosts &&
+        [ \"\$(cd /; runuser -u postgres -- psql -d decloud -tAc \"select count(*) from pg_roles where rolname like 'line\\_%' and rolcanlogin\")\" = 0 ] &&
+        [ \"\$(cd /; runuser -u postgres -- psql -d decloud -tAc 'select text from notes')\" = kept ]" \
+        || die "something of the lines is left in the database VM, or data is gone"
 }
 
 

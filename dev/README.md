@@ -124,6 +124,7 @@ machine (needs `/dev/kvm`): `dev/decloud-dev up`, then `dev/lab/lab.sh up <recip
 | `security` | attacks from the internet: no path through a VM's web address (".." in six spellings) leads to the node's commands, its SSH signing, another customer's site or another port; a visitor can't bring a key; the node's API refuses the internet; a node set up the old way stops letting certificates log in to it, and signs nothing |
 | `export` | the image of a running and of a stopped VM, downloaded with a break, starts on plain QEMU with every file the same and a network; the VM keeps running and loses nothing it wrote meanwhile |
 | `system-vm-update` | system VMs change version only while their node is logged out; a store and a relay in a bad version give way to the old one, with every block; a customer's port behind the relay comes back; a customer's VM can't get the keys meanwhile |
+| `lines` | private connections: a VM of each system we offer reaches a database VM, on the same node and through the relay, only on its port and with a login of its own; again after a restart and after the database VM moved; nothing is left once they are removed |
 
 ## Safety
 
