@@ -2,12 +2,9 @@ import type { Api } from "../../api/client";
 import type { AppError } from "../../api/errors";
 import { useProfile } from "../profile/useProfile";
 import { CopyButton } from "./CopyButton";
-import { sshCommand, useDirectAccessInfo, useQuickAddService, useRemovePort } from "./useDirectAccess";
+import { mayHaveShortPassword, sshCommand, useDirectAccessInfo, useQuickAddService, useRemovePort } from "./useDirectAccess";
 
 const SSH_PORT = 22;
-
-// VMs made before this day may still have one of the short passwords that a program can guess.
-const LONG_PASSWORDS_SINCE = Date.parse("2027-01-01");
 
 /** SSH from the owner's own terminal, straight to the VM's node: opens port 22 and gives the command. */
 export function SshAccess({ api, vmId, running, createdAt, keyOnly }: { api: Api; vmId: string; running: boolean; createdAt: string; keyOnly: boolean }) {
@@ -59,7 +56,7 @@ export function SshAccess({ api, vmId, running, createdAt, keyOnly }: { api: Api
           {!running && <p style={small}>The VM has to run first.</p>}
         </>
       )}
-      {Date.parse(createdAt) < LONG_PASSWORDS_SINCE && info.data && (
+      {mayHaveShortPassword(createdAt, keyOnly) && info.data && (
         <p style={{ color: "var(--warning)", fontSize: "var(--text-sm)" }}>
           This VM may have an older, short password. Set a longer one with <code>passwd</code> in the VM {isOpen ? "now" : "first"}.
         </p>
