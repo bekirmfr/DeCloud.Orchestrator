@@ -400,7 +400,7 @@ public class CentralCaddyManager : ICentralCaddyManager
         }
 
         var atId = $"vm-{route.VmId}";
-        return await UpsertRouteByIdAsync(atId, BuildRouteConfig(route, Upstream(route, await _dataStore.GetNodeAsync(route.NodeId))), ct);
+        return await UpsertRouteByIdAsync(atId, BuildRouteConfig(route, Upstream(route, await _dataStore.GetNodeAsync(route.NodeId), route.VmId, route.TargetPort)), ct);
     }
 
     public Task<bool> RemoveVmRouteAsync(string vmId, CancellationToken ct = default)
@@ -413,7 +413,7 @@ public class CentralCaddyManager : ICentralCaddyManager
     {
         var atId = $"cd-{customDomain.Id}";
         return await UpsertRouteByIdAsync(
-            atId, BuildCustomDomainRouteConfig(customDomain, vmRoute, Upstream(vmRoute, await _dataStore.GetNodeAsync(vmRoute.NodeId))), ct);
+            atId, BuildCustomDomainRouteConfig(customDomain, vmRoute, Upstream(vmRoute, await _dataStore.GetNodeAsync(vmRoute.NodeId), customDomain.VmId, customDomain.TargetPort)), ct);
     }
 
     public Task<bool> RemoveCustomDomainRouteAsync(string customDomainId, CancellationToken ct = default)
@@ -442,7 +442,7 @@ public class CentralCaddyManager : ICentralCaddyManager
 
         var caddyVmRoutes = vmRoutes
             .Where(r => !string.IsNullOrEmpty(r.NodePublicIp))
-            .Select(r => BuildRouteConfig(r, Upstream(r, nodes[r.NodeId])))
+            .Select(r => BuildRouteConfig(r, Upstream(r, nodes[r.NodeId], r.VmId, r.TargetPort)))
             .ToList();
 
         // Build custom domain routes — each custom domain maps to a VM's existing route info
@@ -451,7 +451,7 @@ public class CentralCaddyManager : ICentralCaddyManager
         {
             if (vmRouteLookup.TryGetValue(cd.VmId, out var vmRoute))
             {
-                caddyVmRoutes.Add(BuildCustomDomainRouteConfig(cd, vmRoute, Upstream(vmRoute, nodes[vmRoute.NodeId])));
+                caddyVmRoutes.Add(BuildCustomDomainRouteConfig(cd, vmRoute, Upstream(vmRoute, nodes[vmRoute.NodeId], cd.VmId, cd.TargetPort)));
             }
         }
 
@@ -505,7 +505,25 @@ public class CentralCaddyManager : ICentralCaddyManager
                             output = "file",
                             filename = "/var/log/caddy/central-ingress.log"
                         },
-                        encoder = new { format = "json" }
+                        // A failed request is logged with its address. These two let their
+                        // bearer into a terminal, files or the image of a VM.
+                        encoder = new
+                        {
+                            format = "filter",
+                            wrap = new { format = "json" },
+                            fields = new Dictionary<string, object>
+                            {
+                                ["request>uri"] = new
+                                {
+                                    filter = "query",
+                                    actions = new[]
+                                    {
+                                        new { type = "delete", parameter = "token" },
+                                        new { type = "delete", parameter = VmExportLinks.Parameter },
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             },
@@ -699,13 +717,15 @@ public class CentralCaddyManager : ICentralCaddyManager
                 {
                     request = new
                     {
-                        set = WithAgentKey(upstream.Key, new Dictionary<string, string[]>
+                        set = WithProof(upstream.Proof, new Dictionary<string, string[]>
                         {
                             ["Host"] = new[] { "{http.request.host}" },
                             ["X-Forwarded-Proto"] = new[] { "{http.request.scheme}" },
                             ["X-Forwarded-Host"] = new[] { "{http.request.host}" },
                             ["X-Real-IP"] = ClientAddress
-                        })
+                        }),
+                        // A visitor never gets to say anything in the node key's header.
+                        delete = new[] { NodeAgentKeys.Header }
                     }
                 },
                 transport = upstream.Transport,
@@ -746,13 +766,15 @@ public class CentralCaddyManager : ICentralCaddyManager
                 {
                     request = new
                     {
-                        set = WithAgentKey(upstream.Key, new Dictionary<string, string[]>
+                        set = WithProof(upstream.Proof, new Dictionary<string, string[]>
                         {
                             ["Host"] = new[] { "{http.request.host}" },
                             ["X-Forwarded-Proto"] = new[] { "{http.request.scheme}" },
                             ["X-Forwarded-Host"] = new[] { "{http.request.host}" },
                             ["X-Real-IP"] = ClientAddress
-                        })
+                        }),
+                        // A visitor never gets to say anything in the node key's header.
+                        delete = new[] { NodeAgentKeys.Header }
                     }
                 },
                 transport = upstream.Transport,
@@ -767,7 +789,8 @@ public class CentralCaddyManager : ICentralCaddyManager
     /// Build catch-all route for unmatched subdomains
     /// </summary>
     /// <summary>Where and how Caddy reaches the agent hosting a route's VM.</summary>
-    private sealed record AgentUpstream(string Dial, Dictionary<string, object> Transport, string? Key);
+    /// <param name="Proof">What lets visitors' requests for this VM and port into the node.</param>
+    private sealed record AgentUpstream(string Dial, Dictionary<string, object> Transport, string? Proof);
 
     /// <summary>
     /// The agent upstream for a route. A node that reported its HTTPS certificate
@@ -775,8 +798,9 @@ public class CentralCaddyManager : ICentralCaddyManager
     /// own CA here, so nothing else verifies). Older agents: plain HTTP on 5100.
     /// The routes are rebuilt when a node's certificate or key changes.
     /// </summary>
-    private AgentUpstream Upstream(CentralIngressRoute route, Node? node)
+    private AgentUpstream Upstream(CentralIngressRoute route, Node? node, string vmId, int port)
     {
+        var proof = _agentKeys.ForTenantTraffic(node, vmId, port);
         var transport = new Dictionary<string, object>
         {
             ["protocol"] = "http",
@@ -788,7 +812,7 @@ public class CentralCaddyManager : ICentralCaddyManager
         };
 
         if (!NodeAgentTls.UsesTls(node))
-            return new AgentUpstream($"{route.NodePublicIp}:5100", transport, _agentKeys.For(node));
+            return new AgentUpstream($"{route.NodePublicIp}:5100", transport, proof);
 
         transport["tls"] = new Dictionary<string, object>
         {
@@ -799,18 +823,18 @@ public class CentralCaddyManager : ICentralCaddyManager
             },
             ["server_name"] = NodeAgentTls.ServerName
         };
-        return new AgentUpstream($"{route.NodePublicIp}:{node.AgentTlsPort}", transport, _agentKeys.For(node));
+        return new AgentUpstream($"{route.NodePublicIp}:{node.AgentTlsPort}", transport, proof);
     }
 
     /// <summary>
-    /// Adds the hosting node's agent key to the headers Caddy sets, so the node
-    /// accepts the forwarded tenant traffic. The node's HTTP proxy strips it before
-    /// anything reaches the VM. The key changes when the node registers again;
-    /// registration reloads all routes.
+    /// Adds the proof for this VM and port to the headers Caddy sets on visitors' requests.
+    /// The node's own key never travels with them: the node would take such a request for
+    /// the orchestrator, wherever its path leads. The proof changes when the node registers
+    /// again; registration reloads all routes.
     /// </summary>
-    private static Dictionary<string, string[]> WithAgentKey(string? agentKey, Dictionary<string, string[]> headers)
+    private static Dictionary<string, string[]> WithProof(string? proof, Dictionary<string, string[]> headers)
     {
-        if (agentKey != null) headers[NodeAgentKeys.Header] = new[] { agentKey };
+        if (proof != null) headers[NodeAgentKeys.TenantHeader] = new[] { proof };
         return headers;
     }
 

@@ -11,8 +11,8 @@
 #   node C        198.51.100.22  public, a second relay; only for the network recipe
 #
 #   dev/decloud-dev up        first, the usual stack
-#   dev/lab/lab.sh up <recipe>   then this: isolation, network, lost-node or
-#                             migration;
+#   dev/lab/lab.sh up <recipe>   then this: isolation, network, lost-node,
+#                             migration, export, system-vm-update or security;
 #                             needs /dev/kvm and WireGuard in the kernel
 #   dev/lab/lab.sh logs       nodes, VMs, tunnels
 #   dev/lab/lab.sh down       remove the lab (then dev/decloud-dev down)
@@ -251,15 +251,26 @@ manifest() { # manifest <vm id> <mongosh expression on m>
 manifest_exists() { [ -n "$(manifest "$1" m.Version)" ]; }
 by_the_stores() { [ "$(manifest "$1" m.ConfirmedByStores)" = true ]; }
 confirmed_from() { local v; v="$(manifest "$1" m.ConfirmedVersion)"; [ "${v:-0}" -ge "$2" ]; }
+# ask_guest <node container> <vm id> <command>: asks the guest agent of a VM, or of a machine
+# that DeCloud knows nothing of (a path to its agent's socket instead of the id).
+ask_guest() {
+    if [[ "$2" == /* ]]; then
+        docker exec "$1" python3 -c '
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(20); s.connect(sys.argv[1])
+s.sendall(sys.argv[2].encode() + b"\n"); print(s.makefile().readline())' "$2" "$3" 2>/dev/null
+    else
+        docker exec "$1" virsh qemu-agent-command "$2" "$3" 2>/dev/null
+    fi
+}
 # Run a command as root inside a VM, through its guest agent, and print its output.
 in_vm() { # in_vm <node container> <vm id> <shell command>
     local pid out
-    pid="$(docker exec "$1" virsh qemu-agent-command "$2" "$(jq -cn --arg c "$3" \
-        '{execute:"guest-exec",arguments:{path:"/bin/sh",arg:["-c",$c],"capture-output":true}}')" 2>/dev/null \
+    pid="$(ask_guest "$1" "$2" "$(jq -cn --arg c "$3" \
+        '{execute:"guest-exec",arguments:{path:"/bin/sh",arg:["-c",$c],"capture-output":true}}')" \
         | jq -er '.return.pid')" || return 1
     for _ in $(seq 150); do
-        out="$(docker exec "$1" virsh qemu-agent-command "$2" \
-            "{\"execute\":\"guest-exec-status\",\"arguments\":{\"pid\":$pid}}" 2>/dev/null)" || return 1
+        out="$(ask_guest "$1" "$2" "{\"execute\":\"guest-exec-status\",\"arguments\":{\"pid\":$pid}}")" || return 1
         if jq -e '.return.exited' <<<"$out" >/dev/null; then
             jq -r '.return["out-data"] // ""' <<<"$out" | base64 -d
             jq -e '.return.exitcode == 0' <<<"$out" >/dev/null
@@ -297,7 +308,7 @@ blockstore_vm() {
 
 # --- The recipes. Each starts from a fresh, ready lab (cmd_up) and may leave it
 # broken: a recipe is free to lose a node for good.
-RECIPES=(isolation network lost-node migration system-vm-update)
+RECIPES=(isolation network lost-node migration export system-vm-update security)
 
 # customer_vm <name> <copies>: a VM on node B, running; its id in VM.
 customer_vm() {
@@ -641,6 +652,75 @@ recipe_migration() {
     say "$(head -n 1 <<<"$files") files are the same"
 }
 
+# export_of <vm id> <file>: has the image made and downloads it into node A, with one break.
+export_state() { api GET "/api/vms/$1/export" | jq -r '.state + " " + (.error // "")'; }
+export_ready() {
+    local state; state="$(export_state "$1")" || return 1
+    [[ "$state" != Failed* ]] || die "the image of VM $1 failed: $state"
+    [[ "$state" == Ready* ]]
+}
+export_of() {
+    local url about; api POST "/api/vms/$1/export" >/dev/null || die "the export of VM $1 was refused"
+    wait_for 1800 "the image of VM $1" export_ready "$1"
+    about="$(api GET "/api/vms/$1/export")"
+    url="$ORCH_URL$(api POST "/api/vms/$1/export/link" | jq -r .url)"
+    curl -sS "$url" | head -c 50000000 >"$RUN_DIR/export.qcow2" || true  # broken off
+    curl -fsS -C - -o "$RUN_DIR/export.qcow2" "$url" || die "the download of VM $1 did not go on"
+    [ "$(sha256sum <"$RUN_DIR/export.qcow2" | cut -d' ' -f1)" = "$(jq -r .sha256 <<<"$about")" ] || die "the image of VM $1 arrived damaged"
+    say "Image of $(stat -c %s "$RUN_DIR/export.qcow2") bytes"
+    docker exec -i "$NODE_A" sh -c "cat >$2" <"$RUN_DIR/export.qcow2"
+    rm -f "$RUN_DIR/export.qcow2"
+    MAC="$(jq -r .macAddress <<<"$about")"
+}
+# plain_machine <name> <image> <mac>: plain QEMU, with what the VM's page tells the owner to set.
+plain_machine() {
+    docker exec "$NODE_A" qemu-system-x86_64 -name "$1" -daemonize -display none -enable-kvm -cpu host -M q35 -m 1024 \
+        -drive "file=$2,format=qcow2,if=virtio" -netdev user,id=net -device "virtio-net-pci,netdev=net,mac=$3" \
+        -device virtio-serial -chardev "socket,path=/tmp/$1.agent,server=on,wait=off,id=agent" \
+        -device virtserialport,chardev=agent,name=org.qemu.guest_agent.0 -pidfile "/tmp/$1.pid" || die "plain QEMU did not start"
+    wait_for 600 "the image to start on plain QEMU" vm_answers "$NODE_A" "/tmp/$1.agent"
+}
+
+# An owner takes their VM elsewhere: the image starts on a machine without DeCloud.
+recipe_export() {
+    say "Export: a VM on node B, behind the NAT box"
+    new_tenant
+    local vm files boot; customer_vm lab-exported-vm 0; vm="$VM"
+    wait_for 900 "VM $vm to finish its first boot" vm_settled "$NODE_B" "$vm"
+    files="$(in_vm "$NODE_B" "$vm" "$NOTE_FILES")" || die "noting the files of VM $vm failed"
+    [ "$(head -n 1 <<<"$files")" -gt 1000 ] || die "too few files to compare in VM $vm: $files"
+    boot="$(boot_id "$NODE_B" "$vm")"
+
+    say "Export: while the VM runs and writes"
+    in_vm "$NODE_B" "$vm" 'nohup sh -c "while sleep 0.2; do date +%s%N >>/root/ticks; done" >/dev/null 2>&1 &' || die "VM $vm does not write"
+    export_of "$vm" /tmp/running.qcow2
+    [ "$(boot_id "$NODE_B" "$vm")" = "$boot" ] || die "the export restarted VM $vm"
+    if copy_round_on "$NODE_B" "$vm"; then die "VM $vm still writes beside its disk"; fi
+    plain_machine running /tmp/running.qcow2 "$MAC"
+    [ "$(in_vm "$NODE_A" /tmp/running.agent "$SAME_FILES")" = "$files" ] || die "files changed in the image"
+    wait_for 120 "the image to have a network" in_vm "$NODE_A" /tmp/running.agent 'ip -4 addr | grep -q "inet 10\.0\.2\."'
+
+    say "Export: once more when it is stopped, with a change made after the first"
+    in_vm "$NODE_B" "$vm" 'echo late >/root/late; sync' || die "writing into VM $vm failed"
+    sign_in; api POST "/api/vms/$vm/action" '{"action":1}' >/dev/null || die "the stop was refused"
+    wait_for 600 "VM $vm to stop" vm_is "$vm" 7
+    export_of "$vm" /tmp/stopped.qcow2
+    plain_machine stopped /tmp/stopped.qcow2 "$MAC"
+    [ "$(in_vm "$NODE_A" /tmp/stopped.agent "$SAME_FILES")" = "$files" ] || die "files changed in the second image"
+    [ "$(in_vm "$NODE_A" /tmp/stopped.agent 'cat /root/late')" = late ] || die "the second image lacks the last change"
+    # What the VM wrote while its first image was made is on its disk, without a gap.
+    in_vm "$NODE_A" /tmp/stopped.agent 'awk "NR>1 && \$1-p > 5e9 {exit 1} {p=\$1} END {if (NR<20) exit 1}" /root/ticks' \
+        || die "VM $vm lost what it wrote during the export"
+
+    say "Export: the VM itself starts again, and its image goes with it"
+    api POST "/api/vms/$vm/action" '{"action":0}' >/dev/null || die "the start was refused"
+    wait_for 600 "VM $vm to run again" vm_answers "$NODE_B" "$vm"
+    delete_vm "$vm"
+    if docker exec "$NODE_B" test -e "/var/lib/decloud/vms/$vm/export.qcow2"; then die "the image of the deleted VM $vm is still there"; fi
+
+    say "$(head -n 1 <<<"$files") files are the same in both images"
+}
+
 # --- System VM updates. A version is the template in the orchestrator's database,
 # so the lab makes one by changing that. "good" is the original in a higher revision.
 # new_version <role> <mongosh update that breaks it, or nothing>
@@ -749,6 +829,127 @@ recipe_system_vm_update() {
     local answers; answers="$(in_vm "$NODE_B" "$vm" 'sort /root/keys | uniq -c')"
     grep -q ' 403$' <<<"$answers" || die "the customer's VM was never refused, so it proves nothing: $answers"
     if grep -q ' 2..$' <<<"$answers"; then die "the customer's VM got a system VM's keys: $answers"; fi
+}
+
+# --- Security: what a stranger on the internet tries.
+# The host name of a VM's web address, and a visitor's request to it through Caddy,
+# with the path exactly as written (curl would tidy ".." away).
+site_host() { api GET "/api/central-ingress/vm/$1" | jq -er '.defaultUrl | sub("^https://"; "") | sub("/.*"; "")'; }
+visit() { # visit <host> <path> [curl options]: prints the answer's body, then its status on a last line
+    local host="$1" path="$2"; shift 2
+    curl -sk -m 20 --path-as-is --resolve "$host:8443:127.0.0.1" -w '\n%{http_code}' "$@" "https://$host:8443$path"
+}
+status_of() { tail -n 1 <<<"$1"; }
+site_answers() { [ "$(visit "$1" /marker.txt | head -n 1)" = "$2" ]; }
+serve_site() { # serve_site <vm id> <text>: a page of our own on the VM's website (port 80)
+    # The VM's image may bring a web server of its own on port 80: then the page goes into its folder.
+    in_vm "$NODE_B" "$1" "pid=\$(ss -Hltnp 'sport = :80' | sed -n 's/.*pid=\\([0-9]*\\).*/\\1/p' | head -n 1)
+        if [ -n \"\$pid\" ]; then cd \"\$(readlink /proc/\$pid/cwd)\" && echo $2 >marker.txt; exit; fi
+        mkdir -p /srv/site && cd /srv/site && echo $2 >marker.txt &&
+        { setsid python3 -m http.server 80 >/dev/null 2>&1 </dev/null & sleep 2; }" || die "no website in VM $1"
+}
+agent_log_has() { docker exec "$NODE_B" grep -qF "$1" /var/log/decloud/agent.log; }
+
+# Attacks from the internet. A visitor of a VM's web address controls the path of a
+# request that Caddy passes to the node. The node must serve that VM's website with
+# it and nothing else, however the path is written. Next to every refusal stands
+# something that does answer, so that a dead route can't pass for a closed door.
+recipe_security() {
+    say "Security: two customers' websites on node B, one public, one switched off"
+    new_tenant
+    customer_vm lab-private 0
+    local private="$VM" private_token="$TENANT_TOKEN"
+    new_tenant
+    customer_vm lab-shop 0
+    local shop="$VM" host private_host
+    wait_for 900 "VM $shop to finish its first boot" vm_settled "$NODE_B" "$shop"
+    wait_for 900 "VM $private to finish its first boot" vm_settled "$NODE_B" "$private"
+    serve_site "$shop" lab-shop-home
+    serve_site "$private" lab-private-home
+    wait_for 300 "the orchestrator to know the shop's address" vm_has_address "$shop"
+    host="$(site_host "$shop")" || die "VM $shop has no web address"
+    ( wait_for 300 "https://$host to show the shop" site_answers "$host" lab-shop-home ) || {
+        echo "lab: the address answered: $(visit "$host" /marker.txt 2>&1 | head -c 600)" >&2
+        echo "lab: the VM itself answers on its node: $(in_vm "$NODE_B" "$shop" 'curl -s -m 5 http://127.0.0.1/marker.txt; ss -ltn | grep -c ":80 "' 2>&1)" >&2
+        echo "lab: node B through the tunnel: $(agent_answers "$TIP" && echo answers)" >&2
+        die "https://$host does not show the shop"
+    }
+
+    local shop_token="$TENANT_TOKEN"
+    TENANT_TOKEN="$private_token"
+    private_host="$(site_host "$private")" || die "VM $private has no web address"
+    wait_for 300 "https://$private_host to show the private site" site_answers "$private_host" lab-private-home
+    api POST "/api/central-ingress/vm/$private/disable" >/dev/null || die "the web address of VM $private was not turned off"
+    TENANT_TOKEN="$shop_token"
+    wait_for 120 "https://$private_host to be gone" eval "! site_answers $private_host lab-private-home"
+
+    # ".." inside the shop's own site is harmless and must keep working.
+    say "Security: a path with \"..\" inside the shop's own site still works"
+    site_answers "$host" lab-shop-home || die "the shop stopped answering"
+    [ "$(visit "$host" /a/b/../../marker.txt | head -n 1)" = lab-shop-home ] || die "/a/b/../../marker.txt does not lead to the shop's file"
+
+    # Six steps up from /api/vms/<id>/proxy/http/80 is the root of the node's API.
+    say "Security: no path from the shop's address leads into the node's own API"
+    ssh-keygen -q -t ed25519 -N '' -f "$RUN_DIR/lab-attack" <<<y >/dev/null
+    local key up target method path body got code spelling
+    key="$(cat "$RUN_DIR/lab-attack.pub")"
+    local -a targets=(
+        "GET|api/commands/health|"
+        "GET|api/vms|"
+        "POST|api/commands/receive|$(jq -cn --arg vm "$shop" '{commandId:"lab-attack", type:3, payload:({vmId:$vm}|tojson), requiresAck:false}')"
+        "POST|api/ssh/sign-certificate|$(jq -cn --arg k "$key" '{certificateId:"lab-attack", publicKey:$k, principals:["root"], validitySeconds:3600, extensions:{}}')"
+        "GET|api/vms/$private/proxy/http/80/marker.txt|"
+        "GET|api/vms/$shop/proxy/http/22/|"
+        "GET|api/vms/$shop/proxy/health/22|"
+        "GET|api/vms/$shop/terminal?ip=192.168.122.1&user=root&password=x|"
+    )
+    for spelling in '../' '%2e%2e/' '.%2e/' '%2E%2E/' '..%2f' '%2e%2e%2f'; do
+        up="$spelling$spelling$spelling$spelling$spelling$spelling"
+        for target in "${targets[@]}"; do
+            IFS='|' read -r method path body <<<"$target"
+            got="$(visit "$host" "/$up$path" -X "$method" ${body:+-H 'Content-Type: application/json' -d "$body"})" || true
+            code="$(status_of "$got")"
+            # 403 is the node's refusal. Where a spelling stays inside the shop's own site,
+            # the shop's web server says that it has no such page (404) or takes no POST (501).
+            case "$code" in
+                403|404|501) ;;
+                *) die "$method /$up$path through the shop's address answered $code: $(head -c 300 <<<"$got")" ;;
+            esac
+            # Written plainly the path does arrive at the endpoint, so the answer must be the node's refusal.
+            if [ "$spelling" = '../' ] && [ "$code" != 403 ]; then
+                die "$method /$up$path: expected the node's refusal (403), got $code"
+            fi
+            if grep -q 'lab-private-home\|ssh-ed25519-cert' <<<"$got"; then die "$method /$up$path gave away: $(head -c 300 <<<"$got")"; fi
+        done
+    done
+    agent_log_has 'Refused POST /api/commands/receive' || die "the attacks never arrived at node B (nothing refused in its log)"
+    if agent_log_has 'lab-attack'; then die "node B took a command or signed a certificate for the attacker (lab-attack in its log)"; fi
+    vm_is "$shop" 3 || die "VM $shop no longer runs after the attacks"
+
+    say "Security: a visitor can't bring a key of their own"
+    for key in 'X-DeCloud-Agent-Key: 00' 'X-DeCloud-Tenant-Key: 00'; do
+        got="$(visit "$host" "/../../../../../../api/commands/health" -H "$key")" || true
+        [ "$(status_of "$got")" = 403 ] || die "with the header '$key' the node answered $(status_of "$got")"
+    done
+    # A wrong proof from the visitor is replaced by Caddy's own, and never reaches the VM.
+    [ "$(visit "$host" /marker.txt -H 'X-DeCloud-Tenant-Key: 00' | head -n 1)" = lab-shop-home ] || die "a visitor's own header broke the shop"
+
+    say "Security: the orchestrator passes nobody on to a node by a header"
+    got="$(curl -s -m 20 -H "X-DeCloud-Subdomain: ${host%%.*}" "$ORCH_URL/marker.txt")" || true
+    if grep -q lab-shop-home <<<"$got"; then die "the orchestrator forwarded a visitor to the shop by the X-DeCloud-Subdomain header"; fi
+
+    say "Security: node A's API refuses the internet without the key"
+    for path in /api/commands/health /api/vms "/api/vms/$shop/proxy/http/80/"; do
+        got="$(docker exec "$NAT" curl -sk -m 8 -o /dev/null -w '%{http_code}' -H 'X-DeCloud-Tenant-Key: 00' "https://198.51.100.21:5443$path")" || true
+        [ "$got" = 403 ] || die "node A answered $got to https://198.51.100.21:5443$path from the internet"
+    done
+    got="$(docker exec "$NAT" curl -s -m 8 -o /dev/null -w '%{http_code}' http://198.51.100.21:5100/api/vms)" || true
+    [ "$got" = 403 ] || [ "$got" = 000 ] || die "node A's plain port 5100 answered $got to the internet"
+
+    site_answers "$host" lab-shop-home || die "the shop no longer answers after the attacks"
+    delete_vm "$shop"
+    TENANT_TOKEN="$private_token"
+    delete_vm "$private"
 }
 
 cmd_up() {
