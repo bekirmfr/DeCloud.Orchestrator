@@ -488,8 +488,10 @@ public class TemplatePort
 
     /// <summary>
     /// How another VM that is connected to this port gets a login of its own. Null: it only gets
-    /// the way to the port.
+    /// the way to the port. Its scripts run as root, so only our own templates have them: the
+    /// API neither takes nor shows them.
     /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
     public LineLogin? LineLogin { get; set; }
 }
 

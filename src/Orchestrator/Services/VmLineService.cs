@@ -51,6 +51,14 @@ public sealed class VmLineService(
     public async Task<bool> NoteAsync(VirtualMachine vm, VmLinesReport report)
     {
         if (vm.Lines is not { } end) return false;
+        // Other nodes and the owner get to see it, so only what makes sense is taken from a node.
+        report = report with
+        {
+            PublicKey = IsKey(report.PublicKey) ? report.PublicKey : null,
+            Up = (report.Up ?? []).Where(IsKey).Distinct().Take(500).ToList(),
+            Problem = report.Problem is { Length: > 300 } text ? text[..300]
+                : report.PublicKey != null && !IsKey(report.PublicKey) ? "Its node reports no usable key." : report.Problem,
+        };
         if (report is { PublicKey: null, Problem: null })
         {
             // Nothing is left in the VM. Unless it was connected again meanwhile, that was the last of it.
@@ -63,6 +71,9 @@ public sealed class VmLineService(
         vm.Lines = end with { PublicKey = report.PublicKey ?? end.PublicKey, Problem = report.Problem, Up = report.Up };
         return true;
     }
+
+    private static bool IsKey(string? value) =>
+        value is { Length: 44 } && Convert.TryFromBase64String(value, new byte[33], out var length) && length == 32;
 
     private async Task<Dictionary<string, VmLines>> WorkOutAsync(CancellationToken ct)
     {
