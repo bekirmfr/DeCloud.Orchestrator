@@ -1040,15 +1040,16 @@ only_keys() { # only_keys <vm id> <node container it runs on>
 # A server update meets a node whose tunnel still has the setup of before "SSH key only": the rule that gave
 # every visitor the node's own address. The server renews the setup, the node rebuilds its tunnel by itself.
 visitors_rule() { docker exec "$NODE_B" iptables -t nat -S POSTROUTING | grep -- '-o virbr0 '; }
-tunnel_renewed() { [ "$(visitors_rule)" = '-A POSTROUTING -o virbr0 -m conntrack ! --ctstate DNAT -j MASQUERADE' ]; }
+tunnel_renewed() { [ "$(visitors_rule)" = '-A POSTROUTING -o virbr0 -m conntrack ! --ctstate DNAT -j MASQUERADE' ] \
+    && [ "$(docker exec "$NODE_B" iptables -t mangle -S FORWARD | grep -c -- '-i virbr0 -o wg-relay .*-j DROP')" = 1 ]; }
 old_tunnel_is_renewed() {
     say "SSH keys: a node that still has the tunnel setup of before"
     docker stop "$ORCH" >/dev/null
     docker exec "$MONGO" mongosh --quiet decloud_dev --eval '
         const n = db.nodes.findOne({"CgnatInfo.WireGuardConfig": /ctstate DNAT/});
-        const old = n.CgnatInfo.WireGuardConfig.replaceAll("-m conntrack ! --ctstate DNAT ", "");
+        const old = n.CgnatInfo.WireGuardConfig.replaceAll("-m conntrack ! --ctstate DNAT ", "").replace(/^.* mangle .*\n/gm, "");
         db.nodes.updateOne({_id: n._id}, {$set: {"CgnatInfo.WireGuardConfig": old}});' >/dev/null || die "the stored setup could not be set back"
-    docker exec "$NODE_B" sh -c 'wg-quick down wg-relay && sed -i "s/-m conntrack ! --ctstate DNAT //" /etc/wireguard/wg-relay.conf \
+    docker exec "$NODE_B" sh -c 'wg-quick down wg-relay && sed -i "s/-m conntrack ! --ctstate DNAT //; / mangle /d" /etc/wireguard/wg-relay.conf \
         && wg-quick up wg-relay' >/dev/null 2>&1 || die "node B's tunnel could not be set back"
     [ "$(visitors_rule)" = '-A POSTROUTING -o virbr0 -j MASQUERADE' ] || die "node B does not have the old rule: $(visitors_rule)"
     docker start "$ORCH" >/dev/null
