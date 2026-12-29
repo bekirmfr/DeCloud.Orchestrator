@@ -119,22 +119,46 @@ public class SettlementService : ISettlementService
         });
     }
 
-    /// <summary>Split the charge between payee and platform, and store it as unpaid.</summary>
+    /// <summary>Split the charge between payee, relay and platform, and store it as unpaid.</summary>
     private async Task<bool> SaveChargeAsync(UsageRecord charge)
     {
         if (charge.TotalCost < 0)
             throw new ArgumentException("Amount must be non-negative", nameof(charge));
 
-        charge.PlatformFee = charge.TotalCost * _config.PlatformFeeRatio;
-        charge.NodeShare = charge.TotalCost - charge.PlatformFee;
+        List<UsageRecord> charges = [charge];
+        if (await RelayOfAsync(charge) is { } relayNodeId)
+            charges.Add(charge.TakeOutForRelay(relayNodeId, _config.RelayShareRatio));
 
-        await _ledger.AddAsync(charge);
+        // The fee is taken from each part, so the relay gets its ratio of what the node earns.
+        foreach (var c in charges)
+        {
+            c.PlatformFee = c.TotalCost * _config.PlatformFeeRatio;
+            c.NodeShare = c.TotalCost - c.PlatformFee;
+        }
 
-        _logger.LogInformation(
-            "Recorded {Kind} charge: VM={VmId}, Amount={Amount}, RecordId={RecordId}",
-            charge.Kind, charge.VmId, charge.TotalCost, charge.Id);
+        await _ledger.AddAsync(charges);
+
+        foreach (var c in charges)
+            _logger.LogInformation(
+                "Recorded {Kind} charge: VM={VmId}, Amount={Amount}, RecordId={RecordId}",
+                c.Kind, c.VmId, c.TotalCost, c.Id);
 
         return true;
+    }
+
+    /// <summary>
+    /// The relay that the earning node is behind, or null: a node with its own public
+    /// address needs none, and a relay that is down does nothing to be paid for.
+    /// </summary>
+    private async Task<string?> RelayOfAsync(UsageRecord charge)
+    {
+        if (charge.Kind is not (UsageKind.Compute or UsageKind.StorageReward) || charge.TotalCost == 0m || _config.RelayShareRatio == 0m)
+            return null;
+        if ((await _dataStore.GetNodeAsync(charge.NodeId))?.CgnatInfo?.AssignedRelayNodeId is not { Length: > 0 } relayNodeId)
+            return null;
+        return (await _dataStore.GetNodeAsync(relayNodeId))?.RelayInfo?.IsWorking == true
+            ? relayNodeId
+            : null;
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -156,9 +180,9 @@ public class SettlementService : ISettlementService
     {
         var owed = await _ledger.GetOwedAsync();
 
-        // A charge is owed to the operator of the node on it (which ran the VM or
-        // holds its copies), or to the wallet named on it (a template's author).
-        static bool IsOwedToNode(UsageRecord c) => c.Kind is UsageKind.Compute or UsageKind.StorageReward;
+        // A charge is owed to the operator of the node on it (which ran the VM, holds
+        // its copies or is the relay), or to the wallet named on it (a template's author).
+        static bool IsOwedToNode(UsageRecord c) => c.Kind is UsageKind.Compute or UsageKind.StorageReward or UsageKind.Relay;
         var nodeWallets = new Dictionary<string, string?>();
         foreach (var nodeId in owed.Where(IsOwedToNode).Select(c => c.NodeId).Distinct())
             nodeWallets[nodeId] = await PayableWalletAsync((await _dataStore.GetNodeAsync(nodeId))?.WalletAddress, $"node {nodeId}");

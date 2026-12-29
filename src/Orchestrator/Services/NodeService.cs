@@ -491,6 +491,7 @@ public class NodeService : INodeService
             SystemVmObligations = existingNode?.SystemVmObligations ?? new List<SystemVmObligation>(),
             PerformanceEvaluation = existingNode?.PerformanceEvaluation,
             NetworkSpeed = existingNode?.NetworkSpeed,
+            ProcessorSpeed = existingNode?.ProcessorSpeed,
             AllocationConfig = existingNode?.AllocationConfig,
             Terms = existingNode?.Terms,
             // Never null: a node between register and evaluate is read by
@@ -2725,8 +2726,7 @@ public class NodeService : INodeService
 
         // Degraded means "tunnel issues" not "relay broken"
         // We'll try to heal the tunnel rather than abandon the relay
-        if (relayNode.RelayInfo.Status != RelayStatus.Active &&
-            relayNode.RelayInfo.Status != RelayStatus.Degraded)
+        if (!relayNode.RelayInfo.IsWorking)
         {
             return false;
         }
@@ -3949,6 +3949,7 @@ public class NodeService : INodeService
                     : _pricingConfig.DefaultGpuVramPerGbPerHour,
                 HasNvmeStorage = node.HardwareInventory.Storage.Any(s => s.Type == StorageType.NVMe),
                 NetworkSpeed = node.NetworkSpeed,
+                ProcessorSpeed = node.ProcessorSpeed,
                 CpuModel = node.HardwareInventory.Cpu.Model,
                 CpuCores = node.HardwareInventory.Cpu.PhysicalCores,
             },

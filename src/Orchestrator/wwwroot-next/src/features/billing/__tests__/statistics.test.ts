@@ -45,23 +45,30 @@ describe("totals", () => {
   it("counts what a template earned as template fees", () => {
     const row = fromEarnings({
       start: yesterday.toISOString(), source: "Template", sourceId: "t1", total: 1.7, settled: 1.7,
-      resources: { ...split, cpu: 0, memory: 0 }, unspecified: 0,
+      resources: { ...split, cpu: 0, memory: 0 }, relay: 0, unspecified: 0,
     });
     expect(row.parts.templateFees).toBe(1.7);
     expect(row.parts.unspecified).toBe(0);
+  });
+  it("shows what a node earned as a relay as its own part", () => {
+    const row = fromEarnings({
+      start: today.toISOString(), source: "Node", sourceId: "n1", total: 3.5, settled: 0,
+      resources: split, relay: 0.5, unspecified: 0,
+    });
+    expect(row.parts).toMatchObject({ cpu: 1, memory: 2, relay: 0.5, unspecified: 0 });
   });
 });
 
 describe("lists as text", () => {
   const added = fromTransaction({
     txHash: "0xabc", sentAt: "2026-03-04T10:00:00Z", lastChargeAt: "2026-03-04T09:00:00Z",
-    total: 3.0000001, platformFee: 0.5, resources: { ...split, memory: 0.0000001 }, templateFees: 2, unspecified: 0,
+    total: 3.0000001, platformFee: 0.5, resources: { ...split, memory: 0.0000001 }, templateFees: 2, relay: 0.25, unspecified: 0,
   });
 
   it("gives every part, the full hash and exact amounts", () => {
     expect(transactionsText([added], "USDC", ",").split("\r\n")).toEqual([
-      "Sent (UTC),Transaction,Earned (USDC),CPU,Memory,Disk,Bandwidth,GPU,Replication,Template fees,Not recorded,Platform fee (not in earned)",
-      "2026-03-04T10:00:00Z,0xabc,3.0000001,1,0.0000001,0,0,0,0,2,0,0.5",
+      "Sent (UTC),Transaction,Earned (USDC),CPU,Memory,Disk,Bandwidth,GPU,Replication,Template fees,Relay,Not recorded,Platform fee (not in earned)",
+      "2026-03-04T10:00:00Z,0xabc,3.0000001,1,0.0000001,0,0,0,0,2,0.25,0,0.5",
     ]);
   });
   it("says so when the date was not recorded", () => {

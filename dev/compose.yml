@@ -186,6 +186,9 @@ services:
       Move__CountInterval: "00:00:01"
       Move__CopyPatience: "00:01:00"
       Move__RetryInterval: "00:00:01"
+      # The simulated nodes share one machine, so their processor test only has to work
+      # (production: 4 s per round)
+      ProcessorTest__Round: "00:00:00.1"
       # Notices are also written to the log, as if by email (production: no channel yet)
       Notices__LogChannel: "true"
       # In which country this stack's addresses are (production: DB-IP's list, monthly)

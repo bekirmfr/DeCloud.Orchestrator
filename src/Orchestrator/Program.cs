@@ -286,6 +286,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 
 builder.Services.AddSingleton<IObligationEligibility, ObligationEligibility>();
 builder.Services.AddSingleton<NetworkSpeedTest>();
+builder.Services.AddSingleton<ProcessorTest>();
 builder.Services.AddSingleton<ObligationStateGenerator>();
 
 // =====================================================
@@ -351,15 +352,16 @@ builder.Services.AddRateLimiter(options =>
             QueueLimit = 0
         });
     });
-    // A network speed test takes up this server's line, so a node can't do one after the other.
-    options.AddPolicy(NetworkSpeedTest.RateLimit, ctx =>
-        RateLimitPartition.GetFixedWindowLimiter(ctx.User.FindFirst("node_id")?.Value ?? "unknown",
-            _ => new FixedWindowRateLimiterOptions
-            {
-                PermitLimit = 3,
-                Window = TimeSpan.FromMinutes(10),
-                QueueLimit = 0
-            }));
+    // These tests take up this server's line or processor, so a node can't do one after the other.
+    foreach (var test in new[] { NetworkSpeedTest.RateLimit, ProcessorTest.RateLimit })
+        options.AddPolicy(test, ctx =>
+            RateLimitPartition.GetFixedWindowLimiter(ctx.User.FindFirst("node_id")?.Value ?? "unknown",
+                _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 3,
+                    Window = TimeSpan.FromMinutes(10),
+                    QueueLimit = 0
+                }));
 });
 
 builder.Services.AddEndpointsApiExplorer();

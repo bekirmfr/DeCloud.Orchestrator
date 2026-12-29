@@ -1,3 +1,5 @@
+using DeCloud.Shared.Models;
+
 namespace Orchestrator.Models;
 
 /// <summary>
@@ -35,6 +37,7 @@ public sealed class NodeView
     public ResourceSnapshot? TotalResources { get; set; }
     public ResourceSnapshot? AllocatedResources { get; set; }
     public NetworkSpeed? NetworkSpeed { get; set; }
+    public ProcessorSpeed? ProcessorSpeed { get; set; }
     public NodeTerms? Terms { get; set; }
 
     // ---- Tier 2: owner or admin only (null → omitted by WhenWritingNull) ----
@@ -79,6 +82,7 @@ public sealed class NodeView
             TotalResources = n.TotalResources,
             AllocatedResources = n.AllocatedResources,
             NetworkSpeed = n.NetworkSpeed,
+            ProcessorSpeed = n.ProcessorSpeed,
             Terms = n.Terms,
         };
 
@@ -98,7 +102,7 @@ public sealed class NodeView
             v.ReservedResources = n.ReservedResources;
             v.PendingPayout = n.PendingPayout;
             v.TotalEarned = n.TotalEarned;
-            v.RelayInfo = RelayView.From(n.RelayInfo);
+            v.RelayInfo = RelayView.From(n);
             v.DhtInfo = DhtView.From(n.DhtInfo);
             v.BlockStoreInfo = BlockStoreView.From(n.BlockStoreInfo);
         }
@@ -118,23 +122,21 @@ public sealed class RelayView
     public int MaxCapacity { get; set; }
     public int CurrentLoad { get; set; }
     public List<string> ConnectedNodeIds { get; set; } = new();
-    public decimal RelayFeePerHour { get; set; }
     public string? Region { get; set; }
     public RelayStatus Status { get; set; }
     public DateTime LastHealthCheck { get; set; }
     // WireGuardPrivateKey is deliberately NOT projected.
 
-    public static RelayView? From(RelayNodeInfo? r) => r is null ? null : new RelayView
+    public static RelayView? From(Node n) => n.RelayInfo is not { } r ? null : new RelayView
     {
         RelayVmId = r.RelayVmId,
         WireGuardEndpoint = r.WireGuardEndpoint,
         WireGuardPublicKey = r.WireGuardPublicKey,
         TunnelIp = r.TunnelIp,
         RelaySubnet = r.RelaySubnet,
-        MaxCapacity = r.MaxCapacity,
+        MaxCapacity = n.RelaySeats,
         CurrentLoad = r.CurrentLoad,
         ConnectedNodeIds = r.ConnectedNodeIds,
-        RelayFeePerHour = r.RelayFeePerHour,
         Region = r.Region,
         Status = r.Status,
         LastHealthCheck = r.LastHealthCheck,

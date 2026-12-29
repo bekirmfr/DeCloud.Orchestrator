@@ -305,6 +305,11 @@ SAME_FILES='sha256sum --check --quiet /root/lab.sums && wc -l </root/lab.sums &&
 # The last number of the private addresses of a relay node's own DHT and store (RelaySubnetLayout in Shared).
 DHT_OCTET=199 STORE_OCTET=202
 reaches() { docker exec "$1" timeout 5 bash -c "exec 3<>/dev/tcp/$2" 2>/dev/null; } # reaches <container> <address>/<port>
+# page_says <code> <container> <address>: what the status page there answers (the orchestrator has no curl)
+page_says() {
+    docker exec "$2" timeout 10 bash -c "exec 3<>/dev/tcp/$3/8080 && printf 'GET / HTTP/1.0\r\n\r\n' >&3 && head -n1 <&3" 2>/dev/null \
+        | awk -v code="$1" '$2 == code {ok=1} END {exit !ok}'
+}
 blockstore_vm() {
     docker exec "$1" curl -fsS -m 5 http://127.0.0.1:5100/api/vms \
         | jq -er '[.[] | select(.spec.role == "BlockStore") | .spec.ipAddress][0]'
@@ -419,6 +424,13 @@ recipe_isolation() {
     private_probe="for m in $members; do timeout 5 bash -c \"exec 3<>/dev/tcp/\$m\" 2>/dev/null && echo -n \"\$m \"; done; echo done"
     got="$(in_vm "$NODE_B" "$VM" "$private_probe")" || true
     [ "$got" = done ] || die "a customer's VM reached the private network: $got"
+
+    # The status pages name every node and VM. Node B is a member as any node owner's is.
+    say "Isolation: a node can't read the status pages of another node's system VMs"
+    for member in "$net.254" "$net.$DHT_OCTET" "$net.$STORE_OCTET"; do
+        wait_for 300 "the page on $member to answer the orchestrator" page_says 200 "$ORCH" "$member"
+        page_says 403 "$NODE_B" "$member" || die "node B can read the status page on $member"
+    done
 
     # The neighbour rents a VM on the same node with another wallet. The node itself
     # reaches both services, so they do run. A closed bridge is not enough: the host and

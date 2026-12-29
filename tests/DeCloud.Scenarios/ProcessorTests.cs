@@ -1,0 +1,93 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using DeCloud.Shared;
+using Xunit;
+
+namespace DeCloud.Scenarios;
+
+/// <summary>
+/// What a node's processor delivers is what the orchestrator measured, never what the node says.
+/// These tests do the node's side themselves, honestly and not.
+/// </summary>
+[Collection(StackCollection.Name)]
+[Trait("Recipe", "ops")]
+public sealed class ProcessorTests(Stack stack)
+{
+    private const string Path = "/api/nodes/me/processor-test";
+
+    [Fact]
+    public async Task A_node_that_claims_more_cores_than_it_has_is_shown_with_what_it_delivers()
+    {
+        var (nodeId, token) = await new Operator(stack).RegisterAsync();
+        using var node = stack.NewClient(token);
+        Assert.False((await NodeAsync(node, nodeId)).TryGetProperty("processorSpeed", out _));
+
+        // It says 16 and does the work on one, a core after the other.
+        var step = await StartAsync(node, 16);
+        while (!step.TryGetProperty("result", out _))
+            step = await PlainAsync(await AnswerAsync(node, step, Work(step)));
+
+        var speed = (await NodeAsync(node, nodeId)).GetProperty("processorSpeed");
+        Assert.Equal(16, speed.GetProperty("claimedCores").GetInt32());
+        Assert.InRange(speed.GetProperty("coresDelivered").GetDouble(), 1, 3);
+        await DeregisterAsync(node, nodeId);
+    }
+
+    [Fact]
+    public async Task A_dishonest_node_gets_no_result()
+    {
+        var (nodeId, token) = await new Operator(stack).RegisterAsync();
+        var (otherId, otherToken) = await new Operator(stack).RegisterAsync();
+        using var node = stack.NewClient(token);
+        using var other = stack.NewClient(otherToken);
+        Assert.Equal(HttpStatusCode.BadRequest, (await other.PostAsJsonAsync(Path, new { cores = 0 })).StatusCode);
+
+        // Invented numbers.
+        var step = await StartAsync(node, 4);
+        var states = Work(step);
+        Assert.Equal(HttpStatusCode.NotFound, (await AnswerAsync(other, step, states)).StatusCode);
+        foreach (var s in states) Random.Shared.NextBytes(s);
+        Assert.Equal(HttpStatusCode.BadRequest, (await AnswerAsync(node, step, states)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await AnswerAsync(node, step, Work(step))).StatusCode);
+
+        // The right numbers of the round before.
+        step = await StartAsync(node, 4);
+        states = Work(step);
+        step = await PlainAsync(await AnswerAsync(node, step, states));
+        Assert.Equal(HttpStatusCode.BadRequest, (await AnswerAsync(node, step, states)).StatusCode);
+
+        // Nothing at all.
+        step = await StartAsync(node, 4);
+        Assert.Equal(HttpStatusCode.BadRequest, (await AnswerAsync(node, step, [])).StatusCode);
+
+        // Checking takes the server's time: three tests in ten minutes.
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await node.PostAsJsonAsync(Path, new { cores = 4 })).StatusCode);
+        Assert.False((await NodeAsync(node, nodeId)).TryGetProperty("processorSpeed", out _));
+        await DeregisterAsync(node, nodeId);
+        await DeregisterAsync(other, otherId);
+    }
+
+    private static List<byte[]> Work(JsonElement step) =>
+        [.. step.GetProperty("starts").EnumerateArray().Select(s => ProcessorWork.Run(
+            s.GetBytesFromBase64(), step.GetProperty("pieces").GetInt32(), step.GetProperty("stepsPerPiece").GetInt32()))];
+
+    private static async Task<JsonElement> StartAsync(HttpClient node, int cores) =>
+        await PlainAsync(await node.PostAsJsonAsync(Path, new { cores }));
+
+    private static Task<HttpResponseMessage> AnswerAsync(HttpClient node, JsonElement step, List<byte[]> states) =>
+        node.PostAsJsonAsync($"{Path}/{step.GetProperty("testId").GetString()}/next", new { states });
+
+    private static async Task<JsonElement> PlainAsync(HttpResponseMessage response)
+    {
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.IsSuccessStatusCode, $"HTTP {(int)response.StatusCode} {text}");
+        return JsonSerializer.Deserialize<JsonElement>(text);
+    }
+
+    private static async Task<JsonElement> NodeAsync(HttpClient node, string nodeId) =>
+        (await Tenant.ReadAsync(await node.GetAsync($"/api/nodes/{nodeId}"), "node")).GetProperty("data");
+
+    private static async Task DeregisterAsync(HttpClient node, string nodeId) =>
+        await Tenant.ReadAsync(await node.PostAsJsonAsync($"/api/nodes/{nodeId}/deregister", new { reason = "scenario test" }), "deregister");
+}

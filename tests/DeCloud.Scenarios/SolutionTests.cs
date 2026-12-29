@@ -386,7 +386,10 @@ public sealed class SolutionTests
         }
         Assert.True((await ViewAsync(api, url)).GetProperty("health").GetProperty("healthy").GetBoolean());
 
-        // Back in use for the other tests.
+        // Back in use for the other tests, without what it still ran from before.
+        foreach (var name in new[] { "web", "db", "main" })
+            await Stack.Eventually($"the lost node to give up {name}", TimeSpan.FromMinutes(3), async () =>
+                await SimNodes.CallAsync(host, "GET", $"/api/vms/{results[name]}") == null);
         await Stack.Eventually("a copy to be confirmed again", TimeSpan.FromMinutes(4), () => ReplicationTests.IsConfirmedAsync(_stack, results["web"]));
         foreach (var vm in results.Values) await tenant.DeleteVmAsync(vm);
     }

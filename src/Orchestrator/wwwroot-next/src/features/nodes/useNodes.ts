@@ -1,4 +1,5 @@
 import type { NetworkSpeed } from "./networkSpeed";
+import type { ProcessorSpeed } from "./processorSpeed";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Api } from "../../api/client";
 import { sameAddress } from "../../auth/deriveStatus";
@@ -52,6 +53,7 @@ export interface OrchNode {
   allocatedResources?: NodeResources;
   reservedResources?: NodeResources;
   networkSpeed?: NetworkSpeed | null;
+  processorSpeed?: ProcessorSpeed | null;
   terms?: NodeTerms | null;        // on top of DeCloud's own; null = none
   vmsWithoutTerms?: number;        // VMs on it whose owners haven't accepted them; owner only
   locality?: NodeLocalityInfo;
@@ -71,6 +73,7 @@ export interface NodeCapabilities {
   cpuModel?: string;
   hasNvmeStorage?: boolean;
   networkSpeed?: NetworkSpeed | null;
+  processorSpeed?: ProcessorSpeed | null;
 }
 
 // Public marketplace advertisement returned by /search.

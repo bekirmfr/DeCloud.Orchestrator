@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Text.Json;
 using DeCloud.Shared.Enums;
 using Xunit;
@@ -117,6 +118,115 @@ public sealed class BillingTests
     }
 
     [Fact]
+    public async Task A_relay_earns_its_part_of_what_the_node_behind_it_earns_and_the_customer_pays_the_same()
+    {
+        const decimal relayShare = 0.05m, afterFee = 0.85m; // Payment:RelayShareRatio, PlatformFeeRatio
+        static bool IsRelay(JsonElement charge) => charge.GetProperty("kind").GetString() == "Relay";
+        static decimal Cost(JsonElement charge) => charge.GetProperty("cost").GetDecimal();
+
+        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
+        var vmId = await tenant.CreateVmAsync(cpuCores: 4, memoryGb: 4);
+        var host = (await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout)).GetProperty("nodeId").GetString()!;
+        var relay = await tenant.GetOtherNodeAsync(host);
+        try
+        {
+            await SimNodes.PutBehindRelayAsync(_stack, host, relay, behind: true);
+            // It has a seat for every 10 Mbps of its line, not the 50 of a fast one.
+            using (var http = _stack.NewClient())
+            {
+                var speed = (await http.GetFromJsonAsync<JsonElement>("/api/nodes/search")).GetProperty("data").EnumerateArray()
+                    .Single(n => n.GetProperty("nodeId").GetString() == relay)
+                    .GetProperty("capabilities").GetProperty("networkSpeed").GetProperty("slowerBitsPerSecond").GetInt64();
+                var seats = (await http.GetFromJsonAsync<JsonElement>("/api/relay/mesh-status")).GetProperty("relays").EnumerateArray()
+                    .Single(r => r.GetProperty("relay_id").GetString() == relay).GetProperty("capacity").GetInt64();
+                Assert.InRange(seats, 1, 49);
+                Assert.Equal(speed / 10_000_000, seats);
+            }
+            await _stack.EventuallySettled("the relay's part to be settled", TimeSpan.FromMinutes(3), async () =>
+                (await tenant.GetUsageAsync(vmId)).Any(u => IsRelay(u) && u.GetProperty("settled").GetBoolean()));
+
+            var usage = await tenant.GetUsageAsync(vmId);
+            var forRelay = usage.Where(IsRelay).ToList();
+            // Each comes out of one charge of the host, for the same time and the same resources.
+            var ofHost = forRelay.Select(r => Assert.Single(usage, u => !IsRelay(u)
+                && u.GetProperty("createdAt").GetDateTime() == r.GetProperty("createdAt").GetDateTime())).ToList();
+            Assert.All(forRelay.Zip(ofHost), pair =>
+            {
+                var whole = Cost(pair.First) + Cost(pair.Second);
+                Assert.InRange(Cost(pair.First), whole * relayShare - 0.000000001m, whole * relayShare);
+                AssertChargeAddsUp(pair.First, "Relay");
+                AssertComputeChargeAddsUp(pair.Second);
+            });
+            // The customer pays the VM's price, not more.
+            var rate = (await tenant.GetVmAsync(vmId)).GetProperty("vm").GetProperty("billingInfo").GetProperty("hourlyRateCrypto").GetDecimal();
+            Assert.All(forRelay.Zip(ofHost), pair =>
+            {
+                var hours = (decimal)TimeSpan.Parse(pair.First.GetProperty("duration").GetString()!).TotalHours;
+                Assert.InRange(Cost(pair.First) + Cost(pair.Second), rate * hours - rate / 3_600_000m, rate * hours + rate / 3_600_000m);
+            });
+
+            // On the chain it is the relay's own part, for the operator of the relay.
+            var relayWallet = await tenant.GetNodeWalletAsync(relay);
+            var settled = forRelay.Where(u => u.GetProperty("settled").GetBoolean()).ToList();
+            var transactions = settled.Select(u => u.GetProperty("settlementTxHash").GetString()).ToHashSet();
+            var additions = (await _stack.GetAdditionsAsync()).Where(a => transactions.Contains(a.TxHash)).ToList();
+            Assert.All(additions, a => Assert.Equal(a.Amount, a.Parts.Sum()));
+            var paid = additions.Where(a => a.Payee.Equals(relayWallet, StringComparison.OrdinalIgnoreCase)).Sum(a => a.Parts[7]);
+            var earned = settled.Sum(Cost) * afterFee;
+            Assert.InRange(paid, earned - 0.000001m * transactions.Count, earned + 0.000009m * transactions.Count);
+            Assert.All(additions, a => Assert.True(a.Parts[7] == 0m || a.Payee.Equals(relayWallet, StringComparison.OrdinalIgnoreCase)));
+        }
+        finally
+        {
+            await SimNodes.PutBehindRelayAsync(_stack, host, relay, behind: false);
+        }
+        await tenant.DeleteVmAsync(vmId);
+    }
+
+    [Fact]
+    public async Task A_node_without_a_working_relay_gets_no_new_vms_and_nobody_pays_or_earns()
+    {
+        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
+        var vmId = await tenant.CreateVmAsync(cpuCores: 4, memoryGb: 4);
+        var host = (await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout)).GetProperty("nodeId").GetString()!;
+        var relay = await tenant.GetOtherNodeAsync(host);
+        async Task<int> ChargesAsync() => (await tenant.GetUsageAsync(vmId)).Count();
+        await Stack.Eventually("the first charge", TimeSpan.FromMinutes(1), async () => await ChargesAsync() > 0);
+        int charges;
+        try
+        {
+            await SimNodes.PutBehindRelayAsync(_stack, host, relay, behind: true, relayWorks: false);
+            await Stack.Eventually("billing to pause", TimeSpan.FromMinutes(1), async () =>
+                (await SimNodes.OrchestratorLogAsync()).Contains($"VM {vmId}: pausing billing: Node has no working relay"));
+            charges = await ChargesAsync();
+            await Task.Delay(TimeSpan.FromSeconds(20)); // Four billing rounds.
+            Assert.Equal(charges, await ChargesAsync());
+            // The machine is fine and says so: the VM keeps running where it is.
+            var vm = await tenant.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.Zero);
+            Assert.Equal(host, vm.GetProperty("nodeId").GetString());
+            // But it gets no new ones, which nobody could reach.
+            using var api = tenant.Api();
+            var refused = await api.PostAsJsonAsync("/api/vms", new
+            {
+                name = "no-relay", nodeId = host,
+                spec = new { virtualCpuCores = 1, memoryBytes = 1L << 30, diskBytes = 10L << 30, replicationFactor = 0 },
+            });
+            Assert.Contains("no relay works for it", await refused.Content.ReadAsStringAsync());
+        }
+        finally
+        {
+            await SimNodes.PutBehindRelayAsync(_stack, host, relay, behind: false);
+        }
+        var back = DateTime.UtcNow;
+        await Stack.Eventually("billing to go on", TimeSpan.FromMinutes(2), async () => await ChargesAsync() > charges);
+        // The time without a relay is not charged afterwards.
+        Assert.All((await tenant.GetUsageAsync(vmId)).Where(u => u.GetProperty("createdAt").GetDateTime() > back), u =>
+            Assert.True(u.GetProperty("createdAt").GetDateTime() - TimeSpan.Parse(u.GetProperty("duration").GetString()!)
+                > back - TimeSpan.FromSeconds(20)));
+        await tenant.DeleteVmAsync(vmId);
+    }
+
+    [Fact]
     public async Task A_vm_is_warned_about_when_credit_gets_low_stopped_at_zero_and_starts_again_after_buying_credits()
     {
         // Credit for about two and a half minutes of this VM. The stack warns when less than two
@@ -193,9 +303,11 @@ public sealed class BillingTests
         charge.GetProperty("split").GetProperty("replication").GetDecimal();
 
     /// <summary>Every compute charge says what it is made of, and the parts are the whole.</summary>
-    private static void AssertComputeChargeAddsUp(JsonElement charge)
+    private static void AssertComputeChargeAddsUp(JsonElement charge) => AssertChargeAddsUp(charge, "Compute");
+
+    private static void AssertChargeAddsUp(JsonElement charge, string kind)
     {
-        Assert.Equal("Compute", charge.GetProperty("kind").GetString());
+        Assert.Equal(kind, charge.GetProperty("kind").GetString());
 
         var split = charge.GetProperty("split");
         decimal Part(string name) => split.GetProperty(name).GetDecimal();
