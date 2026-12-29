@@ -254,7 +254,7 @@ public class NodeMarketplaceService : INodeMarketplaceService
                     - node.UsedResources.GpuVramBytes
                     - node.ReservedResources.GpuVramBytes),
                 HasNvmeStorage = node.HardwareInventory.Storage.Any(s => s.Type == StorageType.NVMe),
-                HighBandwidth = (node.HardwareInventory.Network.BandwidthBitsPerSecond ?? 0) > 1_000_000_000,
+                NetworkSpeed = node.NetworkSpeed,
                 CpuModel = node.HardwareInventory.Cpu.Model,
                 CpuCores = node.HardwareInventory.Cpu.PhysicalCores,
             },

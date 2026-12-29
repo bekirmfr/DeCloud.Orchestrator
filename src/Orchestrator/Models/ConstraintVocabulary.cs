@@ -173,8 +173,15 @@ public static class ConstraintTargets
         public static class Network
         {
             /// <summary>
-            /// True when the node's declared network bandwidth exceeds
-            /// 1 Gbps. Use <c>eq true</c> for high-throughput workloads.
+            /// Measured speed between the node and this server in Mbps, the slower
+            /// direction (see NetworkSpeedTest). No value until the node was measured,
+            /// so it then matches no rule.
+            /// </summary>
+            public const string SpeedMbps = "node.network.speedMbps";
+
+            /// <summary>
+            /// True when <see cref="SpeedMbps"/> is over 1000. Not offered any more;
+            /// kept for the rules that are stored with it.
             /// </summary>
             public const string HighBandwidth = "node.network.highBandwidth";
 

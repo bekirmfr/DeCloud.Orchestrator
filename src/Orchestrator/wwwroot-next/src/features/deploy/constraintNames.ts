@@ -74,6 +74,7 @@ export const TARGET_NAMES: Record<string, TargetName> = {
   "node.gpu.vramBytes": { group: "GPU", label: "GPU memory", operators: AT_LEAST, choices: amounts([8, 12, 16, 24, 48, 80], " GB", 1024 ** 3) },
   "node.gpu.proxiedAvailable": { group: "GPU", label: "Shared GPU available", operators: ["eq"], choices: YES_NO },
   "node.gpu.passthroughAvailable": { group: "GPU", label: "Whole GPU available", operators: ["eq"], choices: YES_NO },
+  "node.network.speedMbps": { group: "Network", label: "Network speed", operators: AT_LEAST, choices: amounts([10, 50, 100, 250, 500], " Mbps") },
   "node.network.highBandwidth": { group: "Network", label: "Over 1 Gbps network", operators: ["eq"], choices: YES_NO },
   "node.network.hasPublicIp": { group: "Network", label: "Public IP", operators: ["eq"], choices: YES_NO },
   "node.reputation.uptimePercent": { group: "Reputation", label: "Uptime", operators: AT_LEAST, choices: amounts([90, 95, 99, 99.9], "%") },
@@ -95,9 +96,11 @@ const OPERATOR_NAMES: Record<string, string> = {
 
 /**
  * Not offered, but still understood by the server for stored rules: the older name of
- * node.locality.country, and a check that every location rule now includes.
+ * node.locality.country, a check that every location rule now includes, and the yes or no
+ * from before node.network.speedMbps.
  */
-const isOutdated = (target: string) => target === "node.country" || target === "node.locality.locationMismatch";
+const isOutdated = (target: string) =>
+  ["node.country", "node.locality.locationMismatch", "node.network.highBandwidth"].includes(target);
 
 export const targetName = (target: string) => TARGET_NAMES[target]?.label ?? target;
 export const operatorName = (operator: string) => OPERATOR_NAMES[operator] ?? operator;
@@ -106,7 +109,7 @@ export const operatorName = (operator: string) => OPERATOR_NAMES[operator] ?? op
 export function targetGroups(vocab: ConstraintVocabulary | undefined): [string, string[]][] {
   const groups = new Map<string, string[]>();
   const add = (group: string, target: string) => groups.set(group, [...(groups.get(group) ?? []), target]);
-  for (const [t, name] of Object.entries(TARGET_NAMES)) if (vocab?.targets.includes(t)) add(name.group, t);
+  for (const [t, name] of Object.entries(TARGET_NAMES)) if (vocab?.targets.includes(t) && !isOutdated(t)) add(name.group, t);
   for (const t of vocab?.targets ?? []) if (!TARGET_NAMES[t] && !isOutdated(t)) add("Other", t);
   return [...groups];
 }
@@ -137,6 +140,7 @@ function valueName(target: string, value: unknown): string {
   if (target === "node.locality.region" || target === "node.locality.zone") return placeName(String(value)) ?? String(value);
   if (target === "node.gpu.vramBytes") return `${Number(value) / 1024 ** 3} GB`;
   if (target === "node.reputation.uptimePercent") return `${value}%`;
+  if (target === "node.network.speedMbps") return `${value} Mbps`;
   return value === true ? "yes" : value === false ? "no" : String(value ?? "");
 }
 

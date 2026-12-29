@@ -47,7 +47,7 @@ public class VmMigrationController(
 
         static MigrationOption Option(MoveTarget t) => new(
             t.Node.Id, t.Node.Name, t.Node.Locality?.Country, t.Node.Locality?.CountryConfirmed == true, t.Node.Locality?.Region,
-            t.HourlyRate, t.Node.UptimePercentage, t.Node.HardwareInventory.Network.BandwidthBitsPerSecond);
+            t.HourlyRate, t.Node.UptimePercentage, t.Node.NetworkSpeed);
     }
 
     [HttpPost]
@@ -129,5 +129,5 @@ public class VmMigrationController(
     /// <param name="NetworkBitsPerSecond">What the network card can do, not a measurement.</param>
     public record MigrationOption(
         string NodeId, string Name, string? Country, bool CountryConfirmed, string? Region,
-        decimal HourlyRate, double UptimePercentage, long? NetworkBitsPerSecond);
+        decimal HourlyRate, double UptimePercentage, NetworkSpeed? NetworkSpeed);
 }

@@ -422,7 +422,8 @@ recipe_network() {
     before="$(pushed_commands)"
     customer_vm lab-tenant-vm 0; vm="$VM"
     pushed_more_than "$before" || die "node B got no command pushed through the tunnel"
-    docker exec "$NODE_B" virsh domstate "$vm" | grep -q running || die "node B's libvirt does not run VM $vm"
+    # No "| grep -q": it leaves at the first match, and virsh, still writing, then counts as failed.
+    [ "$(docker exec "$NODE_B" virsh domstate "$vm")" = running ] || die "node B's libvirt does not run VM $vm"
 
     say "Network: a custom port of that VM answers on node A's public address"
     local port
@@ -546,7 +547,7 @@ has_size() { # has_size <node container> <vm id> <cores> <memory in MB> <disk in
 runs_on() { [ "$(vm_node "$1")" = "$2" ] && vm_is "$1" 3 && move_at "$1" none; }
 port_of() { api GET "/api/vms/$1/direct-access" | jq -er '.portMappings[] | select(.vmPort == 22) | .publicPort'; }
 port_answers() { local port; port="$(port_of "$1")" && custom_port_answers "$port"; }
-vm_gone_from() { ! docker exec "$1" virsh list --all --name | grep -q "$2"; }
+vm_gone_from() { local names; names="$(docker exec "$1" virsh list --all --name)" && [[ "$names" != *"$2"* ]]; }
 
 cmd_logs() {
     for c in "$NODE_A" "$NODE_B" "$NODE_C"; do

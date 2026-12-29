@@ -222,8 +222,11 @@ public class ConstraintEvaluator : IConstraintEvaluator
         // ─── Network ────────────────────────────────────────────────────
         r[ConstraintTargets.Node.Network.HighBandwidth] = new TargetDescriptor(
             ConstraintTargets.Node.Network.HighBandwidth, ConstraintValueType.Boolean,
-            (n, _) => (object?)(
-                (n.HardwareInventory.Network.BandwidthBitsPerSecond ?? 0) > 1_000_000_000));
+            (n, _) => (object?)(n.NetworkSpeed?.SlowerBitsPerSecond > 1_000_000_000));
+
+        r[ConstraintTargets.Node.Network.SpeedMbps] = new TargetDescriptor(
+            ConstraintTargets.Node.Network.SpeedMbps, ConstraintValueType.Numeric,
+            (n, _) => (object?)(n.NetworkSpeed?.SlowerBitsPerSecond / 1e6));
 
         // NatType.None = public IP matches private IP = direct internet
         // connection, no NAT or CGNAT in the path. Any other NatType

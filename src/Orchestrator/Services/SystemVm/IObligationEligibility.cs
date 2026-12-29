@@ -65,7 +65,7 @@ public interface IObligationEligibility
 
     /// <summary>
     /// Relay requires a public IP, ≥2 physical cores, ≥4 GB RAM,
-    /// and ≥50 Mbps bandwidth (when measured).
+    /// and ≥50 Mbps measured in both directions.
     /// </summary>
     EligibilityResult CheckRelay(Node node);
 

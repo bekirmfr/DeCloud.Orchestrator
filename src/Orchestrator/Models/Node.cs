@@ -87,6 +87,12 @@ public class Node
     /// </summary>
     public NodePerformanceEvaluation? PerformanceEvaluation { get; set; }
     /// <summary>
+    /// Speed of the line between the node and this server, measured by NetworkSpeedTest. Null until
+    /// the node has done the test. Not the speed in HardwareInventory: that is what the node says
+    /// its network card can do.
+    /// </summary>
+    public NetworkSpeed? NetworkSpeed { get; set; }
+    /// <summary>
     /// Physical capability totals. Set at evaluate time from HardwareInventory
     /// and PerformanceEvaluation. Represents what the hardware CAN do.
     /// </summary>
@@ -104,6 +110,26 @@ public class Node
     /// Set at allocate time. Scheduling checks: AllocatedResources - UsedResources ≥ requested.
     /// </summary>
     public ResourceSnapshot AllocatedResources { get; set; } = new();
+
+    /// <summary>What the operator's percentages make of TotalResources; the defaults where none are set.</summary>
+    public ResourceSnapshot ResolveAllocation()
+    {
+        var config = AllocationConfig ?? new AllocationConfig();
+        // Nodes evaluated before TotalResources had GPU memory: the sum of the inventory.
+        var totalProxiedVram = TotalResources.GpuVramBytes > 0
+            ? TotalResources.GpuVramBytes
+            : HardwareInventory.Gpus.Where(g => g.IsAvailableForProxiedSharing).Sum(g => g.MemoryBytes);
+
+        return new ResourceSnapshot
+        {
+            ComputePoints = (int)(TotalResources.ComputePoints * config.EffectiveCpuPercent),
+            MemoryBytes = (long)(TotalResources.MemoryBytes * config.EffectiveMemoryPercent),
+            StorageBytes = (long)(TotalResources.StorageBytes * config.EffectiveStoragePercent),
+            GpuVramBytes = config.GpuVramPercent.HasValue
+                ? (long)(totalProxiedVram * config.GpuVramPercent.Value)
+                : totalProxiedVram, // null = 100%
+        };
+    }
 
     public ResourceSnapshot ReservedResources { get; set; } = new();
 
@@ -298,6 +324,16 @@ public enum NodeStatus
     Maintenance,
     Draining,    // No new VMs, existing VMs running
     Suspended    // Suspended for violations
+}
+
+public class NetworkSpeed
+{
+    public long DownloadBitsPerSecond { get; set; }
+    public long UploadBitsPerSecond { get; set; }
+    public DateTime MeasuredAt { get; set; }
+
+    /// <summary>The slower direction: the one that counts where a node has to be fast enough.</summary>
+    public long SlowerBitsPerSecond => Math.Min(DownloadBitsPerSecond, UploadBitsPerSecond);
 }
 
 // DTOs for API communication

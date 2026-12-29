@@ -83,7 +83,8 @@ public class NodeCapabilities
     /// <summary>Effective per-GB-per-hour rate for Proxied VRAM reservations (floor-clamped).</summary>
     public decimal GpuVramPerGbPerHour { get; set; }
     public bool HasNvmeStorage { get; set; }
-    public bool HighBandwidth { get; set; } // >1Gbps
+    /// <summary>Measured by the server. Null until the node has done the test.</summary>
+    public NetworkSpeed? NetworkSpeed { get; set; }
     public string CpuModel { get; set; } = string.Empty;
     public int CpuCores { get; set; }
 }
