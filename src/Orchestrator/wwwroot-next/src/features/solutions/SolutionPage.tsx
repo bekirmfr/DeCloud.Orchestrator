@@ -153,7 +153,7 @@ function ToDo({ view: { solution }, pendingLines, onDone }: { view: SolutionView
       {plan?.fits && !work && <p>Nothing to start. It is on its way or done already.</p>}
       {apply.error && <p role="alert" className="solution-error">{apply.error.message}</p>}
       {plan && (work || !plan.fits) && (
-        <button className="btn-primary" disabled={!plan.fits || !!plan.creditRefusal || check.isPlaceholderData || apply.isPending}
+        <button className="btn-primary" style={{ marginTop: 12 }} disabled={!plan.fits || !!plan.creditRefusal || check.isPlaceholderData || apply.isPending}
           onClick={() => apply.mutate({ solution, check: plan }, { onSuccess: onDone })}>
           {apply.isPending ? "Starting…" : "Do this"}
         </button>

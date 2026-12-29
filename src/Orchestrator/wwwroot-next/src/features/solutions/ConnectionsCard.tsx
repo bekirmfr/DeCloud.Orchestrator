@@ -41,7 +41,7 @@ export function ConnectionsCard({ vm, solutions }: { vm: VmDetail; solutions: So
       )}
       {adding
         ? <Connect vm={vm} onClose={() => setAdding(false)} />
-        : running && <button className="btn-ghost" onClick={() => setAdding(true)}>Connect to another VM</button>}
+        : running && <button className="btn-ghost" style={{ marginTop: 12 }} onClick={() => setAdding(true)}>Connect to another VM</button>}
     </>
   );
 }
@@ -69,7 +69,7 @@ function Connect({ vm, onClose }: { vm: VmDetail; onClose: () => void }) {
 
   if (others?.length === 0) return <p className="solution-note">You have no other running VM.</p>;
   return (
-    <form onSubmit={(e) => {
+    <form className="solution-connect" onSubmit={(e) => {
       e.preventDefault();
       if (design && plan) connect.mutate({ design, check: plan }, { onSuccess: onClose });
     }}>

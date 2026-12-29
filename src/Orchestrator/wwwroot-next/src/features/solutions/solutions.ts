@@ -83,7 +83,7 @@ export function describeProblem(reason: string, rules: Constraint[] = []): strin
 }
 
 const LINE_STATE: Record<LineState, string> = {
-  planned: "Not set up yet", up: "Connected", down: "Not connected", leaving: "Still there until you do what is left to do",
+  planned: "Not set up yet", up: "Connected", down: "Not connected", leaving: "Is removed once you confirm it under \"What is left to do\"",
 };
 export const describeLineState = (line: LineHealth) => line.problem ?? LINE_STATE[line.state];
 export const describePort = (line: SolutionLine) => `port ${line.port}${line.protocol === "udp" ? " (UDP)" : ""}`;
