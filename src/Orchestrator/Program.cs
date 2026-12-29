@@ -190,7 +190,6 @@ builder.Services.AddSingleton<HttpClient>();
 builder.Services.AddSingleton<INodeService, NodeService>();
 builder.Services.AddSingleton<NodeAgentKeys>();
 builder.Services.AddSingleton<NodeAgentTls>();
-builder.Services.AddSingleton<VmExportLinks>();
 builder.Services.AddSingleton<IVmNameService, VmNameService>();
 builder.Services.AddSingleton<IVmService, VmService>();
 builder.Services.AddHostedService<TenantVmReconciler>();

@@ -82,7 +82,7 @@ const HELP = {
     varResolverKey: "Advanced: bind to a platform resolver with a different name. Defaults to the variable name.",
     artifacts: "Files attached to the template. External (HTTPS + SHA256) or inline (small text/config, or an uploaded file). Binaries must be external.",
     visibility: "Public appears in the marketplace; Private is visible only to you.",
-    pricingModel: "Free, or a one-time fee charged each time someone deploys it. A customer can also export an image of their VM and run it elsewhere without another fee.",
+    pricingModel: "Free, or a one-time fee charged each time someone deploys it.",
     templatePrice: "Credits charged per deploy, used when pricing is Per deploy. One credit is 1 USD; your share is paid out in USDC.",
     estimatedCostPerHour: "Your estimate of the hourly running cost in credits, shown to deployers.",
 };

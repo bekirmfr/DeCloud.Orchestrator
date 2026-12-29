@@ -39,17 +39,6 @@ public sealed class NodeAgentTls : IDisposable
             : $"{(webSocket ? "ws" : "http")}://{host}:{httpPort}";
 
     /// <summary>
-    /// The base URL of the node's agent, behind CGNAT through the tunnel. Null while the node
-    /// has no address.
-    /// </summary>
-    public static string? AddressOf(Node node)
-    {
-        if (string.IsNullOrEmpty(node.PublicIp)) return null;
-        var host = node.CgnatInfo?.TunnelIp is { Length: > 0 } tunnelIp ? tunnelIp : node.PublicIp;
-        return BaseUrl(node, host, node.AgentPort > 0 ? node.AgentPort : 5100);
-    }
-
-    /// <summary>
     /// A client for calls to this node's agent. Cheap to create; the connection
     /// pool behind it is shared per certificate. Dispose it after use.
     /// </summary>
