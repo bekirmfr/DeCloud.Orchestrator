@@ -12,7 +12,8 @@ export function SolutionsPage() {
       <Link to="/vms">← VMs</Link>
       <h1>Solutions</h1>
       <p className="solution-note">
-        VMs that belong together, with the rules between them. To make one, deploy a VM and choose "On the same node as" one that runs already.
+        VMs that belong together, with the rules and private connections between them. To make one, deploy a VM and choose "On the same node as" one
+        that runs already, or open a VM's page and choose "Connect to another VM".
       </p>
       {isLoading && <p className="solution-note">Loading…</p>}
       {error && <p role="alert" className="solution-error">{error.message}</p>}

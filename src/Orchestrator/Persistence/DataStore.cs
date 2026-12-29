@@ -722,6 +722,13 @@ public class DataStore
     public async Task<List<Solution>> GetSolutionsWithVmAsync(string ownerId, string vmId) =>
         (await GetSolutionsAsync(ownerId)).Where(s => s.Parts.Any(p => p.VmId == vmId)).ToList();
 
+    /// <summary>All applied private connections, of all owners.</summary>
+    public async Task<List<(string OwnerId, AppliedLine Line)>> GetLinesInForceAsync() =>
+        _useMongoDB
+            ? (await SolutionsCollection!.Find(Builders<Solution>.Filter.Exists("LinesInForce.0")).ToListAsync())
+                .SelectMany(s => s.LinesInForce.Select(line => (s.OwnerId, line))).Distinct().ToList()
+            : [];
+
     /// <summary>The VM is now as a solution wanted it, so nothing of that is left to be done there.</summary>
     public async Task ClearMetChangesAsync(VirtualMachine vm)
     {

@@ -12,6 +12,9 @@ import type { PagedResult, VmSummary } from "../vms/useVms";
 export type RuleKind = "same-node" | "different-nodes" | "same-country" | "same-region";
 export interface SolutionRule { kind: RuleKind; parts: string[] }
 
+/** One VM may reach one port of another, over an encrypted connection of the two. */
+export interface SolutionLine { from: string; to: string; port: number; protocol: "tcp" | "udp" }
+
 export interface SolutionPart {
   name: string;
   vmId?: string | null;
@@ -19,19 +22,23 @@ export interface SolutionPart {
   new?: {
     vmId?: string; templateId?: string; templateVersion?: number;
     spec: TemplateSpec & { acceptedTerms?: AcceptedTerms }; environmentVariables?: Record<string, string>;
+    publicPorts?: number[]; // open to the internet by themselves; none unless named
   } | null;
 }
 
-export interface SolutionDesign { name: string; parts: SolutionPart[]; rules: SolutionRule[] }
+export interface SolutionDesign { name: string; parts: SolutionPart[]; rules: SolutionRule[]; lines: SolutionLine[] }
 export interface Solution extends SolutionDesign { id: string; revision: number }
 
 export interface PartHealth {
   name: string; vmId?: string | null; vmName?: string | null; status?: number | string | null;
   nodeName?: string | null; problem?: string | null;
 }
+/** planned: comes with the next apply. leaving: goes with it. */
+export type LineState = "planned" | "up" | "down" | "leaving";
+export interface LineHealth extends SolutionLine { state: LineState; problem?: string | null; address?: string | null }
 export interface SolutionView {
   solution: Solution;
-  health: { healthy: boolean; parts: PartHealth[]; brokenRules: string[] };
+  health: { healthy: boolean; parts: PartHealth[]; brokenRules: string[]; lines: LineHealth[] };
 }
 
 export type PartAction = "none" | "create" | "change-rules" | "resize" | "move";
@@ -75,22 +82,51 @@ export function describeProblem(reason: string, rules: Constraint[] = []): strin
   return rules[Number(found[1])] ? describeRejection(reason, rules) : found[2]!;
 }
 
+const LINE_STATE: Record<LineState, string> = {
+  planned: "Not set up yet", up: "Connected", down: "Not connected", leaving: "Still there until you do what is left to do",
+};
+export const describeLineState = (line: LineHealth) => line.problem ?? LINE_STATE[line.state];
+export const describePort = (line: SolutionLine) => `port ${line.port}${line.protocol === "udp" ? " (UDP)" : ""}`;
+
 export const hasWork = (check: SolutionCheck) => check.parts.some((p) => p.action !== "none");
 
-/** The solution without one of its VMs. A rule needs two, so it may go too. */
+/** The solution without one of its VMs and its connections. A rule needs two, so it may go too. */
 export const withoutPart = (design: SolutionDesign, name: string): SolutionDesign => ({
   ...design,
   parts: design.parts.filter((p) => p.name !== name),
   rules: design.rules.map((r) => ({ ...r, parts: r.parts.filter((p) => p !== name) })).filter((r) => r.parts.length > 1),
+  lines: design.lines.filter((l) => l.from !== name && l.to !== name),
 });
+
+const pairName = (first: string, second: string) => `${first.slice(0, 28)} + ${second.slice(0, 28)}`;
+
+/** One running VM connected to ports of another. */
+export function connectDesign(
+  from: { id: string; name: string }, to: { id: string; name: string }, port: number, protocols: SolutionLine["protocol"][],
+): SolutionDesign {
+  const [caller, callee] = [from.name.slice(0, 60), to.name.slice(0, 60)];
+  return {
+    name: pairName(caller, callee),
+    parts: [{ name: caller, vmId: from.id }, { name: callee, vmId: to.id }],
+    rules: [],
+    lines: protocols.map((protocol) => ({ from: caller, to: callee, port, protocol })),
+  };
+}
+
+/** What a port of a template speaks: "both" is both, and all but udp goes over tcp. */
+export const protocolsOf = (protocol?: string | null): SolutionLine["protocol"][] => {
+  const p = protocol?.toLowerCase();
+  return p === "udp" ? ["udp"] : p === "both" || p === "tcp_and_udp" ? ["tcp", "udp"] : ["tcp"];
+};
 
 /** A new VM on the same node as one that runs. */
 export function besideDesign(beside: { id: string; name: string }, name: string, made: NonNullable<SolutionPart["new"]>): SolutionDesign {
   const [first, second] = [beside.name.slice(0, 60), name.slice(0, 60)];
   return {
-    name: `${first.slice(0, 28)} + ${second.slice(0, 28)}`,
+    name: pairName(first, second),
     parts: [{ name: first, vmId: beside.id }, { name: second, new: made }],
     rules: [{ kind: "same-node", parts: [first, second] }],
+    lines: [],
   };
 }
 
@@ -111,7 +147,7 @@ export const useSolutions = (api: Api) => useQuery({
 /** Those that have this VM. */
 export const useSolutionsOfVm = (api: Api, vmId: string) => useQuery({
   queryKey: ["solutions", "of", vmId], queryFn: () => api<SolutionView[]>(`/api/solutions?vmId=${encodeURIComponent(vmId)}`),
-  enabled: !!vmId,
+  enabled: !!vmId, refetchInterval: 15_000, // as for useSolution
 });
 
 export const useSolution = (api: Api, id: string) => useQuery({

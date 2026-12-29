@@ -28,6 +28,7 @@ public sealed class SolutionService(
     private const int MostSolutions = 100;
     private const int MostParts = 50;
     private const int MostRules = 50;
+    private const int MostLines = 200;
     private const int LongestName = 60;
 
     // ── The design ───────────────────────────────────────────────────────────
@@ -39,7 +40,7 @@ public sealed class SolutionService(
         if ((await dataStore.GetSolutionsAsync(ownerId)).Count >= MostSolutions)
             throw new SolutionRefusedException("TOO_MANY", $"You can have at most {MostSolutions} solutions.");
 
-        var solution = new Solution { OwnerId = ownerId, Name = design.Name, Parts = design.Parts, Rules = design.Rules };
+        var solution = new Solution { OwnerId = ownerId, Name = design.Name, Parts = design.Parts, Rules = design.Rules, Lines = design.Lines };
         await dataStore.AddSolutionAsync(solution);
         return solution;
     }
@@ -55,6 +56,7 @@ public sealed class SolutionService(
         solution.Name = design.Name;
         solution.Parts = design.Parts;
         solution.Rules = design.Rules;
+        solution.Lines = design.Lines;
         return await dataStore.ReplaceSolutionAsync(solution) ? solution : throw Changed();
     }
 
@@ -70,8 +72,9 @@ public sealed class SolutionService(
         design.Name = Named(design.Name, "The solution");
         design.Parts ??= [];
         design.Rules ??= [];
-        if (design.Parts.Count > MostParts || design.Rules.Count > MostRules)
-            throw Invalid($"A solution can have at most {MostParts} VMs and {MostRules} rules.");
+        design.Lines = (design.Lines ?? []).Distinct().ToList();
+        if (design.Parts.Count > MostParts || design.Rules.Count > MostRules || design.Lines.Count > MostLines)
+            throw Invalid($"A solution can have at most {MostParts} VMs, {MostRules} rules and {MostLines} private connections.");
 
         foreach (var part in design.Parts)
         {
@@ -95,6 +98,15 @@ public sealed class SolutionService(
             if (rule.Parts.Count < 2) throw Invalid("A rule between VMs needs at least two of them.");
             if (rule.Parts.FirstOrDefault(name => name == null || !names.Contains(name)) is { } unknown)
                 throw Invalid($"A rule names {unknown}, which is not in this solution.");
+        }
+        foreach (var line in design.Lines)
+        {
+            if (line?.From == null || line.To == null) throw Invalid("A private connection needs two VMs.");
+            if (new[] { line.From, line.To }.FirstOrDefault(name => !names.Contains(name)) is { } unknown)
+                throw Invalid($"A private connection names {unknown}, which is not in this solution.");
+            if (line.From == line.To) throw Invalid($"{line.From} can't have a private connection to itself.");
+            if (line.Port is < 1 or > 65535 || line.Protocol is not ("tcp" or "udp"))
+                throw Invalid($"{line.From} to {line.To}: a private connection leads to a port from 1 to 65535, tcp or udp.");
         }
 
         static bool Twice(IEnumerable<string> values) => values.GroupBy(v => v).Any(g => g.Count() > 1);
@@ -162,7 +174,7 @@ public sealed class SolutionService(
     public async Task<SolutionCheck> CheckAsync(string ownerId, SolutionDesign design, CancellationToken ct)
     {
         await FindMadeAsync(ownerId, design.Parts);
-        return (await PlanAsync(ownerId, design.Parts, design.Rules, null, ct)).Check;
+        return (await PlanAsync(ownerId, design.Parts, design.Rules, design.Lines, null, ct)).Check;
     }
 
     /// <summary>For VMs that were made while the Orchestrator stopped before the solution was saved.</summary>
@@ -175,7 +187,8 @@ public sealed class SolutionService(
 
     /// <param name="nodes">By the VM's name, the only node that it may get. Null: any.</param>
     private async Task<Plan> PlanAsync(
-        string ownerId, List<SolutionPart> wanted, List<SolutionRule> rules, IReadOnlyDictionary<string, string>? nodes, CancellationToken ct)
+        string ownerId, List<SolutionPart> wanted, List<SolutionRule> rules, List<SolutionLine> lines,
+        IReadOnlyDictionary<string, string>? nodes, CancellationToken ct)
     {
         var steps = new List<Step>();
         var problems = new Dictionary<string, List<string>>();
@@ -187,6 +200,9 @@ public sealed class SolutionService(
             steps.Select(s => nodes == null ? s.Placement : s.Placement with { OnlyNodeId = nodes.GetValueOrDefault(s.Part.Name, "") }).ToList(),
             rules, ct);
         foreach (var (name, reasons) in placement.Problems) problems[name] = reasons;
+        foreach (var step in steps.Where(s => lines.Any(l => l.From == s.Part.Name || l.To == s.Part.Name)))
+            if (WhyNoLines(step.Vm, placement.Nodes.GetValueOrDefault(step.Part.Name)) is { } reason)
+                problems[step.Part.Name] = [.. problems.GetValueOrDefault(step.Part.Name, []), reason];
 
         var parts = new List<PartCheck>();
         var toDo = new List<(Step, Node, PartCheck)>();
@@ -223,6 +239,22 @@ public sealed class SolutionService(
             fits ? parts.Sum(p => p.TemplateFee) : null,
             fits ? await creditLimit.RefusalAsync(ownerId, starting) : null,
             placement.TermsToAccept.ToList()), toDo, starting);
+    }
+
+    /// <summary>Why a VM can't have private connections there. Null: it can.</summary>
+    private static string? WhyNoLines(VirtualMachine vm, Node? node) =>
+        vm.Spec.DeploymentMode != DeploymentMode.VirtualMachine
+            ? "It runs as a container, and private connections need a full VM."
+        : node is { CanConnectVms: false }
+            ? $"The program of node {node.Name} is too old for private connections. Its owner has to update it."
+        : null;
+
+    /// <summary>The solution's lines by VM ids. Those of new VMs are known before they are made.</summary>
+    private static List<AppliedLine> ById(Solution solution)
+    {
+        var ids = solution.Parts.ToDictionary(p => p.Name, p => p.VmId ?? p.New?.VmId);
+        return solution.Lines.Where(l => ids[l.From] != null && ids[l.To] != null)
+            .Select(l => new AppliedLine(ids[l.From]!, ids[l.To]!, l.Port, l.Protocol)).ToList();
     }
 
     private static PartAction ActionFor(Step? step, Node? node) =>
@@ -279,10 +311,15 @@ public sealed class SolutionService(
         {
             if (solution.Revision != asked.Revision) throw Changed();
             await FindMadeAsync(ownerId, solution.Parts);
-            var plan = await PlanAsync(ownerId, solution.Parts, solution.Rules, asked.Nodes ?? [], ct);
+            var plan = await PlanAsync(ownerId, solution.Parts, solution.Rules, solution.Lines, asked.Nodes ?? [], ct);
             if (!plan.Check.Fits || plan.Check.HourlyRate > asked.HourlyRate || plan.Check.TemplateFees > asked.TemplateFees)
                 throw new SolutionRefusedException("PLAN_CHANGED", "This isn't possible any more as it was shown to you. Nothing was started. Check it again.");
-            if (plan.ToDo.Count == 0) return;
+            if (plan.ToDo.Count == 0)
+            {
+                solution.LinesInForce = ById(solution);
+                if (!await dataStore.ReplaceSolutionAsync(solution)) throw Changed();
+                return;
+            }
 
             var refusal = await creditLimit.StartAsync(ownerId, plan.Starting, () => BeginAsync(solution, plan, results, created), ct);
             if (refusal != null) throw new SolutionRefusedException("INSUFFICIENT_BALANCE", refusal);
@@ -327,6 +364,7 @@ public sealed class SolutionService(
                 // With the rules of its template, as the VM will have them: so that it shows when it is done.
                 else if (step.Part.Change?.Constraints != null) step.Part.Change.Constraints = step.Rules;
             }
+            solution.LinesInForce = ById(solution);
             if (!await dataStore.ReplaceSolutionAsync(solution)) throw Changed();
         }
         catch
@@ -400,8 +438,51 @@ public sealed class SolutionService(
         var broken = solution.Rules
             .Where(rule => !rule.HoldsFor(rule.Parts.Where(nodes.ContainsKey).Select(name => nodes[name]).ToList()))
             .Select(rule => rule.ToString()).ToList();
+        var lines = await LinesAsync(solution);
         return new SolutionHealth(
-            broken.Count == 0 && parts.All(p => p.Problem == null), parts, broken);
+            broken.Count == 0 && parts.All(p => p.Problem == null) && lines.All(l => l.Problem == null), parts, broken, lines);
+    }
+
+    private async Task<List<LineHealth>> LinesAsync(Solution solution)
+    {
+        var wanted = ById(solution).ToHashSet();
+        // Those that lead to a VM that is still to be made have no ids yet.
+        var names = solution.Parts.Where(p => p.VmId != null).ToDictionary(p => p.VmId!, p => p.Name);
+        var health = new List<LineHealth>();
+        foreach (var line in solution.LinesInForce.Where(l => !wanted.Contains(l)))
+            health.Add(new LineHealth(
+                await NameAsync(line.FromVmId), await NameAsync(line.ToVmId), line.Port, line.Protocol, LineState.Leaving, null, null));
+
+        foreach (var line in solution.Lines)
+        {
+            var from = solution.Parts.Find(p => p.Name == line.From)?.VmId;
+            var to = solution.Parts.Find(p => p.Name == line.To)?.VmId;
+            var (state, problem) =
+                from == null || to == null || !solution.LinesInForce.Contains(new AppliedLine(from, to, line.Port, line.Protocol))
+                    ? (LineState.Planned, null)
+                    : await StateAsync(line, from, to);
+            var target = to == null ? null : await FindVmAsync(solution.OwnerId, to);
+            health.Add(new LineHealth(line.From, line.To, line.Port, line.Protocol, state, problem,
+                target == null ? null : VmLineService.NameOf(target)));
+        }
+        return health;
+
+        async Task<string> NameAsync(string vmId) =>
+            names.GetValueOrDefault(vmId) ?? (await FindVmAsync(solution.OwnerId, vmId))?.Name ?? "a deleted VM";
+
+        async Task<(LineState, string?)> StateAsync(SolutionLine line, string fromId, string toId)
+        {
+            var from = await FindVmAsync(solution.OwnerId, fromId);
+            var to = await FindVmAsync(solution.OwnerId, toId);
+            // That a VM is gone, stopped or still starting is said of the VM.
+            if (from is not { Status: VmStatus.Running } || to is not { Status: VmStatus.Running }) return (LineState.Down, null);
+            foreach (var (name, vm) in new[] { (line.From, from), (line.To, to) })
+                if ((WhyNoLines(vm, await dataStore.GetNodeAsync(vm.NodeId ?? "")) ?? vm.Lines?.Problem) is { } problem)
+                    return (LineState.Down, $"{name}: {problem}");
+            return to.Lines?.PublicKey is { } key && from.Lines?.Up.Contains(key) == true
+                ? (LineState.Up, null)
+                : (LineState.Down, "This connection isn't up. If it is new, give it a few minutes.");
+        }
     }
 }
 
@@ -411,6 +492,7 @@ public sealed class SolutionDesign
     public string Name { get; set; } = string.Empty;
     public List<SolutionPart> Parts { get; set; } = [];
     public List<SolutionRule> Rules { get; set; } = [];
+    public List<SolutionLine> Lines { get; set; } = [];
 
     /// <summary>For a change: the <see cref="Solution.Revision"/> that it was made from.</summary>
     public int? Revision { get; set; }
@@ -455,4 +537,21 @@ public sealed record PartResult(string Name, PartAction Action, string? VmId, st
 public sealed record PartHealth(
     string Name, string? VmId, string? VmName, VmStatus? Status, string? NodeName, string? Problem);
 
-public sealed record SolutionHealth(bool Healthy, List<PartHealth> Parts, List<string> BrokenRules);
+[JsonConverter(typeof(LineStateConverter))]
+public enum LineState
+{
+    /// <summary>Comes with the next apply.</summary>
+    Planned,
+    Up,
+    Down,
+    /// <summary>Goes with the next apply.</summary>
+    Leaving,
+}
+
+public sealed class LineStateConverter()
+    : JsonStringEnumConverter<LineState>(JsonNamingPolicy.KebabCaseLower, allowIntegerValues: false);
+
+/// <param name="Address">Under which the calling VM reaches the other one.</param>
+public sealed record LineHealth(string From, string To, int Port, string Protocol, LineState State, string? Problem, string? Address);
+
+public sealed record SolutionHealth(bool Healthy, List<PartHealth> Parts, List<string> BrokenRules, List<LineHealth> Lines);

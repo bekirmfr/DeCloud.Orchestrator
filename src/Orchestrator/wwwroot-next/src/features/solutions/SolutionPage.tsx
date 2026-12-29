@@ -6,7 +6,7 @@ import { PasswordReveal } from "../deploy/PasswordReveal";
 import { vmStatusBadge, type VmStatus } from "../vms/vmStatus";
 import { SolutionPlan } from "./SolutionPlan";
 import {
-  describeRule, hasWork, useApplySolution, useDeleteSolution, useSaveSolution, useSolution, useSolutionCheck, withoutPart,
+  describeLineState, describePort, describeRule, hasWork, useApplySolution, useDeleteSolution, useSaveSolution, useSolution, useSolutionCheck, withoutPart,
   type PartResult, type SolutionDesign, type SolutionView,
 } from "./solutions";
 import "./solutions.css";
@@ -30,7 +30,8 @@ function Details({ view: { solution, health } }: { view: SolutionView }) {
   const [results, setResults] = useState<PartResult[]>([]);   // passwords are here only, and gone with the page
 
   const change = (design: SolutionDesign) => save.mutateAsync({ ...design, revision: solution.revision });
-  const open = solution.parts.some((p) => p.new || p.change) || health.brokenRules.length > 0;
+  const pendingLines = health.lines.some((l) => l.state === "planned" || l.state === "leaving");
+  const open = solution.parts.some((p) => p.new || p.change) || health.brokenRules.length > 0 || pendingLines;
   const shown = results.find((r) => r.vmId && shouldRevealPassword(r.password ?? undefined));
   const failed = results.filter((r) => r.problem);
 
@@ -39,7 +40,7 @@ function Details({ view: { solution, health } }: { view: SolutionView }) {
     change({ ...solution, name: name.trim() }).then(() => setName(undefined), () => {});
   }
   function onDelete() {
-    if (!window.confirm(`Delete the solution "${solution.name}"? Its VMs keep running. Only the rules between them are gone.`)) return;
+    if (!window.confirm(`Delete the solution "${solution.name}"? Its VMs keep running. Only the rules and private connections between them are gone.`)) return;
     del.mutate(solution.id, { onSuccess: () => navigate("/solutions") });
   }
 
@@ -101,7 +102,31 @@ function Details({ view: { solution, health } }: { view: SolutionView }) {
         </ul>
       </div>
 
-      {open && <ToDo view={{ solution, health }} onDone={setResults} />}
+      <div className="solution-card">
+        <h2>Private connections</h2>
+        {health.lines.length === 0 && <p>None. To make one, open a VM's page and choose "Connect to another VM".</p>}
+        <ul className="solution-rows">
+          {health.lines.map((line) => (
+            <li key={`${line.from} ${line.to} ${line.port} ${line.protocol} ${line.state}`}>
+              <div>
+                {line.from} may reach {line.to}, {describePort(line)}
+                <div className={line.problem ? "solution-bad" : "solution-note"}>{describeLineState(line)}</div>
+              </div>
+              {line.state !== "leaving" && (
+                <button className="btn-ghost" disabled={save.isPending}
+                  onClick={() => change({
+                    ...solution,
+                    lines: solution.lines.filter((l) => l.from !== line.from || l.to !== line.to || l.port !== line.port || l.protocol !== line.protocol),
+                  }).catch(() => {})}>
+                  Remove
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      {open && <ToDo view={{ solution, health }} pendingLines={pendingLines} onDone={setResults} />}
 
       {shown && (
         <PasswordReveal key={shown.vmId} vmId={shown.vmId!} vmName={shown.name} password={shown.password!}
@@ -112,20 +137,22 @@ function Details({ view: { solution, health } }: { view: SolutionView }) {
 }
 
 /** What would put it in order, and the button that does it. */
-function ToDo({ view: { solution }, onDone }: { view: SolutionView; onDone: (results: PartResult[]) => void }) {
+function ToDo({ view: { solution }, pendingLines, onDone }: { view: SolutionView; pendingLines: boolean; onDone: (results: PartResult[]) => void }) {
   const { api } = useAuth();
   const check = useSolutionCheck(api, solution);
   const apply = useApplySolution(api);
   const plan = check.data;
+  const work = pendingLines || (!!plan && hasWork(plan));
   return (
     <div className="solution-card">
       <h2>What is left to do</h2>
       {check.isLoading && <p>Looking for places…</p>}
       {check.error && <p role="alert" className="solution-error">{check.error.message}</p>}
       {plan && <SolutionPlan check={plan} constraintsOf={(name) => solution.parts.find((p) => p.name === name)?.new?.spec.constraints} />}
-      {plan?.fits && !hasWork(plan) && <p>Nothing to start. It is on its way or done already.</p>}
+      {pendingLines && <p>Private connections are set up, or removed, inside the VMs. They keep running.</p>}
+      {plan?.fits && !work && <p>Nothing to start. It is on its way or done already.</p>}
       {apply.error && <p role="alert" className="solution-error">{apply.error.message}</p>}
-      {plan && (hasWork(plan) || !plan.fits) && (
+      {plan && (work || !plan.fits) && (
         <button className="btn-primary" disabled={!plan.fits || !!plan.creditRefusal || check.isPlaceholderData || apply.isPending}
           onClick={() => apply.mutate({ solution, check: plan }, { onSuccess: onDone })}>
           {apply.isPending ? "Starting…" : "Do this"}

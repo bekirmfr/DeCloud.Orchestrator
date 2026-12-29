@@ -630,7 +630,7 @@ public class DirectAccessService
 
         // Without a DNS name the ports still work, on the address of the node that opens them.
         var host = vm.DirectAccess.DnsName ?? await PublicAddressAsync(vm);
-        var mappings = vm.DirectAccess.PortMappings.Select(m => new PortMappingInfo(
+        var mappings = vm.DirectAccess.PortMappings.Where(m => m.VmPort != VmLineService.ListenPort).Select(m => new PortMappingInfo(
             m.Id,
             m.VmPort,
             m.PublicPort,
@@ -647,7 +647,7 @@ public class DirectAccessService
     }
 
     /// <summary>The address on which the VM's ports are opened: its node's, or that of the relay of a node behind CGNAT.</summary>
-    private async Task<string?> PublicAddressAsync(VirtualMachine vm)
+    public async Task<string?> PublicAddressAsync(VirtualMachine vm)
     {
         var node = await _dataStore.GetNodeAsync(vm.NodeId);
         if (node?.IsBehindCgnat == true) node = await _dataStore.GetNodeAsync(node.CgnatInfo?.AssignedRelayNodeId ?? "");
@@ -762,7 +762,7 @@ public class DirectAccessService
                     vmId, port.VmPort, opened.Error);
                 continue;
             }
-            if (opened.PublicPort > 0)
+            if (opened.PublicPort > 0 && port.VmPort != VmLineService.ListenPort)
                 vm.PushMessage($"Port {port.VmPort} is now reached at port {opened.PublicPort} of the new node.", VmMessageLevel.Info, "ports");
             left.RemoveAll(m => m.VmPort == port.VmPort);
             if (left.Count == 0) access.PortsToReopen = null;

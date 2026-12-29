@@ -240,6 +240,83 @@ public sealed class SolutionTests
     }
 
     [Fact]
+    public async Task A_private_connection_comes_up_follows_a_move_and_goes_with_its_line()
+    {
+        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
+        using var api = tenant.Api();
+        object[] apart = [Rule("different-nodes", "web", "db")];
+        object[] line = [new { from = "web", to = "db", port = 5432 }];
+        object Design(JsonElement solution, object[] rules, object[] lines) => new
+        {
+            name = "Test", parts = solution.GetProperty("parts"), rules, lines, revision = solution.GetProperty("revision").GetInt32(),
+        };
+        async Task<JsonElement> VmAsync(string id) => (await tenant.GetVmAsync(id)).GetProperty("vm");
+        static List<JsonElement> Ports(JsonElement vm) => vm.TryGetProperty("directAccess", out var access)
+            ? access.GetProperty("portMappings").EnumerateArray().Where(p => p.GetProperty("vmPort").GetInt32() == 51871).ToList() : [];
+
+        foreach (var (lines, reason) in new (object[], string)[]
+                 {
+                     ([new { from = "web", to = "cache", port = 1 }], "names cache, which is not in this solution"),
+                     ([new { from = "web", to = "web", port = 1 }], "a private connection to itself"),
+                     ([new { from = "web", to = "db", port = 0 }], "a port from 1 to 65535"),
+                     ([new { from = "web", to = "db", port = 1, protocol = "accept; drop" }], "tcp or udp"),
+                 })
+        {
+            using var refused = await api.PostAsJsonAsync("/api/solutions", new { name = "Bad", parts = new[] { New("web"), New("db") }, lines });
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            Assert.Contains(reason, await refused.Content.ReadAsStringAsync());
+        }
+
+        var view = (await Tenant.ReadAsync(await api.PostAsJsonAsync("/api/solutions",
+            new { name = "Test", parts = new[] { New("web"), New("db") }, rules = apart, lines = line }), "save")).GetProperty("data");
+        var url = "/api/solutions/" + view.GetProperty("solution").GetProperty("id").GetString();
+        Assert.Equal("planned", State(view));
+        var made = (await Tenant.ReadAsync(await api.PostAsJsonAsync(url + "/apply", await ShownAsync(api, url)), "apply"))
+            .GetProperty("data").GetProperty("results").EnumerateArray().Select(r => r.GetProperty("vmId").GetString()!).ToList();
+        var (web, db) = (made[0], made[1]);
+        await UpAsync("the connection to be up");
+
+        // The called VM opened the door for it, and nothing else. It isn't among the ports that its owner manages.
+        var (webVm, dbVm) = (await VmAsync(web), await VmAsync(db));
+        Assert.Empty(Ports(webVm));
+        Assert.Single(Ports(dbVm));
+        Assert.All(new[] { webVm, dbVm }, vm => Assert.False(vm.GetProperty("ingressConfig").GetProperty("defaultSubdomainEnabled").GetBoolean()));
+        Assert.DoesNotContain("51871", await (await api.GetAsync($"/api/vms/{db}/direct-access")).Content.ReadAsStringAsync());
+        var address = dbVm.GetProperty("lines").GetProperty("address").GetString();
+
+        // Together on one node: one of them moves, and the connection comes back with the same address.
+        var solution = (await ViewAsync(api, url)).GetProperty("solution");
+        await Tenant.ReadAsync(await api.PutAsJsonAsync(url, Design(solution, [Rule("same-node", "web", "db")], line)), "new rule");
+        await Tenant.ReadAsync(await api.PostAsJsonAsync(url + "/apply", await ShownAsync(api, url)), "move");
+        await Stack.Eventually("both on one node", TimeSpan.FromMinutes(5), async () =>
+        {
+            var (a, b) = (await VmAsync(web), await VmAsync(db));
+            return a.GetProperty("nodeId").GetString() == b.GetProperty("nodeId").GetString() &&
+                   !a.TryGetProperty("move", out _) && !b.TryGetProperty("move", out _);
+        });
+        await UpAsync("the connection to be up again");
+        Assert.Equal(address, (await VmAsync(db)).GetProperty("lines").GetProperty("address").GetString());
+
+        // Taken out of the design it stays until that is applied. Then nothing of it is left.
+        solution = (await ViewAsync(api, url)).GetProperty("solution");
+        await Tenant.ReadAsync(await api.PutAsJsonAsync(url, Design(solution, [Rule("same-node", "web", "db")], [])), "remove the line");
+        Assert.Equal("leaving", State(await ViewAsync(api, url)));
+        await Tenant.ReadAsync(await api.PostAsJsonAsync(url + "/apply", await ShownAsync(api, url)), "apply");
+        await Stack.Eventually("nothing of it to be left", Timeout, async () =>
+        {
+            var (a, b) = (await VmAsync(web), await VmAsync(db));
+            return !a.TryGetProperty("lines", out _) && !b.TryGetProperty("lines", out _) && Ports(b).Count == 0;
+        });
+        Assert.Empty((await ViewAsync(api, url)).GetProperty("health").GetProperty("lines").EnumerateArray());
+
+        foreach (var vm in made) await tenant.DeleteVmAsync(vm);
+
+        Task UpAsync(string what) => Stack.Eventually(what, Timeout, async () => State(await ViewAsync(api, url)) == "up");
+        static string? State(JsonElement view) =>
+            Assert.Single(view.GetProperty("health").GetProperty("lines").EnumerateArray().ToList()).GetProperty("state").GetString();
+    }
+
+    [Fact]
     public async Task Two_customers_who_apply_at_once_never_get_half_of_the_last_room_each()
     {
         await NodesReportAsync();

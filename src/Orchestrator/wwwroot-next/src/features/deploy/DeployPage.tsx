@@ -189,6 +189,7 @@ export function DeployPage() {
     const beside = pinnedNodeId ? undefined : runningVms?.find((v) => v.id === besideId);
     const design = beside && template ? besideDesign(beside, vmName.trim() || "new-vm", {
         templateId: template.id, environmentVariables, spec: { ...customSpec, acceptedTerms: terms.accepted },
+        publicPorts: (template.exposedPorts ?? []).filter((p) => p.isPublic).map((p) => p.port), // as when it is deployed alone
     }) : null;
     const together = useSolutionCheck(api, design);
     const plan = beside ? together.data : undefined;

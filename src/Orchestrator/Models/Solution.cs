@@ -21,6 +21,12 @@ public class Solution
     public List<SolutionPart> Parts { get; set; } = [];
     public List<SolutionRule> Rules { get; set; } = [];
 
+    /// <summary>The private connections as its owner wants them. They count from the next apply on.</summary>
+    public List<SolutionLine> Lines { get; set; } = [];
+
+    /// <summary>The ones that were applied last, so that exist: see <see cref="Services.VmLineService"/>.</summary>
+    public List<AppliedLine> LinesInForce { get; set; } = [];
+
     /// <summary>
     /// Goes up with every change. Whoever changes the solution says which one they saw, so that
     /// an old browser tab can't undo what happened meanwhile.
@@ -85,10 +91,28 @@ public class NewVm
     [BsonDictionaryOptions(DictionaryRepresentation.ArrayOfDocuments)] // names may hold dots
     public Dictionary<string, string>? EnvironmentVariables { get; set; }
 
+    /// <summary>
+    /// The ports that open to the internet by themselves: of its template, and 80 for the web
+    /// address of a plain VM. None unless named here: other VMs reach it over a line.
+    /// </summary>
+    public List<int>? PublicPorts { get; set; }
+
     public CreateVmRequest ToRequest(string name) => new(
         name, Spec.Copy(), TemplateId: TemplateId, TemplateVersion: TemplateVersion,
-        EnvironmentVariables: EnvironmentVariables);
+        EnvironmentVariables: EnvironmentVariables, PublicPorts: PublicPorts ?? []);
 }
+
+/// <summary>
+/// One VM may reach one port of another, over an encrypted connection of the two. Nothing else is
+/// let through.
+/// </summary>
+/// <param name="From">The name of the VM that calls.</param>
+/// <param name="To">The name of the VM that answers.</param>
+/// <param name="Protocol">tcp or udp</param>
+public sealed record SolutionLine(string From, string To, int Port, string Protocol = "tcp");
+
+/// <summary>As <see cref="SolutionLine"/>, by VM ids: a name in the design can go to another VM.</summary>
+public sealed record AppliedLine(string FromVmId, string ToVmId, int Port, string Protocol);
 
 /// <summary>What must hold between some of a solution's VMs, wherever they run.</summary>
 public class SolutionRule

@@ -249,7 +249,8 @@ public class VmService : IVmService
                 {
                     var primaryPort = template.ExposedPorts
                         .Where(p => p.IsPublic)
-                        .OrderBy(p => p.Port)
+                        .OrderBy(p => request.PublicPorts?.Contains(p.Port) == false)
+                        .ThenBy(p => p.Port)
                         .FirstOrDefault();
 
                     if (primaryPort != null)
@@ -284,6 +285,14 @@ public class VmService : IVmService
             {
                 _logger.LogWarning("Template {TemplateId} not found for VM creation", request.TemplateId);
             }
+        }
+
+        // Its owner says what opens by itself: so for the web address as for the ports.
+        if (request.PublicPorts is { } publicPorts)
+        {
+            vm.PublicPorts = publicPorts;
+            vm.IngressConfig ??= new VmIngressConfig { DefaultSubdomain = _ingressService.GenerateSubdomain(vm) };
+            vm.IngressConfig.DefaultSubdomainEnabled = publicPorts.Contains(vm.IngressConfig.DefaultPort);
         }
 
         // Ensure all VMs have at least the System service (cloud-init check)

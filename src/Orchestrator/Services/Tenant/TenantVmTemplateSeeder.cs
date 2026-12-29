@@ -831,7 +831,7 @@ final_message: |
         {
             Name = "PostgreSQL Database",
             Slug = "postgresql",
-            Version = "1.0.0",
+            Version = "1.1.0",
             Category = "databases",
             Description = "Production-ready PostgreSQL database server with optimized configuration and automatic backups.",
             LongDescription = @"## Features
@@ -974,6 +974,28 @@ final_message: |
                         Strategy = CheckStrategy.ExecCommand,
                         ExecCommand = "pg_isready -U postgres",
                         TimeoutSeconds = 120
+                    },
+                    // What one connected VM stores, the others can use too: all act as line_users.
+                    LineLogin = new LineLogin
+                    {
+                        Create = @"cd / && runuser -u postgres -- psql -q -v ON_ERROR_STOP=1 -d decloud <<'SQL'
+\getenv user LINE_USER
+\getenv password LINE_PASSWORD
+SELECT 'CREATE ROLE line_users' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'line_users') \gexec
+SELECT format('CREATE ROLE %I IN ROLE line_users', :'user') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'user') \gexec
+ALTER ROLE :""user"" LOGIN PASSWORD :'password';
+ALTER ROLE :""user"" SET role = 'line_users';
+GRANT ALL ON DATABASE decloud TO line_users;
+GRANT ALL ON SCHEMA public TO line_users;
+SQL
+",
+                        Remove = @"cd / && runuser -u postgres -- psql -q -v ON_ERROR_STOP=1 -d decloud <<'SQL'
+\getenv user LINE_USER
+SELECT format('ALTER ROLE %I NOLOGIN', :'user') WHERE EXISTS (SELECT FROM pg_roles WHERE rolname = :'user') \gexec
+SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usename = :'user';
+SQL
+",
+                        Values = new Dictionary<string, string> { ["DATABASE"] = "decloud" }
                     }
                 }
             },
