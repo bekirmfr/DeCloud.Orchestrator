@@ -175,23 +175,7 @@ public class NodeService : INodeService
         // on the next evaluate or when TotalResources becomes available.
         if (node.TotalResources.ComputePoints > 0)
         {
-            // Total proxy-eligible VRAM baseline (set in TotalResources at evaluate time).
-            // Falls back to inventory sum for nodes evaluated before this field existed.
-            var totalProxiedVram = node.TotalResources.GpuVramBytes > 0
-                ? node.TotalResources.GpuVramBytes
-                : node.HardwareInventory.Gpus
-                    .Where(g => g.IsAvailableForProxiedSharing)
-                    .Sum(g => g.MemoryBytes);
-
-            node.AllocatedResources = new ResourceSnapshot
-            {
-                ComputePoints = (int)(node.TotalResources.ComputePoints * config.EffectiveCpuPercent),
-                MemoryBytes = (long)(node.TotalResources.MemoryBytes * config.EffectiveMemoryPercent),
-                StorageBytes = (long)(node.TotalResources.StorageBytes * config.EffectiveStoragePercent),
-                GpuVramBytes = config.GpuVramPercent.HasValue
-                    ? (long)(totalProxiedVram * config.GpuVramPercent.Value)
-                    : totalProxiedVram, // null = 100%
-            };
+            node.AllocatedResources = node.ResolveAllocation();
         }
 
         await _dataStore.SaveNodeAsync(node);
@@ -490,6 +474,7 @@ public class NodeService : INodeService
             // Preserve existing state on re-registration
             SystemVmObligations = existingNode?.SystemVmObligations ?? new List<SystemVmObligation>(),
             PerformanceEvaluation = existingNode?.PerformanceEvaluation,
+            NetworkSpeed = existingNode?.NetworkSpeed,
             AllocationConfig = existingNode?.AllocationConfig,
             // Never null: a node between register and evaluate is read by
             // marketplace search and heartbeats, and the model's default is new().
@@ -4002,7 +3987,7 @@ public class NodeService : INodeService
                     ? Math.Max(node.Pricing.GpuVramPerGbPerHour, _pricingConfig.FloorGpuVramPerGbPerHour)
                     : _pricingConfig.DefaultGpuVramPerGbPerHour,
                 HasNvmeStorage = node.HardwareInventory.Storage.Any(s => s.Type == StorageType.NVMe),
-                HighBandwidth = (node.HardwareInventory.Network.BandwidthBitsPerSecond ?? 0) > 1_000_000_000,
+                NetworkSpeed = node.NetworkSpeed,
                 CpuModel = node.HardwareInventory.Cpu.Model,
                 CpuCores = node.HardwareInventory.Cpu.PhysicalCores,
             },

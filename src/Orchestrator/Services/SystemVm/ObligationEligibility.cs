@@ -84,12 +84,13 @@ public sealed class ObligationEligibility : IObligationEligibility
                 $"(minimum {RelayMinRamBytes / (1024 * 1024 * 1024)} GB)");
 
         // ── Bandwidth ────────────────────────────────────────────────────
-        // Null = not yet measured — don't penalise nodes still running their
-        // speed test. Only enforce the threshold once a measurement exists.
-        var bw = node.HardwareInventory.Network.BandwidthBitsPerSecond;
-        if (bw.HasValue && bw.Value < RelayMinBandwidthBps)
+        // Only a speed that this server measured counts. A node that already is a relay
+        // stays one: obligations are only added (SystemVmObligationService).
+        if (node.NetworkSpeed is not { } speed)
+            failures.Add("network speed not measured yet");
+        else if (speed.SlowerBitsPerSecond < RelayMinBandwidthBps)
             failures.Add(
-                $"insufficient bandwidth: {bw.Value / 1_000_000} Mbps " +
+                $"insufficient bandwidth: {speed.SlowerBitsPerSecond / 1_000_000} Mbps " +
                 $"(minimum {RelayMinBandwidthBps / 1_000_000} Mbps)");
 
         return failures.Count == 0

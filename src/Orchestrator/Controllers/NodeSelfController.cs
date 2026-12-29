@@ -444,15 +444,8 @@ public class NodeSelfController : ControllerBase
                 .Sum(g => g.MemoryBytes),
         };
 
-        // If no explicit allocation config exists, resolve defaults so
-        // AllocatedResources is always concrete after evaluate.
-        var allocConfig = node.AllocationConfig ?? new AllocationConfig();
-        node.AllocatedResources = new ResourceSnapshot
-        {
-            ComputePoints = (int)(node.TotalResources.ComputePoints * allocConfig.EffectiveCpuPercent),
-            MemoryBytes = (long)(node.TotalResources.MemoryBytes * allocConfig.EffectiveMemoryPercent),
-            StorageBytes = (long)(node.TotalResources.StorageBytes * allocConfig.EffectiveStoragePercent),
-        };
+        // Concrete after every evaluate, with the operator's own limits.
+        node.AllocatedResources = node.ResolveAllocation();
 
         await _dataStore.SaveNodeAsync(node);
 

@@ -1,3 +1,4 @@
+import { mbps } from "../nodes/networkSpeed";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
@@ -127,10 +128,9 @@ function MigrateForm({ id, vm }: { id: string; vm: VmDetail }) {
 }
 
 function describeNode(n: MigrationNode): ReactNode {
-  const gbps = n.networkBitsPerSecond ? n.networkBitsPerSecond / 1e9 : 0;
   const rest = [
     `uptime ${n.uptimePercentage.toFixed(1)}%`,
-    gbps >= 1 && `${gbps.toLocaleString("en", { maximumFractionDigits: 1 })} Gbps network card`,
+    n.networkSpeed && `${mbps(n.networkSpeed.downloadBitsPerSecond)} down, ${mbps(n.networkSpeed.uploadBitsPerSecond)} up`,
   ].filter(Boolean).join(" · ");
   return <>{countryName(n.country) ?? "country not given"}{n.countryConfirmed && <CountryCheck />} · {rest}</>;
 }

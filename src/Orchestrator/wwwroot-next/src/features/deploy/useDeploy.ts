@@ -146,9 +146,9 @@ export const QUALITY_TIERS: Record<number, string> = {
 
 // BandwidthTier is NOT inverted: 0=Basic (lowest) … 3=Unmetered (highest).
 export const BANDWIDTH_TIERS: Record<number, string> = {
-  0: "Basic — 10 Mbps",
-  1: "Standard — 50 Mbps",
-  2: "Performance — 200 Mbps",
+  0: "Basic — up to 10 Mbps",
+  1: "Standard — up to 50 Mbps",
+  2: "Performance — up to 200 Mbps",
   3: "Unmetered",
 };
 
@@ -183,7 +183,7 @@ export const CUSTOMIZE_HINTS = {
   replication: "Copies of the VM's disk kept across nodes. Ephemeral is cheapest but data is lost if its node goes offline; more copies survive failures and cost more (billed per copy).",
   os: "Base operating system image. Templates that need a specific OS pin it; otherwise leave Recommended default and the platform picks a content-verified image.",
   tier: "How CPU is shared: Guaranteed dedicates a core (most consistent, priciest); higher tiers pack more VMs per core for less. Limited to this template's minimum.",
-  bandwidth: "Network throughput cap — higher tiers cost more; Unmetered removes the cap.",
+  bandwidth: "The most the VM may use; higher tiers cost more and Unmetered has no limit. The node's own line, which its VMs share, can be slower.",
   gpu: "Passthrough dedicates a whole GPU; Proxied shares one under a VRAM quota.",
 } as const;
 
