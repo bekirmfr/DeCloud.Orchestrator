@@ -81,10 +81,10 @@ public sealed class CreditLimitTests
         async Task<(HttpStatusCode, string)> MoveAsync() => await AnswerAsync(await api.PostAsJsonAsync(
             $"/api/vms/{vmId}/migration", new { constraints = Array.Empty<object>(), whenISaySo = true }));
 
-        // A bigger VM costs more on its own node too.
+        // A bigger VM costs more on its own node too. Just a core more: other tests' VMs may still take room there.
         var nodeId = (await tenant.GetVmAsync(vmId)).GetProperty("vm").GetProperty("nodeId").GetString();
         AssertTooLittleCredit(await AnswerAsync(await api.PostAsJsonAsync($"/api/vms/{vmId}/migration",
-            new { nodeId, size = new { virtualCpuCores = 2, memoryBytes = 4 * Gb, diskBytes = 40 * Gb } })));
+            new { nodeId, size = new { virtualCpuCores = 2, memoryBytes = Gb, diskBytes = 10 * Gb } })));
 
         // Every node now asks more than the VM costs where it is.
         foreach (var node in SimNodes.Containers) await SetPriceAsync(node, cpuPerHour: 0.5m);
@@ -129,8 +129,7 @@ public sealed class CreditLimitTests
     private static void AssertTooLittleCredit((HttpStatusCode Status, string Body) answer)
     {
         Assert.Equal(HttpStatusCode.BadRequest, answer.Status);
-        Assert.Contains("INSUFFICIENT_BALANCE", answer.Body);
-        Assert.Contains("credits to run this for 2 minutes", answer.Body);
+        Assert.True(answer.Body.Contains("INSUFFICIENT_BALANCE") && answer.Body.Contains("credits to run this for 2 minutes"), answer.Body);
     }
 
     private async Task<decimal> HourlyPriceAsync(int cpuCores)
