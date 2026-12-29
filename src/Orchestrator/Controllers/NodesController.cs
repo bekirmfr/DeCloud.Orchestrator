@@ -509,18 +509,10 @@ public class NodesController : ControllerBase
         if (!CallerOwns(node))
             return Forbid();
 
-        var (terms, error) = NodeTerms.From(request.Forbidden, request.ConditionsUrl);
-        if (error != null)
-            return BadRequest(ApiResponse<NodeView>.Fail("INVALID_TERMS", error));
-
-        node.Terms = terms;
-        await _dataStore.SaveNodeAsync(node);
-        _logger.LogInformation("Node {NodeId}: its owner forbids [{Forbidden}], conditions {Link}",
-            nodeId, string.Join(", ", terms?.Forbidden ?? []), terms?.ConditionsUrl ?? "none");
-        return Ok(ApiResponse<NodeView>.Ok(NodeView.From(node, ownerOrAdmin: true)));
+        return await _nodeService.SetTermsAsync(node, request) is { } error
+            ? BadRequest(ApiResponse<NodeView>.Fail("INVALID_TERMS", error))
+            : Ok(ApiResponse<NodeView>.Ok(NodeView.From(node, ownerOrAdmin: true)));
     }
-
-    public record SetTermsRequest(List<NodeUse>? Forbidden, string? ConditionsUrl);
 
     /// <summary>
     /// Remove a node from the network

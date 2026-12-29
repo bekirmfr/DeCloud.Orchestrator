@@ -1,11 +1,15 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 
 namespace Orchestrator.Models;
 
-/// <summary>Kinds of use that hosting companies often forbid. Ordinary workloads are not in it.</summary>
-[JsonConverter(typeof(JsonStringEnumConverter))]
+/// <summary>
+/// Kinds of use that hosting companies often forbid. Ordinary workloads are not in it. The
+/// website, the API and the node's `decloud terms` all use the same names, such as crypto-mining.
+/// </summary>
+[JsonConverter(typeof(NodeUseConverter))]
 public enum NodeUse
 {
     CryptoMining,
@@ -15,8 +19,11 @@ public enum NodeUse
     PublicProxy,
     NetworkScanning,
     Torrents,
-    AutomatedTraffic,
+    Bots,
 }
+
+public sealed class NodeUseConverter()
+    : JsonStringEnumConverter<NodeUse>(JsonNamingPolicy.KebabCaseLower, allowIntegerValues: false);
 
 /// <summary>
 /// What a node's owner asks of customers on top of DeCloud's own terms, because they or their
@@ -61,6 +68,9 @@ public sealed class NodeTerms
     }
 }
 
+/// <summary>All of a node's terms at once: what is left out is allowed.</summary>
+public sealed record SetTermsRequest(List<NodeUse>? Forbidden, string? ConditionsUrl);
+
 /// <summary>
 /// Which terms of nodes a VM's owner has accepted for it. The VM only goes to nodes that ask
 /// for no more than this, also when it is moved or rebuilt later.
@@ -104,6 +114,6 @@ public sealed class AcceptedTerms
         [NodeUse.PublicProxy] = "public VPN, proxy or Tor",
         [NodeUse.NetworkScanning] = "network scanning or security testing",
         [NodeUse.Torrents] = "torrents or file sharing",
-        [NodeUse.AutomatedTraffic] = "bots, heavy scraping or traffic exchange",
+        [NodeUse.Bots] = "bots, heavy scraping or traffic exchange",
     };
 }

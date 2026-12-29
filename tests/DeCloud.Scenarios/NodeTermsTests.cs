@@ -36,8 +36,8 @@ public sealed class NodeTermsTests
         using var api = tenant.Api();
         try
         {
-            await SetTermsAsync(owners[0], nodes[0], new { forbidden = new[] { "CryptoMining" } });
-            await SetTermsAsync(owners[1], nodes[1], new { forbidden = new[] { "CryptoMining", "BulkEmail" }, conditionsUrl = Conditions });
+            await SetTermsAsync(owners[0], nodes[0], new { forbidden = new[] { "crypto-mining" } });
+            await SetTermsAsync(owners[1], nodes[1], new { forbidden = new[] { "crypto-mining", "bulk-email" }, conditionsUrl = Conditions });
 
             // Nothing accepted: nowhere to go, and the customer is told what stands in the way.
             Assert.False((await CreateAsync(api, null)).IsSuccessStatusCode);
@@ -50,13 +50,13 @@ public sealed class NodeTermsTests
             var author = new Tenant(_stack);
             await author.SignInAsync();
             await author.AcceptTosAsync();
-            var template = await author.PublishTemplateAsync(0, acceptedTerms: Accepting(["CryptoMining", "BulkEmail"], [Conditions]));
+            var template = await author.PublishTemplateAsync(0, acceptedTerms: Accepting(["crypto-mining", "bulk-email"], [Conditions]));
             var deployed = await api.PostAsJsonAsync($"/api/marketplace/templates/{template}/deploy", new { vmName = "terms-test" });
             Assert.False(deployed.IsSuccessStatusCode);
             Assert.Contains("No suitable node", await deployed.Content.ReadAsStringAsync());
 
             // One of the two accepted: only that node, also when the other one is asked for.
-            var mining = Accepting(["CryptoMining"], []);
+            var mining = Accepting(["crypto-mining"], []);
             Assert.False((await CreateAsync(api, mining, nodes[1])).IsSuccessStatusCode);
             var vmId = (await Tenant.ReadAsync(await CreateAsync(api, mining), "create")).GetProperty("data").GetProperty("vmId").GetString()!;
             var vm = await tenant.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.FromMinutes(3));
@@ -70,7 +70,7 @@ public sealed class NodeTermsTests
             Assert.Equal(1, options.GetProperty("termsToAccept").GetArrayLength());
             Assert.False((await api.PostAsJsonAsync($"/api/vms/{vmId}/migration", new { nodeId = nodes[1] })).IsSuccessStatusCode);
 
-            var rest = Accepting(["BulkEmail"], [Conditions]);
+            var rest = Accepting(["bulk-email"], [Conditions]);
             var admin = Tenant.Admin(_stack);
             await admin.SignInAsync();
             using (var asAdmin = admin.Api())
@@ -81,10 +81,10 @@ public sealed class NodeTermsTests
             Assert.Equal(0, options.GetProperty("termsToAccept").GetArrayLength());
 
             // New terms leave the VM where it is; its owner sees them.
-            await SetTermsAsync(owners[0], nodes[0], new { forbidden = new[] { "Gambling" } });
+            await SetTermsAsync(owners[0], nodes[0], new { forbidden = new[] { "gambling" } });
             var detail = await tenant.GetVmAsync(vmId);
             Assert.Equal((int)VmStatus.Running, detail.GetProperty("vm").GetProperty("status").GetInt32());
-            Assert.Equal("Gambling", detail.GetProperty("hostNode").GetProperty("terms").GetProperty("forbidden")[0].GetString());
+            Assert.Equal("gambling", detail.GetProperty("hostNode").GetProperty("terms").GetProperty("forbidden")[0].GetString());
             await tenant.DeleteVmAsync(vmId);
         }
         finally
@@ -106,7 +106,7 @@ public sealed class NodeTermsTests
         await stranger.SignInAsync();
         var admin = Tenant.Admin(_stack);
         await admin.SignInAsync();
-        var terms = new { forbidden = new[] { "Torrents", "Torrents" }, conditionsUrl = Conditions };
+        var terms = new { forbidden = new[] { "torrents", "torrents" }, conditionsUrl = Conditions };
         foreach (var other in new[] { stranger, admin })
         {
             using var http = other.Api();
@@ -127,11 +127,22 @@ public sealed class NodeTermsTests
         using (var anyone = stranger.Api())
         {
             var seen = (await Tenant.ReadAsync(await anyone.GetAsync($"/api/nodes/{nodeId}"), "node")).GetProperty("data").GetProperty("terms");
-            Assert.Equal("Torrents", Assert.Single(seen.GetProperty("forbidden").EnumerateArray().ToList()).GetString());
+            Assert.Equal("torrents", Assert.Single(seen.GetProperty("forbidden").EnumerateArray().ToList()).GetString());
             Assert.Equal(Conditions, seen.GetProperty("conditionsUrl").GetString());
         }
 
+        // `decloud terms` on the node itself: the same terms, and the names of all uses.
         using var asNode = _stack.NewClient(token);
+        var own = await asNode.GetFromJsonAsync<JsonElement>("/api/nodes/me/terms");
+        Assert.Equal("torrents", Assert.Single(own.GetProperty("forbidden").EnumerateArray().ToList()).GetString());
+        Assert.Contains("bots", own.GetProperty("uses").EnumerateArray().Select(use => use.GetString()));
+        Assert.Equal(HttpStatusCode.BadRequest, (await asNode.PutAsJsonAsync("/api/nodes/me/terms", new { conditionsUrl = "http://host.example/" })).StatusCode);
+        own = await (await asNode.PutAsJsonAsync("/api/nodes/me/terms", new { forbidden = new[] { "bots" } })).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("bots", Assert.Single(own.GetProperty("forbidden").EnumerateArray().ToList()).GetString());
+        Assert.False(own.TryGetProperty("conditionsUrl", out _));
+        using (var customer = stranger.Api())
+            Assert.Equal(HttpStatusCode.Forbidden, (await customer.PutAsJsonAsync("/api/nodes/me/terms", terms)).StatusCode);
+
         await Tenant.ReadAsync(await asNode.PostAsJsonAsync($"/api/nodes/{nodeId}/deregister", new { reason = "scenario test" }), "deregister");
     }
 

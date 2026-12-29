@@ -14,6 +14,9 @@ public interface INodeService
     /// </summary>
     Task<NodeAllocateResponse> AllocateNodeAsync(string nodeId, NodeAllocateRequest request, CancellationToken ct = default);
 
+    /// <summary>Set what customers must accept to run on this node. Returns why not, or null when it is saved.</summary>
+    Task<string?> SetTermsAsync(Node node, SetTermsRequest request);
+
     Task<NodeRegistrationResponse> RegisterNodeAsync(NodeRegistrationRequest request, IPAddress? from, CancellationToken ct = default);
 
     Task<(Dictionary<string, ObligationStatePayload>, Dictionary<string, SystemVmTemplatePayload>)>

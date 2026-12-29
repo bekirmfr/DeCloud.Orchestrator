@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MoreNodesWithTerms, NodeTermsForm } from "../TermsViews";
 import { acceptAll, isAccepted, NOTHING_ACCEPTED, termsToAccept, type NodeTerms } from "../nodeTerms";
 
-const mining: NodeTerms = { forbidden: ["CryptoMining"], conditionsUrl: null };
-const both: NodeTerms = { forbidden: ["CryptoMining", "BulkEmail"], conditionsUrl: "https://host.example/terms" };
+const mining: NodeTerms = { forbidden: ["crypto-mining"], conditionsUrl: null };
+const both: NodeTerms = { forbidden: ["crypto-mining", "bulk-email"], conditionsUrl: "https://host.example/terms" };
 
 let root: Root;
 let host: HTMLElement;
@@ -25,7 +25,7 @@ describe("terms of nodes", () => {
   it("are accepted only when every use and the link are", () => {
     expect(isAccepted(null, null)).toBe(true);
     expect(isAccepted(mining, null)).toBe(false);
-    expect(isAccepted(both, { forbidden: ["CryptoMining", "BulkEmail"], conditionsUrls: [] })).toBe(false);
+    expect(isAccepted(both, { forbidden: ["crypto-mining", "bulk-email"], conditionsUrls: [] })).toBe(false);
     expect(isAccepted(both, { ...acceptAll(both), conditionsUrls: ["https://host.example/other"] })).toBe(false);
     expect(isAccepted(both, acceptAll(both))).toBe(true);
     expect(isAccepted(mining, acceptAll(both))).toBe(true);
@@ -33,7 +33,7 @@ describe("terms of nodes", () => {
 
   it("are listed once, with how many nodes ask for them", () => {
     const { uses, links } = termsToAccept([mining, both]);
-    expect(uses.map((u) => [u.use, u.count])).toEqual([["CryptoMining", 2], ["BulkEmail", 1]]);
+    expect(uses.map((u) => [u.use, u.count])).toEqual([["crypto-mining", 2], ["bulk-email", 1]]);
     expect(links).toEqual([{ url: "https://host.example/terms", count: 1 }]);
   });
 
@@ -67,7 +67,7 @@ describe("terms of nodes", () => {
     expect(host.textContent).toContain("Mining cryptocurrencyForbidden");
     await click(host.querySelector("button")!);
     expect(api).toHaveBeenCalledWith("/api/nodes/n1/terms",
-      { method: "PUT", body: JSON.stringify({ forbidden: ["CryptoMining"], conditionsUrl: null }) });
+      { method: "PUT", body: JSON.stringify({ forbidden: ["crypto-mining"], conditionsUrl: null }) });
     expect(host.textContent).toContain("Saved");
   });
 });

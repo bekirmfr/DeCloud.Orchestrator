@@ -2,14 +2,14 @@
 // A VM only goes to nodes whose terms its owner has accepted; the server checks it.
 
 export const NODE_USES = [
-  { use: "CryptoMining", name: "Mining cryptocurrency", promise: "I won’t mine cryptocurrency" },
-  { use: "BulkEmail", name: "Sending bulk email", promise: "I won’t send bulk email" },
-  { use: "AdultContent", name: "Adult content", promise: "I won’t host adult content" },
-  { use: "Gambling", name: "Gambling", promise: "I won’t run gambling" },
-  { use: "PublicProxy", name: "Public VPN, proxy or Tor", promise: "I won’t run a public VPN, proxy or Tor" },
-  { use: "NetworkScanning", name: "Network scanning and security testing", promise: "I won’t scan networks or test their security" },
-  { use: "Torrents", name: "Torrents and file sharing", promise: "I won’t run torrents or file sharing" },
-  { use: "AutomatedTraffic", name: "Bots, heavy scraping and traffic exchange", promise: "I won’t run bots, heavy scraping or traffic exchange" },
+  { use: "crypto-mining", name: "Mining cryptocurrency", promise: "I won’t mine cryptocurrency" },
+  { use: "bulk-email", name: "Sending bulk email", promise: "I won’t send bulk email" },
+  { use: "adult-content", name: "Adult content", promise: "I won’t host adult content" },
+  { use: "gambling", name: "gambling", promise: "I won’t run gambling" },
+  { use: "public-proxy", name: "Public VPN, proxy or Tor", promise: "I won’t run a public VPN, proxy or Tor" },
+  { use: "network-scanning", name: "Network scanning and security testing", promise: "I won’t scan networks or test their security" },
+  { use: "torrents", name: "Torrents and file sharing", promise: "I won’t run torrents or file sharing" },
+  { use: "bots", name: "Bots, heavy scraping and traffic exchange", promise: "I won’t run bots, heavy scraping or traffic exchange" },
 ] as const;
 
 export type NodeUse = (typeof NODE_USES)[number]["use"];
