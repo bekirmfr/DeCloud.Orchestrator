@@ -26,6 +26,7 @@ export interface DirectAccessInfo {
   dnsName: string;
   portMappings: PortMappingInfo[];
   isDnsConfigured: boolean;
+  host?: string | null; // where the ports are reached: dnsName, or the node's address without one
 }
 
 export interface DirectAccessServiceInfo {
@@ -33,6 +34,12 @@ export interface DirectAccessServiceInfo {
   port: number;
   protocol: number | string;
   label: string;
+}
+
+/** The command for the owner's own terminal, null while SSH is closed. */
+export function sshCommand(info: DirectAccessInfo): string | null {
+  const ssh = info.portMappings.find((m) => m.vmPort === 22 && m.publicPort > 0);
+  return ssh && info.host ? `ssh -p ${ssh.publicPort} root@${info.host}` : null;
 }
 
 const key = (id: string) => ["vm-direct-access", id] as const;

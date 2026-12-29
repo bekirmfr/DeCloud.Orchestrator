@@ -628,19 +628,30 @@ public class DirectAccessService
                 IsDnsConfigured: false);
         }
 
+        // Without a DNS name the ports still work, on the address of the node that opens them.
+        var host = vm.DirectAccess.DnsName ?? await PublicAddressAsync(vm);
         var mappings = vm.DirectAccess.PortMappings.Select(m => new PortMappingInfo(
             m.Id,
             m.VmPort,
             m.PublicPort,
             m.Protocol,
             m.Label,
-            GenerateConnectionString(vm.DirectAccess.DnsName ?? "unknown", m.PublicPort, m.Label)
+            GenerateConnectionString(host ?? "unknown", m.PublicPort, m.Label)
         )).ToList();
 
         return new DirectAccessInfoResponse(
             vm.DirectAccess.DnsName ?? string.Empty,
             mappings,
-            vm.DirectAccess.IsDnsConfigured);
+            vm.DirectAccess.IsDnsConfigured,
+            host);
+    }
+
+    /// <summary>The address on which the VM's ports are opened: its node's, or that of the relay of a node behind CGNAT.</summary>
+    private async Task<string?> PublicAddressAsync(VirtualMachine vm)
+    {
+        var node = await _dataStore.GetNodeAsync(vm.NodeId);
+        if (node?.IsBehindCgnat == true) node = await _dataStore.GetNodeAsync(node.CgnatInfo?.AssignedRelayNodeId ?? "");
+        return string.IsNullOrEmpty(node?.PublicIp) ? null : node.PublicIp;
     }
 
     /// <summary>
@@ -902,7 +913,7 @@ public class DirectAccessService
 
         return label.ToLower() switch
         {
-            "ssh" or "sftp" => $"ssh user@{dnsName} -p {publicPort}",
+            "ssh" or "sftp" => $"ssh -p {publicPort} root@{dnsName}",
             "mysql" => $"mysql -h {dnsName} -P {publicPort} -u root -p",
             "postgresql" => $"psql -h {dnsName} -p {publicPort} -U postgres",
             "mongodb" => $"mongodb://{dnsName}:{publicPort}",

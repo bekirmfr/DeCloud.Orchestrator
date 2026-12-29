@@ -57,7 +57,7 @@ public sealed class TenantJourneyTests
     }
 
     [Fact]
-    public async Task Ssh_keys_on_a_security_key_are_accepted_and_unknown_types_refused()
+    public async Task Only_whole_public_ssh_keys_are_accepted()
     {
         var tenant = new Tenant(_stack);
         await tenant.SignInAsync();
@@ -66,10 +66,23 @@ public sealed class TenantJourneyTests
         async Task<bool> Add(string publicKey) =>
             (await api.PostAsJsonAsync("/api/user/me/ssh-keys", new { name = "key", publicKey })).IsSuccessStatusCode;
 
-        Assert.True(await Add("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA laptop"));
-        Assert.True(await Add("sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5 token"));
-        Assert.False(await Add("sk-ssh-ed25519@example.com AAAAGnNrLXNzaC1lZDI1NTE5 token"));
+        const string key = "AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g";
+        Assert.True(await Add($"ssh-ed25519 {key} me: # laptop\n"));
+        Assert.True(await Add("sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gAAAABHNzaDo= token"));
+
+        // Twice, cut off, of another type than it says, and with something behind it.
+        Assert.False(await Add($"ssh-ed25519 {key} the same"));
+        Assert.False(await Add($"ssh-ed25519 {key[..^8]}"));
+        Assert.False(await Add($"ssh-rsa {key}"));
+        Assert.False(await Add($"ssh-ed25519 {key}\nruncmd: [reboot]"));
+        Assert.False(await Add("sk-ssh-ed25519@example.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gAAAABHNzaDo= token"));
         Assert.False(await Add("ssh-ed25519"));
+
+        // Only the key itself goes into VMs. The fingerprint is the one of ssh-keygen -l.
+        var saved = (await Tenant.ReadAsync(await api.GetAsync("/api/user/me/ssh-keys"), "keys")).GetProperty("data").EnumerateArray().ToList();
+        Assert.Equal(2, saved.Count);
+        Assert.Equal($"ssh-ed25519 {key}", saved[0].GetProperty("publicKey").GetString());
+        Assert.Equal("SHA256:mKqU+0K8OhKmA8bBQi9Rz0Q5l7/g160hIP+rJYSTNj4", saved[0].GetProperty("fingerprint").GetString());
     }
 
     [Fact]

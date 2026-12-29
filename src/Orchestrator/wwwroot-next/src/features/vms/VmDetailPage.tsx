@@ -10,6 +10,7 @@ import { canMigrate, isSwitchingOver, vmBadge } from "./migration";
 import { MigrationCard } from "./MigrationCard";
 import { MoreNodesForVm, NewTermsOfNode } from "./VmTerms";
 import { isAccepted } from "../nodes/nodeTerms";
+import { SshAccess } from "../direct-access/SshAccess";
 import { ExportCard } from "./ExportCard";
 import { countryName } from "../deploy/constraintNames";
 import { AddressListCredit, CountryCheck } from "../nodes/Place";
@@ -199,10 +200,6 @@ export function VmDetailPage() {
     del.mutate(id, { onSuccess: () => navigate("/vms") });
   }
 
-  const ssh = vm.accessInfo?.sshHost
-    ? `ssh -p ${vm.accessInfo.sshPort ?? 22} root@${vm.accessInfo.sshHost}`
-    : null;
-
   return (
     <section style={{ display: "flex", flexDirection: "column", gap: "var(--space-5)" }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 12 }}>
@@ -263,12 +260,8 @@ export function VmDetailPage() {
           <Row k="Disk" v={`${gib(vm.spec.diskBytes)} GB`} />
         </Card>
 
-        {/* SSH/VNC connection details (VmAccessInfo). Named "Connection" — not
-            "Access" — to avoid colliding with Direct Access (port mapping), which
-            is an unrelated feature reached via the toolbar above. */}
-        <Card title="Connection">
-          <Row k="SSH host" v={vm.accessInfo?.sshHost} />
-          <Row k="SSH command" v={ssh} />
+        <Card title="SSH">
+          <SshAccess api={api} vmId={id} running={normalizeStatus(vm.status) === "Running"} createdAt={vm.createdAt} />
           <Row k="Private IP" v={vm.networkConfig?.privateIp} />
           {vm.networkConfig?.hostname && <Row k="Hostname" v={vm.networkConfig.hostname} />}
         </Card>

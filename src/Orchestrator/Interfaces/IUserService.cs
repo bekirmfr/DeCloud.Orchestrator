@@ -11,7 +11,7 @@ namespace Orchestrator.Interfaces
         Task<bool> DeleteUserAsync(string userId);
 
         // SSH Key Management
-        Task<SshKey?> AddSshKeyAsync(string userId, AddSshKeyRequest request);
+        Task<(SshKey? Key, string? Error)> AddSshKeyAsync(string userId, AddSshKeyRequest request);
         Task<bool> RemoveSshKeyAsync(string userId, string keyId);
         Task<List<SshKey>> GetSshKeysAsync(string userId);
 

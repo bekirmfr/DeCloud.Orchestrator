@@ -1,13 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import type { Api } from "../../api/client";
+import type { SshKeySummary } from "./sshKeys";
 
 // GET /api/user/me → UserProfileResponse. Identity + key counts + VM
 // counts. Roles aren't in this response — read those from the auth session.
-
-export interface KeySummary {
-  id: string;
-  name: string;
-}
 
 export interface UserProfile {
   id: string;
@@ -16,7 +12,7 @@ export interface UserProfile {
   status?: string | number; // UserStatus: Active=0, Suspended=1
   createdAt?: string;
   lastLoginAt?: string;
-  sshKeys?: KeySummary[];
+  sshKeys?: SshKeySummary[];
   totalVms?: number;
   runningVms?: number;
 }

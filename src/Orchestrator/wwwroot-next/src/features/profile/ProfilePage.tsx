@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { useAuth } from "../../auth/AuthProvider";
 import { useProfile, statusLabel } from "./useProfile";
+import { SshKeysCard } from "./SshKeysCard";
 import { avatarGradient } from "./avatar";
 
 // Phase 6 · Profile page. Identity and key/VM counts.
@@ -45,9 +46,9 @@ export function ProfilePage() {
         <KV k="Joined" v={dt(p.createdAt)} />
         <KV k="Last login" v={dt(p.lastLoginAt)} />
         <KV k="Virtual machines" v={`${p.runningVms ?? 0} running · ${p.totalVms ?? 0} total`} />
-        <KV k="SSH keys" v={p.sshKeys?.length ?? 0} />
       </section>
 
+      <SshKeysCard api={api} keys={p.sshKeys ?? []} style={card} />
     </div>
   );
 }

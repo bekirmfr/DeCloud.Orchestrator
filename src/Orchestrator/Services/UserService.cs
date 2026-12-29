@@ -5,6 +5,7 @@ using Nethereum.Util;
 using Orchestrator.Interfaces;
 using Orchestrator.Models;
 using Orchestrator.Persistence;
+using System.Buffers.Binary;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -103,36 +104,29 @@ public class UserService : IUserService
     // SSH KEY MANAGEMENT
     // =====================================================
 
-    public async Task<SshKey?> AddSshKeyAsync(string userId, AddSshKeyRequest request)
+    public async Task<(SshKey? Key, string? Error)> AddSshKeyAsync(string userId, AddSshKeyRequest request)
     {
         if (!_dataStore.Users.TryGetValue(userId, out var user))
-            return null;
+            return (null, "No such account.");
+        if (ReadSshKey(request.PublicKey) is not { } key)
+            return (null, "This is not a public SSH key. Paste one line that starts with ssh-ed25519 or ssh-rsa, for example.");
+        if (user.SshKeys.Any(k => k.PublicKey == key.PublicKey || k.Fingerprint == key.Fingerprint))
+            return (null, "This key is in your list already.");
+        if (user.SshKeys.Count >= MaxSshKeys)
+            return (null, $"You can have {MaxSshKeys} keys. Remove one first.");
 
-        // Validate SSH key format
-        if (!ValidateSshKeyFormat(request.PublicKey))
-        {
-            _logger.LogWarning("Invalid SSH key format for user {UserId}", userId);
-            return null;
-        }
-
-        var fingerprint = GenerateSshKeyFingerprint(request.PublicKey);
-
+        var name = new string((request.Name ?? "").Where(c => !char.IsControl(c)).Take(60).ToArray()).Trim();
         var sshKey = new SshKey
         {
-            Id = Guid.NewGuid().ToString(),
-            Name = request.Name,
-            PublicKey = request.PublicKey,
-            Fingerprint = fingerprint,
-            CreatedAt = DateTime.UtcNow
+            Name = name.Length > 0 ? name : "SSH key",
+            PublicKey = key.PublicKey,
+            Fingerprint = key.Fingerprint,
         };
-
         user.SshKeys.Add(sshKey);
         await _dataStore.SaveUserAsync(user);
 
-        _logger.LogInformation("SSH key added for user {UserId}: {KeyName} ({Fingerprint})",
-            userId, request.Name, fingerprint);
-
-        return sshKey;
+        _logger.LogInformation("SSH key added for user {UserId}: {Fingerprint}", userId, key.Fingerprint);
+        return (sshKey, null);
     }
 
     public async Task<bool> RemoveSshKeyAsync(string userId, string keyId)
@@ -447,44 +441,41 @@ public class UserService : IUserService
         return Convert.ToBase64String(randomBytes);
     }
 
-    /// <summary>
-    /// Validate SSH public key format
-    /// </summary>
-    private bool ValidateSshKeyFormat(string publicKey)
-    {
-        if (string.IsNullOrWhiteSpace(publicKey))
-            return false;
+    private const int MaxSshKeys = 20;
 
-        // The sk- types are keys on a security key (FIDO2).
-        var validTypes = new[]
-        {
-            "ssh-rsa", "ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
-            "sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com"
-        };
-        var parts = publicKey.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        return parts.Length >= 2 && validTypes.Contains(parts[0]);
-    }
+    // The sk- types are keys on a security key (FIDO2).
+    private static readonly string[] SshKeyTypes =
+    [
+        "ssh-rsa", "ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
+        "sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com"
+    ];
 
     /// <summary>
-    /// Generate SSH key fingerprint (MD5)
+    /// A public key as it goes into the setup file of VMs: only its type and content, never the text
+    /// around them. Null if it isn't one line with a key whose content is of the type it says.
+    /// The fingerprint is the one that ssh-keygen shows.
     /// </summary>
-    private string GenerateSshKeyFingerprint(string publicKey)
+    private static (string PublicKey, string Fingerprint)? ReadSshKey(string? text)
     {
-        try
-        {
-            var parts = publicKey.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length < 2)
-                return "invalid";
+        text = text?.Trim() ?? "";
+        if (text.Length > 8192 || text.Any(c => c is '\r' or '\n')) return null;
+        var parts = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 2 || !SshKeyTypes.Contains(parts[0])) return null;
 
-            var keyBytes = Convert.FromBase64String(parts[1]);
-            using var md5 = MD5.Create();
-            var hashBytes = md5.ComputeHash(keyBytes);
-
-            return string.Join(":", hashBytes.Select(b => b.ToString("x2")));
-        }
-        catch
+        var content = new byte[parts[1].Length];
+        if (!Convert.TryFromBase64String(parts[1], content, out var length)) return null;
+        // It is a row of fields, each after its length, and the first one is the type. One that was
+        // cut off while copying doesn't add up.
+        ReadOnlySpan<byte> rest = content.AsSpan(0, length), first = default;
+        for (var fields = 0; rest.Length > 0 || fields < 2; fields++)
         {
-            return "invalid";
+            if (!BinaryPrimitives.TryReadUInt32BigEndian(rest, out var size) || size > rest.Length - 4) return null;
+            if (fields == 0) first = rest.Slice(4, (int)size);
+            rest = rest[(4 + (int)size)..];
         }
+        if (!first.SequenceEqual(Encoding.ASCII.GetBytes(parts[0]))) return null;
+
+        var hash = Convert.ToBase64String(SHA256.HashData(content.AsSpan(0, length))).TrimEnd('=');
+        return ($"{parts[0]} {parts[1]}", $"SHA256:{hash}");
     }
 }
