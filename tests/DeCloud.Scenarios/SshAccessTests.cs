@@ -63,7 +63,7 @@ public sealed class SshAccessTests(Stack stack)
         await Tenant.ReadAsync(await api.PostAsJsonAsync("/api/user/me/ssh-keys", new { name = "laptop", publicKey = key }), "add key");
 
         // This older template brings a setup of its own, which leaves the keys out.
-        Assert.Contains("SSH_KEY_ONLY_UNAVAILABLE", await (await DeployAsync("postgresql")).Content.ReadAsStringAsync());
+        Assert.Contains("SSH_KEY_ONLY_UNAVAILABLE", await (await DeployAsync("code-server")).Content.ReadAsStringAsync());
 
         var small = new { virtualCpuCores = 1, memoryBytes = 1L << 30, diskBytes = 10L << 30 };
         var vmId = (await Tenant.ReadAsync(await DeployAsync("platform-general", small), "deploy"))

@@ -1088,7 +1088,10 @@ recipe_lines() {
             printf "[Service]\nExecStart=/usr/bin/python3 -m http.server %s -d /srv/f\n[Install]\nWantedBy=multi-user.target\n" $p >/etc/systemd/system/files-$p.service
             systemctl enable -q --now files-$p
         done' || die "no service in the database VM"
-    in_vm "$NODE_A" "${callers[0]}" 'apt-get -o DPkg::Lock::Timeout=240 -qy install postgresql-client >/dev/null 2>&1 </dev/null' || die "no psql in the first caller"
+    # On its own in the VM: Debian's automatic updates can keep the package tools busy for longer than in_vm waits.
+    in_vm "$NODE_A" "${callers[0]}" 'nohup apt-get -o DPkg::Lock::Timeout=-1 -qy install postgresql-client >/root/psql.log 2>&1 </dev/null &' || die "the first caller doesn't answer"
+    (wait_for 1200 "psql in the first caller" in_vm "$NODE_A" "${callers[0]}" 'command -v psql') \
+        || { in_vm "$NODE_A" "${callers[0]}" 'tail -30 /root/psql.log; ps -ef | tail -25; curl -sSI -m 10 http://deb.debian.org | head -3; ip -br a; uptime' || true; die "no psql in the first caller"; }
 
     say "Lines: every caller may reach port 8000; the first one also the database"
     solution="$(jq -n --arg db "$db" '{name:"Lines", rules:[], parts:[{name:"db", vmId:$db}], lines:[{from:"c0", to:"db", port:5432}]}')"
