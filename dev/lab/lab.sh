@@ -1007,6 +1007,8 @@ key_opens() { [ "$(ssh_vm key "$NAT" 198.51.100.21 "$(port_of "$1")")" = 0 ]; }
 only_keys() { # only_keys <vm id> <node container it runs on>
     local got ip
     wait_for 900 "the owner's key to open VM $1 from the internet" key_opens "$1"
+    # The rest of the VM's own setup must not let passwords in again.
+    ssh_vm key "$NAT" 198.51.100.21 "$(port_of "$1")" 'cloud-init status --wait' >/dev/null
     ip="$(api GET "/api/vms/$1" | jq -er '.vm.networkConfig.privateIp')" || die "VM $1 has no address"
     got="$(ssh_vm password "$2" "$ip" 22)"
     [ "$got" = 0 ] || die "the password does not open VM $1 from its own node, so terminal and files would not work: $got"
@@ -1059,7 +1061,7 @@ recipe_ssh_keys() {
     [ -n "$images" ] || die "the orchestrator offers no system"
     for image in $images; do
         # Nobody gets a VM from an image that is gone, so it says nothing about SSH.
-        curl -fsSIL -m 60 -o /dev/null "${image#*|}" || { say "SSH keys: NOT TESTED, no image to download for $image"; continue; }
+        curl -fsSIL -m 60 -o /dev/null "${image#*|}" || { say "SSH keys: NOT TESTED, no image to download for ${image%%|*}"; continue; }
         image="${image%%|*}"
         # The default system on the public node too; every system behind the relay.
         for node in "$B_ID" $([ "$image" != ubuntu-22.04 ] || echo "$A_ID"); do
@@ -1076,6 +1078,7 @@ recipe_ssh_keys() {
             only_keys "$vm" "$c"
             if [ "$image" = ubuntu-22.04 ] && [ "$c" = "$NODE_B" ]; then
                 say "SSH keys: still so after a restart"
+                wait_for 300 "VM $vm to answer its node" vm_answers "$c" "$vm"
                 boot="$(boot_id "$c" "$vm")"
                 api POST "/api/vms/$vm/action" '{"action":2}' >/dev/null || die "the restart was refused"
                 wait_for 300 "VM $vm to boot again" booted_again "$c" "$vm" "$boot"
