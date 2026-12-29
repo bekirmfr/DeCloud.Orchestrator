@@ -26,6 +26,7 @@ public class VmsController : ControllerBase
     private readonly ISchedulingConfigService _schedulingConfig;
     private readonly DataStore _dataStore;
     private readonly CreditLimit _creditLimit;
+    private readonly IWalletBlocklistService _blocklist;
     private readonly HttpClient _httpClient;
     private readonly ILogger<VmsController> _logger;
 
@@ -37,6 +38,7 @@ public class VmsController : ControllerBase
         ISchedulingConfigService schedulingConfig,
         DataStore dataStore,
         CreditLimit creditLimit,
+        IWalletBlocklistService blocklist,
         HttpClient httpClient,
         ILogger<VmsController> logger)
     {
@@ -47,6 +49,7 @@ public class VmsController : ControllerBase
         _schedulingConfig = schedulingConfig;
         _dataStore = dataStore;
         _creditLimit = creditLimit;
+        _blocklist = blocklist;
         _httpClient = httpClient;
         _logger = logger;
     }
@@ -182,6 +185,15 @@ public class VmsController : ControllerBase
         {
             return BadRequest(ApiResponse<bool>.Fail(
                 "VM_HELD", "This VM is administratively held and cannot be started."));
+        }
+
+        // The same check as when creating a VM, on what is known now and not on the login, which
+        // may be older. As there, the reason is not said.
+        if (request.Action == VmAction.Start && !string.IsNullOrEmpty(vm.OwnerId) &&
+            await _blocklist.IsWalletBlockedAsync(vm.OwnerId))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<bool>.Fail(
+                "ACCOUNT_SUSPENDED", "This account is suspended, so its VMs can't be started."));
         }
 
         // Validate action based on current state

@@ -47,7 +47,6 @@ function mapUser(raw: any): AuthUser {
         id: raw.id,
         walletAddress: raw.walletAddress ?? raw.id,
         roles: Array.isArray(raw.roles) ? raw.roles : ["User"],
-        email: raw.email ?? null,
         username: raw.username ?? null,
         displayName: raw.displayName ?? null,
     };

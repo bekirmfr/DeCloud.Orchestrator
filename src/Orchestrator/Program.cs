@@ -203,8 +203,6 @@ builder.Services.AddSingleton<IVmNotificationService, VmNotificationService>();
 builder.Services.AddSingleton<IUserService, UserService>();
 builder.Services.AddSingleton<IEventService, EventService>();
 builder.Services.AddHttpClient<ITerminalService, TerminalService>();
-builder.Services.AddSingleton<IWalletSshKeyService, WalletSshKeyService>();
-builder.Services.AddSingleton<ISshCertificateService, SshCertificateService>();
 
 // Node Marketplace Service (for node discovery and search)
 builder.Services.AddSingleton<INodeMarketplaceService, NodeMarketplaceService>();
@@ -476,8 +474,7 @@ builder.Services.AddAuthentication(options =>
             return Task.CompletedTask;
         }
     };
-})
-.AddApiKey();
+});
 
 builder.Services.AddAuthorization();
 

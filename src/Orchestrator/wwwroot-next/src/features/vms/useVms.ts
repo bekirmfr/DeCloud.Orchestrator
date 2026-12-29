@@ -42,6 +42,7 @@ export interface VmSummary {
   isRecovering?: boolean;       // down, and going to be rebuilt from its copy
   move?: VmMove | null;         // set while it is migrated to another node
   isRestarting?: boolean;       // running, but its restart isn't finished yet
+  moveForTermsAt?: string | null; // its node has new terms: when it is moved unless its owner accepts them
 }
 
 export interface PagedResult<T> {
@@ -98,6 +99,7 @@ export interface VmDetail {
   statusMessage?: string | null;
   isRecovering?: boolean;
   complianceHold: boolean;
+  moveForTermsAt?: string | null; // as in VmSummary
   nodeId?: string | null;
   spec: VmSpec;
   templateId?: string | null;

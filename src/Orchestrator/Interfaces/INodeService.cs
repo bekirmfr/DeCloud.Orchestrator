@@ -78,14 +78,6 @@ public interface INodeService
     Task<bool> UpdateNodeStatusAsync(string nodeId, NodeStatus status);
     Task CheckNodeHealthAsync();
     /// <summary>
-    /// Request node to sign an SSH certificate using its CA
-    /// </summary>
-    Task<CertificateSignResponse> SignCertificateAsync(
-        string nodeId,
-        CertificateSignRequest request,
-        CancellationToken ct = default);
-
-    /// <summary>
     /// Inject SSH public key into a VM's authorized_keys
     /// </summary>
     Task<bool> InjectSshKeyAsync(

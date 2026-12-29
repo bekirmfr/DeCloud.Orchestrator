@@ -80,11 +80,52 @@ public sealed class NodeTermsTests
             Assert.Equal(nodes[1], Assert.Single(options.GetProperty("nodes").EnumerateArray().ToList()).GetProperty("nodeId").GetString());
             Assert.Equal(0, options.GetProperty("termsToAccept").GetArrayLength());
 
-            // New terms leave the VM where it is; its owner sees them.
+            // New terms: the VM stays for now, and its owner has 24 hours.
+            async Task<DateTime?> MoveAtAsync() => (await tenant.GetVmAsync(vmId)).GetProperty("vm")
+                .TryGetProperty("moveForTermsAt", out var at) ? at.GetDateTime() : null;
             await SetTermsAsync(owners[0], nodes[0], new { forbidden = new[] { "gambling" } });
+            await Stack.Eventually("the countdown", TimeSpan.FromSeconds(20), async () => await MoveAtAsync() != null);
+            Assert.InRange((await MoveAtAsync())!.Value, DateTime.UtcNow.AddHours(23.9), DateTime.UtcNow.AddHours(24));
             var detail = await tenant.GetVmAsync(vmId);
             Assert.Equal((int)VmStatus.Running, detail.GetProperty("vm").GetProperty("status").GetInt32());
             Assert.Equal("gambling", detail.GetProperty("hostNode").GetProperty("terms").GetProperty("forbidden")[0].GetString());
+            Assert.Equal(1, await VmsWithoutTermsAsync(owners[0], nodes[0]));
+
+            // A new size on that node needs them too, even a smaller one: it would start the countdown again.
+            var smaller = await api.PostAsJsonAsync($"/api/vms/{vmId}/migration",
+                new { nodeId = nodes[0], size = new { virtualCpuCores = 1, memoryBytes = 1L << 29, diskBytes = 10L << 30 } });
+            Assert.Contains("extra terms", await smaller.Content.ReadAsStringAsync());
+
+            // Accepting them, or the owner of the node taking them back, ends the countdown.
+            await Tenant.ReadAsync(await api.PostAsJsonAsync($"/api/vms/{vmId}/accepted-terms", Accepting(["gambling"], [])), "accept");
+            await Stack.Eventually("no countdown after accepting", TimeSpan.FromSeconds(20), async () => await MoveAtAsync() == null);
+            Assert.Equal(0, await VmsWithoutTermsAsync(owners[0], nodes[0]));
+            await SetTermsAsync(owners[0], nodes[0], new { forbidden = new[] { "torrents" } });
+            await Stack.Eventually("the next countdown", TimeSpan.FromSeconds(20), async () => await MoveAtAsync() != null);
+            await SetTermsAsync(owners[0], nodes[0], None);
+            await Stack.Eventually("no countdown without terms", TimeSpan.FromSeconds(20), async () => await MoveAtAsync() == null);
+
+            // The time is over: while no node fits, the VM keeps running where it is. Then it moves.
+            await SetTermsAsync(owners[1], nodes[1], new { forbidden = new[] { "torrents" } });
+            await SetTermsAsync(owners[0], nodes[0], new { forbidden = new[] { "torrents" } });
+            await Stack.Eventually("the last countdown", TimeSpan.FromSeconds(20), async () => await MoveAtAsync() != null);
+            await SimNodes.EndTermsGraceAsync(_stack, vmId);
+            await Stack.Eventually("the owner to be told that no node fits", TimeSpan.FromMinutes(1), async () =>
+                (await tenant.GetVmAsync(vmId)).GetProperty("vm").GetProperty("messages").EnumerateArray()
+                    .Any(m => m.GetProperty("text").GetString()!.Contains("can't be moved yet")));
+            vm = (await tenant.GetVmAsync(vmId)).GetProperty("vm");
+            Assert.Equal(nodes[0], vm.GetProperty("nodeId").GetString());
+            Assert.Equal((int)VmStatus.Running, vm.GetProperty("status").GetInt32());
+
+            await SetTermsAsync(owners[1], nodes[1], new { forbidden = new[] { "crypto-mining" } }); // accepted at the start
+            await Stack.Eventually("the move to begin", TimeSpan.FromMinutes(1), async () =>
+                (await tenant.GetVmAsync(vmId)).GetProperty("vm").TryGetProperty("move", out _));
+            var cancelled = await api.DeleteAsync($"/api/vms/{vmId}/migration");
+            Assert.Contains("only stay if you accept", await cancelled.Content.ReadAsStringAsync());
+            await Stack.Eventually("the VM to run on the other node", TimeSpan.FromMinutes(5), async () =>
+                (await tenant.GetVmAsync(vmId)).GetProperty("vm") is var now && now.GetProperty("nodeId").GetString() == nodes[1] &&
+                now.GetProperty("status").GetInt32() == (int)VmStatus.Running && !now.TryGetProperty("move", out _));
+            await Stack.Eventually("no countdown there", TimeSpan.FromSeconds(20), async () => await MoveAtAsync() == null);
             await tenant.DeleteVmAsync(vmId);
         }
         finally
@@ -144,6 +185,13 @@ public sealed class NodeTermsTests
             Assert.Equal(HttpStatusCode.Forbidden, (await customer.PutAsJsonAsync("/api/nodes/me/terms", terms)).StatusCode);
 
         await Tenant.ReadAsync(await asNode.PostAsJsonAsync($"/api/nodes/{nodeId}/deregister", new { reason = "scenario test" }), "deregister");
+    }
+
+    private static async Task<int> VmsWithoutTermsAsync(Tenant owner, string nodeId)
+    {
+        using var api = owner.Api();
+        return (await Tenant.ReadAsync(await api.GetAsync($"/api/nodes/{nodeId}"), "own node"))
+            .GetProperty("data").GetProperty("vmsWithoutTerms").GetInt32();
     }
 
     private static object Accepting(string[] forbidden, string[] conditionsUrls) => new { forbidden, conditionsUrls };

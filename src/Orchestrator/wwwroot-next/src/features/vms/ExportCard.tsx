@@ -57,6 +57,11 @@ function ReadyImage({ vm, image }: { vm: VmDetail; image: VmExport }) {
   const remove = useDeleteExport(api, vm.id);
   const error = link.error ?? remove.error;
 
+  function onDelete() {
+    if (!window.confirm(`Delete this image of "${vm.name}"?\n\nIts download links stop working, and a download that broke off can't go on. The VM itself stays as it is.`)) return;
+    remove.mutate();
+  }
+
   return (
     <>
       <dl>
@@ -70,7 +75,7 @@ function ReadyImage({ vm, image }: { vm: VmDetail; image: VmExport }) {
           onClick={() => link.mutate(undefined, { onSuccess: download })}>
           Download
         </button>
-        <button type="button" className="btn-ghost" disabled={remove.isPending} onClick={() => remove.mutate()}>Delete image</button>
+        <button type="button" className="btn-ghost" disabled={remove.isPending} onClick={onDelete}>Delete image</button>
       </div>
       {error && <p role="alert" className="export-error">{error.message}</p>}
       {link.data && (

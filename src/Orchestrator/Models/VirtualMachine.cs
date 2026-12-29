@@ -143,6 +143,12 @@ public class VirtualMachine
     /// </summary>
     public string? NonComplianceReason { get; set; }
 
+    /// <summary>
+    /// Set while the VM runs on a node whose terms its owner hasn't accepted, because they are
+    /// newer than the VM: from then on it is moved to another node. See VmMover.
+    /// </summary>
+    public DateTime? MoveForTermsAt { get; set; }
+
     // Networking
     public VmNetworkConfig NetworkConfig { get; set; } = new();
 
@@ -798,7 +804,8 @@ public record VmSummaryDto(
     DateTime? UnpaidStopAt = null,  // when it will be stopped because the balance ran out
     bool IsRecovering = false,      // down, and going to be rebuilt from its confirmed copy
     VmMove? Move = null,            // set while it is migrated to another node
-    bool IsRestarting = false       // running, but its restart isn't finished yet
+    bool IsRestarting = false,      // running, but its restart isn't finished yet
+    DateTime? MoveForTermsAt = null // its node has new terms: when it is moved unless its owner accepts them
 );
 
 /// <summary>One line of a VM's log, for the list over all VMs of an owner.</summary>

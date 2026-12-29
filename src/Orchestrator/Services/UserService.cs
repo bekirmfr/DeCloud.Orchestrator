@@ -61,13 +61,6 @@ public class UserService : IUserService
         return Task.FromResult(user);
     }
 
-    public Task<User?> GetUserByApiKeyAsync(string apiKey)
-    {
-        var keyHash = HashApiKey(apiKey);
-        var kvp = _dataStore.Users.Where(u => u.Value.ApiKeys.Find(k => k.KeyHash == keyHash) != null).FirstOrDefault();
-        return Task.FromResult(kvp.Value);
-    }
-
     public async Task<User> CreateUserAsync(string walletAddress)
     {
         // Normalize wallet address to checksum format
@@ -77,7 +70,6 @@ public class UserService : IUserService
         {
             Id = normalizedAddress, // Wallet address IS the user ID
             DisplayName = null,
-            Email = null,
             Status = UserStatus.Active,
             CreatedAt = DateTime.UtcNow,
             LastLoginAt = DateTime.UtcNow
@@ -165,102 +157,6 @@ public class UserService : IUserService
             return Task.FromResult(new List<SshKey>());
 
         return Task.FromResult(user.SshKeys);
-    }
-
-    // =====================================================
-    // API KEY MANAGEMENT
-    // =====================================================
-
-    public async Task<CreateApiKeyResponse?> CreateApiKeyAsync(
-        string userId,
-        CreateApiKeyRequest request)
-    {
-        if (!_dataStore.Users.TryGetValue(userId, out var user))
-            return null;
-
-        // Generate cryptographically secure API key
-        var rawKey = GenerateApiKey();
-        var keyHash = HashApiKey(rawKey);
-        var keyPrefix = rawKey.Substring(0, 8);
-
-        var apiKey = new ApiKey
-        {
-            Id = Guid.NewGuid().ToString(),
-            Name = request.Name,
-            KeyHash = keyHash,
-            KeyPrefix = keyPrefix,
-            Scopes = request.Scopes ?? new List<string> { "vm:read", "vm:write" },
-            CreatedAt = DateTime.UtcNow,
-            ExpiresAt = request.ExpiresAt
-        };
-
-        user.ApiKeys.Add(apiKey);
-        await _dataStore.SaveUserAsync(user);
-
-        _logger.LogInformation("API key created for user {UserId}: {KeyName}", userId, request.Name);
-
-        return new CreateApiKeyResponse(
-            apiKey.Id,
-            rawKey,
-            apiKey.KeyPrefix,
-            apiKey.CreatedAt,
-            apiKey.ExpiresAt
-        );
-    }
-
-    public async Task<bool> RevokeApiKeyAsync(string userId, string keyId)
-    {
-        if (!_dataStore.Users.TryGetValue(userId, out var user))
-            return false;
-
-        var key = user.ApiKeys.FirstOrDefault(k => k.Id == keyId);
-        if (key == null)
-            return false;
-
-        user.ApiKeys.Remove(key);
-        await _dataStore.SaveUserAsync(user);
-
-        _logger.LogInformation("API key revoked for user {UserId}: {KeyId}", userId, keyId);
-        return true;
-    }
-
-    public Task<List<ApiKey>> GetApiKeysAsync(string userId)
-    {
-        if (!_dataStore.Users.TryGetValue(userId, out var user))
-            return Task.FromResult(new List<ApiKey>());
-
-        return Task.FromResult(user.ApiKeys);
-    }
-
-    public async Task<User?> ValidateApiKeyAsync(string apiKey)
-    {
-        var keyHash = HashApiKey(apiKey);
-        var keyPrefix = apiKey.Length >= 8 ? apiKey.Substring(0, 8) : "";
-
-        foreach (var user in _dataStore.Users.Values)
-        {
-            var matchingKey = user.ApiKeys.FirstOrDefault(k =>
-                k.KeyPrefix == keyPrefix && k.KeyHash == keyHash);
-
-            if (matchingKey != null)
-            {
-                // Check if expired
-                if (matchingKey.ExpiresAt.HasValue && matchingKey.ExpiresAt.Value < DateTime.UtcNow)
-                {
-                    _logger.LogWarning("Expired API key used: {KeyId} (User: {UserId})",
-                        matchingKey.Id, user.Id);
-                    return null;
-                }
-
-                // Update last used timestamp
-                matchingKey.LastUsedAt = DateTime.UtcNow;
-                await _dataStore.SaveUserAsync(user);
-
-                return user;
-            }
-        }
-
-        return null;
     }
 
     // =====================================================
@@ -360,9 +256,10 @@ public class UserService : IUserService
             }
 
             var user = await GetUserByIdAsync(userId);
-            if (user == null || user.Status != UserStatus.Active)
+            // A suspended customer may look, so the login is renewed. What they may not do is checked where they do it.
+            if (user == null || user.Status == UserStatus.Deleted)
             {
-                _logger.LogWarning("User not found or inactive: {UserId}", userId);
+                _logger.LogWarning("User not found or deleted: {UserId}", userId);
                 return null;
             }
 
@@ -526,11 +423,6 @@ public class UserService : IUserService
             claims.Add(new Claim(ClaimTypes.Role, role));
         }
 
-        if (!string.IsNullOrEmpty(user.Email))
-        {
-            claims.Add(new Claim(JwtRegisteredClaimNames.Email, user.Email));
-        }
-
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey));
         var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
@@ -553,28 +445,6 @@ public class UserService : IUserService
         using var rng = RandomNumberGenerator.Create();
         rng.GetBytes(randomBytes);
         return Convert.ToBase64String(randomBytes);
-    }
-
-    /// <summary>
-    /// Generate cryptographically secure API key
-    /// </summary>
-    private string GenerateApiKey()
-    {
-        var randomBytes = new byte[32];
-        using var rng = RandomNumberGenerator.Create();
-        rng.GetBytes(randomBytes);
-
-        return $"dc_{Convert.ToBase64String(randomBytes).Replace("/", "_").Replace("+", "-").TrimEnd('=')}";
-    }
-
-    /// <summary>
-    /// Hash API key using SHA256
-    /// </summary>
-    private string HashApiKey(string apiKey)
-    {
-        using var sha256 = SHA256.Create();
-        var hashBytes = sha256.ComputeHash(Encoding.UTF8.GetBytes(apiKey));
-        return Convert.ToBase64String(hashBytes);
     }
 
     /// <summary>

@@ -120,7 +120,7 @@ machine (needs `/dev/kvm`): `dev/decloud-dev up`, then `dev/lab/lab.sh up <recip
 | `network` | a VM behind the tunnel; the relay is lost, replaced, and silent for good (the node moves to another) |
 | `lost-node` | a node dies; its VM is rebuilt from its copy with every file the same |
 | `migration` | a VM is restarted while it is copied (and its node confirms it), and moves to another node with every file and its last change the same; it grows on its own node and once more in the move, and the system inside uses the new cores, memory and disk; a cancelled move leaves it running; it comes back when the new node dies on the way |
-| `security` | attacks from the internet: no path through a VM's web address (".." in six spellings) leads to the node's commands, its SSH signing, another customer's site or another port; a visitor can't bring a key; the node's API refuses the internet |
+| `security` | attacks from the internet: no path through a VM's web address (".." in six spellings) leads to the node's commands, its SSH signing, another customer's site or another port; a visitor can't bring a key; the node's API refuses the internet; a node set up the old way stops letting certificates log in to it, and signs nothing |
 | `export` | the image of a running and of a stopped VM, downloaded with a break, starts on plain QEMU with every file the same and a network; the VM keeps running and loses nothing it wrote meanwhile |
 | `system-vm-update` | system VMs change version only while their node is logged out; a store and a relay in a bad version give way to the old one, with every block; a customer's port behind the relay comes back; a customer's VM can't get the keys meanwhile |
 

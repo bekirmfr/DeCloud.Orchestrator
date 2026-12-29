@@ -241,7 +241,7 @@ export function VmDetailPage() {
       {vm.isRecovering
         ? <MoreNodesForVm api={api} vmId={id} constraints={vm.spec.constraints ?? []} />
         : hostTerms && !vm.move && !isAccepted(hostTerms, vm.spec.acceptedTerms) &&
-          <NewTermsOfNode api={api} vmId={id} terms={hostTerms} canMove={canMigrate(vm)} />}
+          <NewTermsOfNode api={api} vmId={id} terms={hostTerms} moveAt={vm.moveForTermsAt} canMove={canMigrate(vm)} />}
 
       {vm.move && <MigrationCard id={id} move={vm.move} />}
 
