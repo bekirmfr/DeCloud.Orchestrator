@@ -2,7 +2,7 @@ import { useParams, Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import { sameAddress } from "../../auth/deriveStatus";
 import { useNode, useMyNodeEarnings, nodeStatus } from "./useNodes";
-import { NodeFullSections, NodeAvailability, NodeEarnings, MeasuredSpeed, Section, pct } from "./NodeSections";
+import { NodeFullSections, NodeAvailability, NodeEarnings, MeasuredProcessor, MeasuredSpeed, Section, pct } from "./NodeSections";
 import { NodeTermsForm, TermsList } from "./TermsViews";
 import { AddressListCredit, LocationNotConfirmed, Place } from "./Place";
 
@@ -65,6 +65,9 @@ export function NodeDetailPage() {
                 <>
                     <NodeAvailability node={n} />
                     {n.terms && <Section title="Terms of this node"><div className="node-terms"><TermsList terms={n.terms} /></div></Section>}
+                    <Section title="Hardware">
+                        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}><MeasuredProcessor node={n} /></div>
+                    </Section>
                     <Section title="Network"><MeasuredSpeed node={n} /></Section>
                     <Section title="Reliability">
                         <div style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>Uptime {pct(n.uptimePercentage)}</div>

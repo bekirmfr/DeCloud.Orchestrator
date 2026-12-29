@@ -90,6 +90,11 @@ public class Node
     /// </summary>
     public NodePerformanceEvaluation? PerformanceEvaluation { get; set; }
     /// <summary>
+    /// What the processor delivered in the server's own test (ProcessorTest). Null until the node
+    /// has done it. Only shown for now: the compute points still come from what the node says.
+    /// </summary>
+    public ProcessorSpeed? ProcessorSpeed { get; set; }
+    /// <summary>
     /// Speed of the line between the node and this server, measured by NetworkSpeedTest. Null until
     /// the node has done the test. Not the speed in HardwareInventory: that is what the node says
     /// its network card can do.

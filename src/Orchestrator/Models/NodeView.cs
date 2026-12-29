@@ -1,3 +1,5 @@
+using DeCloud.Shared.Models;
+
 namespace Orchestrator.Models;
 
 /// <summary>
@@ -35,6 +37,7 @@ public sealed class NodeView
     public ResourceSnapshot? TotalResources { get; set; }
     public ResourceSnapshot? AllocatedResources { get; set; }
     public NetworkSpeed? NetworkSpeed { get; set; }
+    public ProcessorSpeed? ProcessorSpeed { get; set; }
     public NodeTerms? Terms { get; set; }
 
     // ---- Tier 2: owner or admin only (null → omitted by WhenWritingNull) ----
@@ -79,6 +82,7 @@ public sealed class NodeView
             TotalResources = n.TotalResources,
             AllocatedResources = n.AllocatedResources,
             NetworkSpeed = n.NetworkSpeed,
+            ProcessorSpeed = n.ProcessorSpeed,
             Terms = n.Terms,
         };
 

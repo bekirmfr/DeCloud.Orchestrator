@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { updatesWaiting, type OrchNode, type NodeResources } from "./useNodes";
 import { Place } from "./Place";
 import { mbps } from "./networkSpeed";
+import { claimAndDelivery } from "./processorSpeed";
 
 // Shared node-detail building blocks, used by the user detail page (owner sees
 // NodeFullSections + NodeEarnings; a non-owner sees only NodeAvailability) and by
@@ -66,6 +67,18 @@ export function MeasuredSpeed({ node: { networkSpeed: s } }: { node: OrchNode })
         : "not measured yet"} />;
 }
 
+/** The claim next to what the server measured, and where the other numbers come from. */
+export function MeasuredProcessor({ node: { processorSpeed: s } }: { node: OrchNode }) {
+    return (
+        <>
+            <KV k="Processor" v={s
+                ? `${claimAndDelivery(s)} (measured by DeCloud's server, ${new Date(s.measuredAt).toLocaleDateString()})`
+                : "not measured yet"} />
+            <KV k="Memory, storage, GPU" v="as stated by the node's owner" />
+        </>
+    );
+}
+
 /** Owner / admin view: the full resource breakdown across all pools. */
 export function NodeFullSections({ node: n }: { node: OrchNode }) {
     const roles = [n.relayInfo ? "Relay" : null, n.dhtInfo ? "DHT" : null, n.blockStoreInfo ? "Block store" : null].filter(Boolean) as string[];
@@ -97,6 +110,10 @@ export function NodeFullSections({ node: n }: { node: OrchNode }) {
                         </tbody>
                     </table>
                 </div>
+            </Section>
+
+            <Section title="Hardware">
+                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}><MeasuredProcessor node={n} /></div>
             </Section>
 
             <Section title="Health">

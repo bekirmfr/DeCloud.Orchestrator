@@ -96,6 +96,7 @@ function AdCard({ a }: { a: NodeAdvertisement }) {
             {a.description && <p style={{ margin: "4px 0 0", color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>{a.description}</p>}
             <div style={{ ...metaRow, marginTop: 6 }}>
                 {cap?.cpuCores != null && <span>{cores(cap.cpuCores)}{cap.cpuModel ? ` · ${cap.cpuModel}` : ""}</span>}
+                {cap?.processorSpeed && <span>measured: the work of {cap.processorSpeed.coresDelivered} of {cap.processorSpeed.claimedCores}</span>}
                 {cap?.hasGpu && <span>GPU{cap.gpuModel ? ` · ${cap.gpuModel}` : ""}</span>}
                 {cap?.hasNvmeStorage && <span>NVMe</span>}
                 {cap?.networkSpeed && <span>{mbps(cap.networkSpeed.downloadBitsPerSecond)} down, {mbps(cap.networkSpeed.uploadBitsPerSecond)} up</span>}
@@ -134,6 +135,11 @@ function NodeSearch() {
                 <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
                     {ads.map((a) => <AdCard key={a.nodeId} a={a} />)}
                 </div>
+            )}
+            {ads && ads.length > 0 && (
+                <p style={{ margin: 0, color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>
+                    DeCloud's server measures processor and network. Everything else about the hardware is stated by the node's owner.
+                </p>
             )}
             {ads?.some((a) => a.countryConfirmed) && <AddressListCredit />}
         </div>
