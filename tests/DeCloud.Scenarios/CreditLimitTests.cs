@@ -81,10 +81,10 @@ public sealed class CreditLimitTests
         async Task<(HttpStatusCode, string)> MoveAsync() => await AnswerAsync(await api.PostAsJsonAsync(
             $"/api/vms/{vmId}/migration", new { constraints = Array.Empty<object>(), whenISaySo = true }));
 
-        // A bigger VM costs more on its own node too. Just a core more: other tests' VMs may still take room there.
+        // A bigger VM costs more on its own node too. Only more cores (+26%): other tests' VMs may still take room there.
         var nodeId = (await tenant.GetVmAsync(vmId)).GetProperty("vm").GetProperty("nodeId").GetString();
         AssertTooLittleCredit(await AnswerAsync(await api.PostAsJsonAsync($"/api/vms/{vmId}/migration",
-            new { nodeId, size = new { virtualCpuCores = 2, memoryBytes = Gb, diskBytes = 10 * Gb } })));
+            new { nodeId, size = new { virtualCpuCores = 4, memoryBytes = Gb, diskBytes = 10 * Gb } })));
 
         // Every node now asks more than the VM costs where it is.
         foreach (var node in SimNodes.Containers) await SetPriceAsync(node, cpuPerHour: 0.5m);
