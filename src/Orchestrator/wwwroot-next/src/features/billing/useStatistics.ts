@@ -18,7 +18,7 @@ export interface SpendingRow {
 }
 export interface EarningsRow {
   start: string; source: "Node" | "Template"; sourceId: string; sourceName?: string | null;
-  total: number; settled: number; resources: CostSplit; unspecified: number;
+  total: number; settled: number; resources: CostSplit; relay: number; unspecified: number;
 }
 
 // What money was for. The order is the stacking order and fixes each part's
@@ -31,6 +31,7 @@ export const PARTS = [
   { key: "gpu", label: "GPU", color: "var(--series-5)" },
   { key: "replication", label: "Replication", color: "var(--series-6)" },
   { key: "templateFees", label: "Template fees", color: "var(--series-7)" },
+  { key: "relay", label: "Relay", color: "var(--series-8)" },
   { key: "unspecified", label: "Not recorded", color: "var(--series-none)" },
 ] as const;
 export type PartKey = (typeof PARTS)[number]["key"];
@@ -43,7 +44,7 @@ const shortId = (id: string) => (id.length > 12 ? `${id.slice(0, 8)}…` : id);
 
 export const fromSpending = (r: SpendingRow): StatRow => ({
   start: Date.parse(r.start), id: r.vmId, name: r.vmName || shortId(r.vmId), total: r.total,
-  parts: { ...r.resources, templateFees: r.templateFees, unspecified: r.unspecified },
+  parts: { ...r.resources, templateFees: r.templateFees, relay: 0, unspecified: r.unspecified },
 });
 
 export const fromEarnings = (r: EarningsRow): StatRow => {
@@ -52,7 +53,7 @@ export const fromEarnings = (r: EarningsRow): StatRow => {
     start: Date.parse(r.start), id: `${r.source}:${r.sourceId}`,
     name: r.sourceName || (r.sourceId ? shortId(r.sourceId) : "Unknown template"),
     total: r.total, settled: r.settled,
-    parts: { ...r.resources, templateFees: template ? r.total : 0, unspecified: template ? 0 : r.unspecified },
+    parts: { ...r.resources, templateFees: template ? r.total : 0, relay: r.relay, unspecified: template ? 0 : r.unspecified },
   };
 };
 
@@ -125,12 +126,12 @@ export function formatUsdc(n: number): string {
 /** One on-chain transaction that added earnings, after the platform fee. */
 export interface TransactionRow {
   txHash: string; sentAt?: string | null; lastChargeAt: string;
-  total: number; platformFee: number; resources: CostSplit; templateFees: number; unspecified: number;
+  total: number; platformFee: number; resources: CostSplit; templateFees: number; relay: number; unspecified: number;
 }
 export interface Transaction { txHash: string; sentAt?: string | null; lastChargeAt: string; total: number; platformFee: number; parts: Parts }
 
-export const fromTransaction = ({ resources, templateFees, unspecified, ...t }: TransactionRow): Transaction =>
-  ({ ...t, parts: { ...resources, templateFees, unspecified } });
+export const fromTransaction = ({ resources, templateFees, relay, unspecified, ...t }: TransactionRow): Transaction =>
+  ({ ...t, parts: { ...resources, templateFees, relay, unspecified } });
 
 /** Credits added to the account. No transaction: the balance carried over from the old contract. */
 export interface Purchase { at: string; credits: number; txHash?: string | null }

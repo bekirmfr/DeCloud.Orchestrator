@@ -104,7 +104,7 @@ public class RelayNodeService : IRelayNodeService
                 n.Status == NodeStatus.Online &&
                 n.RelayInfo != null &&
                 n.RelayInfo.Status == RelayStatus.Active &&
-                n.RelayInfo.CurrentLoad < n.RelayInfo.MaxCapacity)
+                n.RelayInfo.CurrentLoad < n.RelaySeats)
             .ToList();
 
         if (!relayNodes.Any())
@@ -133,7 +133,7 @@ public class RelayNodeService : IRelayNodeService
             "(Region: {Region}, Load: {Load}/{Capacity}, Score: {Score:F2})",
             bestRelay.Id, cgnatNode.Id,
             bestRelay.Locality.Region, bestRelay.RelayInfo!.CurrentLoad,
-            bestRelay.RelayInfo.MaxCapacity, scoredRelays.First().Score);
+            bestRelay.RelaySeats, scoredRelays.First().Score);
 
         return bestRelay;
     }
@@ -149,11 +149,11 @@ public class RelayNodeService : IRelayNodeService
             score += 25;
 
         // Load factor (30 points max)
-        var loadPercent = (double)relayNode.RelayInfo!.CurrentLoad / relayNode.RelayInfo.MaxCapacity;
+        var loadPercent = (double)relayNode.RelayInfo!.CurrentLoad / relayNode.RelaySeats;
         score += (1.0 - loadPercent) * 30;
 
         // Capacity headroom (20 points max)
-        var headroom = relayNode.RelayInfo.MaxCapacity - relayNode.RelayInfo.CurrentLoad;
+        var headroom = relayNode.RelaySeats - relayNode.RelayInfo.CurrentLoad;
         score += Math.Min(headroom / 5.0, 20.0);
 
         return score;
@@ -173,7 +173,9 @@ public class RelayNodeService : IRelayNodeService
             return false;
         }
 
-        if (relayNode.RelayInfo.CurrentLoad >= relayNode.RelayInfo.MaxCapacity)
+        // A node that already is on this relay keeps its seat, also when the line got slower.
+        if (relayNode.RelayInfo.CurrentLoad >= relayNode.RelaySeats &&
+            !relayNode.RelayInfo.ConnectedNodeIds.Contains(cgnatNode.Id))
         {
             _logger.LogError("Relay {RelayId} at full capacity", relayNode.Id);
             return false;
@@ -230,7 +232,7 @@ public class RelayNodeService : IRelayNodeService
                 "Assigned CGNAT node {CgnatId} to relay {RelayId} " +
                 "(Tunnel IP: {TunnelIp}, Relay load: {Load}/{Capacity})",
                 cgnatNode.Id, relayNode.Id, tunnelIp,
-                relayNode.RelayInfo.CurrentLoad, relayNode.RelayInfo.MaxCapacity);
+                relayNode.RelayInfo.CurrentLoad, relayNode.RelaySeats);
 
             return true;
         }

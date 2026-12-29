@@ -4,7 +4,8 @@
    readers, checked against --surface-1 in each theme. Not for text. */
 .stats {
   --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
-  --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-none: #A2A9AD;
+  --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #a8326e;
+  --series-none: #A2A9AD;
 
   display: flex; flex-direction: column; gap: var(--space-4);
   padding: var(--space-4); border: 1px solid var(--border);
@@ -12,7 +13,8 @@
 }
 [data-theme="dark"] .stats {
   --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
-  --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-none: #6A7276;
+  --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #b8437c;
+  --series-none: #6A7276;
 }
 
 .stats p { margin: 0; }

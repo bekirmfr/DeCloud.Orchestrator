@@ -60,7 +60,7 @@ User → Orchestrator (coordinator) → Node Agents (VM hosts)
 
 ### Networking
 
-**Relay system:** CGNAT nodes get connectivity via relay VMs on public-IP nodes. WireGuard tunnel. Revenue split: 80% CGNAT node / 20% relay node.
+**Relay system:** CGNAT nodes get connectivity via relay VMs on public-IP nodes. WireGuard tunnel. The relay earns 5% of what the nodes behind it earn (`Payment:RelayShareRatio`), out of their share. A relay serves one node per 10 Mbps of its line, at most 50.
 
 **Smart port allocation:** 3-hop DNAT forwarding for CGNAT (relay → node → VM), direct for public nodes. Port range 40000–65535. SQLite persistence with startup reconciliation.
 
