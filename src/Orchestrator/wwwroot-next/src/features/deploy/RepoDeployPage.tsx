@@ -9,6 +9,7 @@ import { DeployTarget } from "./DeployTarget";
 import { DeployCost } from "./DeployCost";
 import { DepositModal } from "../billing/DepositModal";
 import { PasswordReveal } from "./PasswordReveal";
+import { SshLogin } from "./SshLogin";
 import { shouldRevealPassword, type TemplateSpec } from "./deploySubmit";
 import {
   validRepoUrl, validEnvKey, parseDotEnv, buildEnvironmentVariables,
@@ -64,6 +65,7 @@ export function RepoDeployPage() {
   const [envRows, setEnvRows] = useState<EnvRow[]>([]);
   const [envPaste, setEnvPaste] = useState("");
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [sshKeyOnly, setSshKeyOnly] = useState(false);
   const [cpu, setCpu] = useState(2);
   const [memMb, setMemMb] = useState(4096);
   const [diskGb, setDiskGb] = useState(25);
@@ -134,7 +136,7 @@ export function RepoDeployPage() {
     try {
       const result = await deploy.mutateAsync({
         templateId: template.data.id,
-        payload: { vmName: vmName.trim(), environmentVariables, customSpec, nodeId: pinnedNodeId, acceptedTerms: terms.accepted },
+        payload: { vmName: vmName.trim(), environmentVariables, customSpec, nodeId: pinnedNodeId, acceptedTerms: terms.accepted, sshKeyOnly },
       });
       // The server returns the password only once.
       if (shouldRevealPassword(result.password)) setRevealed({ vmId: result.vmId, password: result.password });
@@ -225,6 +227,8 @@ export function RepoDeployPage() {
           </button>
         )}
       </div>
+
+      <SshLogin api={api} keyOnly={sshKeyOnly} onChange={setSshKeyOnly} />
 
       {/* Resources */}
       <button type="button" className="btn-ghost" onClick={() => setShowAdvanced((s) => !s)} style={{ alignSelf: "start", fontSize: "var(--text-sm)" }}>

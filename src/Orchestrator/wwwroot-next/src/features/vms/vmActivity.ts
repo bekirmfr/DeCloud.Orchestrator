@@ -38,6 +38,13 @@ export function shortTime(timestamp: string, now = new Date()): string {
     : at.toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 }
 
+/** The server writes deadlines in UTC ("30 Dec 2026 14:58 UTC"), because the same text can go out by email. Here they are in local time. */
+export const inLocalTime = (text: string) =>
+  text.replace(/\b\d{1,2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2} UTC\b/g, (utc) => {
+    const at = new Date(utc);
+    return Number.isNaN(at.getTime()) ? utc : at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  });
+
 /** The newest lines over all of the user's VMs. A status change reloads them (useUserRealtime). */
 export function useRecentActivity(api: Api) {
   return useQuery({

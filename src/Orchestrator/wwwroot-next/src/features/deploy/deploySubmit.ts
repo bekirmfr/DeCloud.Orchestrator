@@ -151,6 +151,7 @@ export interface DeployPayload {
   customSpec?: TemplateSpec | null;   // omit/null → server uses RecommendedSpec
   nodeId?: string;                    // pin the VM to a specific node (DeployTemplateRequest.NodeId)
   acceptedTerms?: AcceptedTerms;      // extra terms of nodes; without them only nodes that have none
+  sshKeyOnly?: boolean;               // over SSH only the account's keys log in
 }
 
 // CreateVmResponse (positional record on the wire → camelCase fields).
@@ -193,6 +194,11 @@ export async function fetchConstraintVocabulary(api: Api): Promise<ConstraintVoc
   return api<ConstraintVocabulary>("/api/vms/constraint-vocabulary");
 }
 
+/** Whether a VM of this template gets the account's SSH keys. Older templates bring a setup of their own without them. */
+export function takesSshKeys(template: VmTemplate): boolean {
+  return !!template.variables?.some((v) => v.name === "SSH_AUTHORIZED_KEYS_BLOCK");
+}
+
 /** Submit a template deploy. POST /api/marketplace/templates/{id}/deploy. */
 export async function submitTemplateDeploy(
   api: Api,
@@ -207,6 +213,7 @@ export async function submitTemplateDeploy(
       customSpec: payload.customSpec ?? null,
       nodeId: payload.nodeId ?? null,
       acceptedTerms: payload.acceptedTerms ?? null,
+      sshKeyOnly: payload.sshKeyOnly ?? false,
     }),
   });
 }

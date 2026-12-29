@@ -264,7 +264,7 @@ export function VmDetailPage() {
         </Card>
 
         <Card title="SSH">
-          <SshAccess api={api} vmId={id} running={normalizeStatus(vm.status) === "Running"} createdAt={vm.createdAt} />
+          <SshAccess api={api} vmId={id} running={normalizeStatus(vm.status) === "Running"} createdAt={vm.createdAt} keyOnly={!!vm.spec.sshKeyOnly} />
           <Row k="Private IP" v={vm.networkConfig?.privateIp} />
           {vm.networkConfig?.hostname && <Row k="Hostname" v={vm.networkConfig.hostname} />}
         </Card>

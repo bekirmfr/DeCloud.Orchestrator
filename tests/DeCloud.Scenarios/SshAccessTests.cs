@@ -42,4 +42,35 @@ public sealed class SshAccessTests(Stack stack)
         Assert.Empty((await AccessAsync()).GetProperty("portMappings").EnumerateArray());
         await tenant.DeleteVmAsync(vmId);
     }
+
+    /// <summary>That passwords are then refused is tested in the lab, with real VMs.</summary>
+    [Fact]
+    public async Task Keys_only_is_refused_where_it_would_lock_the_owner_out()
+    {
+        var tenant = await Tenant.ReadyWithCreditsAsync(stack, 5m);
+        using var api = tenant.Api();
+        async Task<HttpResponseMessage> DeployAsync(string slug, object? customSpec = null)
+        {
+            var template = (await Tenant.ReadAsync(await api.GetAsync($"/api/marketplace/templates/{slug}"), slug)).GetProperty("data");
+            return await api.PostAsJsonAsync($"/api/marketplace/templates/{template.GetProperty("id").GetString()}/deploy",
+                new { vmName = "keys-only", customSpec, sshKeyOnly = true });
+        }
+
+        // Nobody could log in without a key.
+        Assert.Contains("SSH_KEY_REQUIRED", await (await DeployAsync("platform-general")).Content.ReadAsStringAsync());
+
+        const string key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g";
+        await Tenant.ReadAsync(await api.PostAsJsonAsync("/api/user/me/ssh-keys", new { name = "laptop", publicKey = key }), "add key");
+
+        // This older template brings a setup of its own, which leaves the keys out.
+        Assert.Contains("SSH_KEY_ONLY_UNAVAILABLE", await (await DeployAsync("postgresql")).Content.ReadAsStringAsync());
+
+        var small = new { virtualCpuCores = 1, memoryBytes = 1L << 30, diskBytes = 10L << 30 };
+        var vmId = (await Tenant.ReadAsync(await DeployAsync("platform-general", small), "deploy"))
+            .GetProperty("data").GetProperty("vmId").GetString()!;
+        var spec = (await tenant.GetVmAsync(vmId)).GetProperty("vm").GetProperty("spec");
+        Assert.True(spec.GetProperty("sshKeyOnly").GetBoolean());
+        await tenant.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.FromMinutes(3));
+        await tenant.DeleteVmAsync(vmId);
+    }
 }
