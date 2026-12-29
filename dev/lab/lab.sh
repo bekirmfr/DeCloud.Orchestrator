@@ -88,6 +88,8 @@ start_node() {
     wait_for 120 "systemd and libvirtd in $name" systemd_up "$c"
     docker exec "$c" virsh net-autostart default >/dev/null
     docker exec "$c" virsh net-start default >/dev/null 2>&1 || true
+    docker exec "$c" bash -c 'DECLOUD_INSTALL_SOURCE_ONLY=1 . /usr/local/share/decloud/install.sh
+        ensure_address_filter' >/dev/null || die "the installer's address filter step failed in $name"
 
     docker exec "$c" sh -c 'tr -d - </proc/sys/kernel/random/uuid >/etc/machine-id'
     docker exec "$c" ssh-keygen -q -t ed25519 -f /etc/ssh/decloud_ca -N "" -C "DeCloud SSH CA"
@@ -344,6 +346,46 @@ delete_vm() {
     wait_for 600 "VM $1 to be deleted" vm_is "$1" 9
 }
 
+# times_cut_off <node container> <rounds>: how often a machine that gets its address on the
+# node's bridge can't be reached afterwards, while the node changes its firewall all the time.
+# The machine is a network namespace: it has the real filter of a customer's VM, but starts at once.
+times_cut_off() {
+    docker exec -i "$1" bash -s "$2" <<'EOF'
+printf '#!/bin/sh\n[ "$1" != bound ] || ip addr add $ip/24 dev $interface\n' >/tmp/lab-dhcp && chmod +x /tmp/lab-dhcp
+( while :; do iptables -t nat -N LAB_CHURN; iptables -t nat -A LAB_CHURN -p tcp --dport 1 -j RETURN
+    iptables -t nat -F LAB_CHURN; iptables -t nat -X LAB_CHURN; done >/dev/null 2>&1 ) & churn=$!
+cut=0
+for i in $(seq "$1"); do
+    mac="52:54:00:1a:b0:$(printf %02x "$i")"
+    ip netns add lab-machine
+    ip link add lab-port type veth peer name lab-nic address "$mac"
+    ip link set lab-nic netns lab-machine; ip -n lab-machine link set lab-nic up
+    ip link set lab-port master virbr0 up
+    cat >/tmp/lab-binding.xml <<XML
+<filterbinding><owner><name>lab-machine</name><uuid>$(cat /proc/sys/kernel/random/uuid)</uuid></owner>
+<portdev name='lab-port'/><mac address='$mac'/><filterref filter='decloud-customer'>
+<parameter name='CTRL_IP_LEARNING' value='dhcp'/><parameter name='DHCPSERVER' value='192.168.122.1'/></filterref></filterbinding>
+XML
+    # libvirt can also hit the clash here; then a real VM does not start.
+    if virsh -q nwfilter-binding-create /tmp/lab-binding.xml >/dev/null 2>&1; then
+        ip netns exec lab-machine udhcpc -i lab-nic -s /tmp/lab-dhcp -n -q -t 10 -T 1 >/dev/null 2>&1
+        sleep 3
+        address="$(ip -n lab-machine -4 -o addr show lab-nic | grep -o '192[0-9.]*' | head -n 1)"
+        ip neigh flush dev virbr0
+        [ -n "$address" ] && { echo >"/dev/udp/$address/9"; sleep 1; } 2>/dev/null
+        ip neigh show dev virbr0 | grep -qi "lladdr $mac" || cut=$((cut + 1))
+        virsh -q nwfilter-binding-delete lab-port >/dev/null 2>&1
+    else
+        cut=$((cut + 1))
+    fi
+    ip link del lab-port; ip netns del lab-machine
+done
+kill "$churn"; wait "$churn" 2>/dev/null
+iptables -t nat -F LAB_CHURN 2>/dev/null; iptables -t nat -X LAB_CHURN 2>/dev/null
+echo "$cut"
+EOF
+}
+
 # Who can reach what they must not. Next to every refusal stands something that
 # does answer, so that a dead network can't pass for a closed door.
 recipe_isolation() {
@@ -367,13 +409,34 @@ recipe_isolation() {
     # (the store and the node know the system VMs by their address). The address
     # it takes is a free one: the filter treats it like any other, and no real
     # owner answers in its place.
-    say "Isolation: a customer's VM gets nowhere on its own node"
+    # Node B is first as an older install left it, with Ubuntu's own ebtables.
+    docker exec "$NODE_B" update-alternatives --set ebtables /usr/sbin/ebtables-nft >/dev/null || die "node B could not be set up the old way"
     new_tenant
     customer_vm lab-neighbour 0
     local neighbour="$VM" neighbour_token="$TENANT_TOKEN"
     new_tenant
     customer_vm lab-attacker 0
     wait_for 900 "VM $VM to finish its first boot" vm_settled "$NODE_B" "$VM"
+    wait_for 900 "VM $neighbour to finish its first boot" vm_settled "$NODE_B" "$neighbour"
+
+    # While a node changed its firewall, a VM that got its address could lose its network for good.
+    say "Isolation: a VM keeps its network while its node changes its firewall"
+    local cut old_rules boots
+    cut="$(times_cut_off "$NODE_B" 10)"
+    [ "$cut" -gt 0 ] || die "set up the old way, some machines should have been cut off; none was, so this check shows nothing"
+    say "Isolation: set up the old way, $cut of 10 machines were cut off"
+    boots="$(boot_id "$NODE_B" "$VM") $(boot_id "$NODE_B" "$neighbour")"
+    docker exec "$NODE_B" bash -c 'DECLOUD_INSTALL_SOURCE_ONLY=1 . /usr/local/share/decloud/install.sh
+        ensure_address_filter' || die "the installer's address filter step failed on node B"
+    docker exec "$NODE_B" ebtables --version | grep -q legacy || die "node B still uses the ebtables that clashes"
+    old_rules="$(docker exec "$NODE_B" sh -c 'ebtables-nft -t nat -L PREROUTING; ebtables-nft -t nat -L POSTROUTING')"
+    if grep -q -- '-j libvirt-' <<<"$old_rules"; then die "old filter rules are still there: $old_rules"; fi
+    cut="$(times_cut_off "$NODE_B" 30)"
+    [ "$cut" = 0 ] || die "$cut of 30 machines were cut off after the installer's change"
+    [ "$(boot_id "$NODE_B" "$VM") $(boot_id "$NODE_B" "$neighbour")" = "$boots" ] || die "a VM restarted during the installer's change"
+
+    # From here on the two VMs, which were running then, have the filters that libvirt made anew.
+    say "Isolation: a customer's VM gets nowhere on its own node"
     local store leases i free got
     store="$(blockstore_vm "$NODE_B")" || die "node B reports no BlockStore VM"
     leases="$(docker exec "$NODE_B" virsh net-dhcp-leases default)"
@@ -420,7 +483,6 @@ recipe_isolation() {
     # reaches both services, so they do run. A closed bridge is not enough: the host and
     # the system VMs could pass a packet on, so the attacker also sends it through them.
     say "Isolation: a customer's VM can't reach the VM of another customer on its node"
-    wait_for 900 "VM $neighbour to finish its first boot" vm_settled "$NODE_B" "$neighbour"
     local address
     address="$(in_vm "$NODE_B" "$neighbour" "setsid python3 -m http.server 5432 >/dev/null 2>&1 </dev/null & hostname -I | cut -d' ' -f1")"
     [[ "$address" == 192.168.122.* ]] || die "VM $neighbour has no address on its node: $address"
