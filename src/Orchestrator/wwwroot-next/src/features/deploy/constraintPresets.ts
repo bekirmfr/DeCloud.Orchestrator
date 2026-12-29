@@ -27,7 +27,7 @@ export const CONSTRAINT_PRESETS: ConstraintPreset[] = [
 ];
 
 export const sameConstraint = (a: Constraint, b: Constraint) =>
-  a.target === b.target && a.operator === b.operator && a.value === b.value;
+  a.target === b.target && a.operator === b.operator && JSON.stringify(a.value) === JSON.stringify(b.value); // a value may be a list
 
 /** Add the preset's constraint, or take it out if it is already there. */
 export function togglePreset(value: Constraint[], preset: Constraint): Constraint[] {
