@@ -52,6 +52,9 @@ COPY --from=lab node-appsettings.json /opt/decloud/publish/appsettings.Productio
 # The relay NAT helper install_relay_nat_support copies in: the agent calls it
 # to forward the relay VM's WireGuard port (UDP 51820) from the node's address.
 COPY --chmod=755 decloud-relay-nat /usr/local/bin/decloud-relay-nat
+# Where install.sh keeps itself on a real node (for 'decloud update'). The lab loads
+# single steps from it.
+COPY install.sh /usr/local/share/decloud/install.sh
 RUN mkdir -p /etc/decloud /var/lib/decloud/vms /var/log/decloud
 
 STOPSIGNAL SIGRTMIN+3
