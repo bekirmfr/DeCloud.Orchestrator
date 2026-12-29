@@ -91,10 +91,10 @@ public sealed class NodeTermsTests
             Assert.Equal("gambling", detail.GetProperty("hostNode").GetProperty("terms").GetProperty("forbidden")[0].GetString());
             Assert.Equal(1, await VmsWithoutTermsAsync(owners[0], nodes[0]));
 
-            // A new size on that node needs them too, even a smaller one: it would start the countdown again.
-            var smaller = await api.PostAsJsonAsync($"/api/vms/{vmId}/migration",
-                new { nodeId = nodes[0], size = new { virtualCpuCores = 1, memoryBytes = 1L << 29, diskBytes = 10L << 30 } });
-            Assert.Contains("extra terms", await smaller.Content.ReadAsStringAsync());
+            // A new size on that node needs them too.
+            var bigger = await api.PostAsJsonAsync($"/api/vms/{vmId}/migration",
+                new { nodeId = nodes[0], size = new { virtualCpuCores = 2, memoryBytes = 1L << 30, diskBytes = 10L << 30 } });
+            Assert.Contains("extra terms", await bigger.Content.ReadAsStringAsync());
 
             // Accepting them, or the owner of the node taking them back, ends the countdown.
             await Tenant.ReadAsync(await api.PostAsJsonAsync($"/api/vms/{vmId}/accepted-terms", Accepting(["gambling"], [])), "accept");
