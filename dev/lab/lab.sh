@@ -12,7 +12,7 @@
 #
 #   dev/decloud-dev up        first, the usual stack
 #   dev/lab/lab.sh up <recipe>   then this: isolation, network, lost-node,
-#                             migration, export, system-vm-update or security;
+#                             migration, export, system-vm-update, security or lines;
 #                             needs /dev/kvm and WireGuard in the kernel
 #   dev/lab/lab.sh logs       nodes, VMs, tunnels
 #   dev/lab/lab.sh down       remove the lab (then dev/decloud-dev down)
@@ -308,7 +308,7 @@ blockstore_vm() {
 
 # --- The recipes. Each starts from a fresh, ready lab (cmd_up) and may leave it
 # broken: a recipe is free to lose a node for good.
-RECIPES=(isolation network lost-node migration export system-vm-update security)
+RECIPES=(isolation network lost-node migration export system-vm-update security lines)
 
 # customer_vm <name> <copies>: a VM on node B, running; its id in VM.
 customer_vm() {
@@ -1015,6 +1015,98 @@ recipe_security() {
     TENANT_TOKEN="$private_token"
     delete_vm "$private"
 }
+
+# --- Private lines between VMs: WireGuard inside the VMs, over a custom port.
+line_vm() { # line_vm <name> <node id> <image>: a VM that is being made; its id in VM
+    VM="$(api POST /api/vms "$(jq -n --arg n "$2" --arg name "$1" --arg image "$3" '{name:$name, nodeId:$n,
+        spec:{virtualCpuCores:1, memoryBytes:1073741824, diskBytes:10737418240, replicationFactor:0, imageId:$image}}')" | jq -r .vmId)"
+    [ -n "$VM" ] && [ "$VM" != null ] || die "VM $1 was not created"
+}
+LINE_TOOLS='set -e
+    if command -v apt-get >/dev/null; then
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get -o DPkg::Lock::Timeout=240 update -q; apt-get -o DPkg::Lock::Timeout=240 install -qy --no-install-recommends wireguard-tools nftables
+    elif command -v dnf >/dev/null; then dnf install -qy wireguard-tools nftables
+    else apk add -q wireguard-tools nftables; fi >/tmp/lines.log 2>&1 </dev/null
+    mkdir -p /etc/wireguard; umask 077
+    [ -s /etc/wireguard/decloud.key ] || wg genkey >/etc/wireguard/decloud.key
+    wg pubkey </etc/wireguard/decloud.key'
+line_up() { # line_up <node container> <vm id> <its address> <its nft rules> <its [Peer] parts> <its names>
+    in_vm "$1" "$2" "set -e; umask 077
+        printf '%s\n' 'table inet decloud' 'delete table inet decloud' 'table inet decloud {' 'chain lines {' \
+            'type filter hook prerouting priority mangle' 'iifname \"decloud\" ct state established,related accept' \
+            '$4' 'iifname \"decloud\" drop' '}' '}' >/etc/wireguard/decloud.nft
+        { echo '[Interface]'; echo \"PrivateKey = \$(cat /etc/wireguard/decloud.key)\"; printf '%s\n' 'Address = $3/32' \
+            'ListenPort = 51871' 'MTU = 1280' 'PreUp = nft -f /etc/wireguard/decloud.nft' '$5'; } >/etc/wireguard/decloud.conf
+        sed -i '/# decloud line/d' /etc/hosts; umask 022; printf '%s # decloud line\n' '$6' >>/etc/hosts
+        wg-quick down decloud >/dev/null 2>&1 || true
+        wg-quick up decloud 2>&1; if command -v systemctl >/dev/null; then systemctl enable -q wg-quick@decloud; fi"
+}
+line_gets() { [ "$(in_vm "$1" "$2" "curl -s -m 10 http://$3:$4/f | wc -c")" = 5000000 ]; }
+
+recipe_lines() {
+    say "Lines: five VMs, one for each system we offer"
+    new_tenant
+    local db c i images=(ubuntu-24.04 debian-12 fedora-40 alpine-3.19) nodes=("$NODE_A" "$NODE_B" "$NODE_A" "$NODE_A") ids=("$A_ID" "$B_ID" "$A_ID" "$A_ID")
+    local callers=() usable=() key rules="" peers="" caller_peer port
+    line_vm lab-db "$B_ID" ubuntu-22.04; db="$VM"
+    for i in 0 1 2 3; do line_vm "lab-${images[i]//./-}" "${ids[i]}" "${images[i]}"; callers+=("$VM"); done
+    wait_for 1500 "VM $db to run" vm_is "$db" 3
+    wait_for 900 "VM $db to finish its first boot" vm_settled "$NODE_B" "$db"
+    local db_key; db_key="$(in_vm "$NODE_B" "$db" "$LINE_TOOLS")" || die "no WireGuard in the database VM: $(in_vm "$NODE_B" "$db" 'tail -5 /tmp/lines.log')"
+    for i in 0 1 2 3; do
+        c="${callers[i]}"
+        if (wait_for 900 "${images[i]} to run" vm_is "$c" 3; wait_for 900 "${images[i]} to settle" vm_settled "${nodes[i]}" "$c") &&
+            key="$(in_vm "${nodes[i]}" "$c" "$LINE_TOOLS")" && [ -n "$key" ]; then
+            say "Lines: ${images[i]} has WireGuard"
+            usable+=("$i")
+            # The last one gets no line to the port, only a key that is known.
+            rules+="iifname \"decloud\" ip saddr 10.128.0.$((i + 10)) tcp dport 5432 accept"$'\n'
+            peers+="[Peer]"$'\n'"PublicKey = $key"$'\n'"AllowedIPs = 10.128.0.$((i + 10))/32"$'\n'
+        else
+            say "Lines: ${images[i]} can NOT take part: $(in_vm "${nodes[i]}" "$c" 'tail -5 /tmp/lines.log; uname -r' || true)"
+        fi
+    done
+    [ "${#usable[@]}" -gt 0 ] || die "no VM can call"
+    in_vm "$NODE_B" "$db" 'mkdir -p /srv/f; cd /srv/f; head -c 5000000 /dev/urandom >f
+        for p in 5432 5433; do setsid python3 -m http.server $p >/dev/null 2>&1 </dev/null & done' || die "no service in the database VM"
+
+    say "Lines: the database VM opens its door"
+    wait_for 300 "the orchestrator to know its address" vm_has_address "$db"
+    port="$(api POST "/api/vms/$db/direct-access/ports" '{"vmPort":51871,"protocol":2,"label":"lines"}' | jq -er .publicPort)" || die "no port was opened"
+    line_up "$NODE_B" "$db" 10.128.0.1 "$rules" "$peers" "10.128.0.1 lab-db.internal" || die "the database VM's side did not start"
+    endpoint_for() { if [ "$1" = "$2" ]; then echo 192.168.122.1; else echo 198.51.100.21; fi; } # same node: by the host
+    connect() { # connect <index> <node container the database runs on> <port>
+        caller_peer="[Peer]"$'\n'"PublicKey = $db_key"$'\n'"AllowedIPs = 10.128.0.1/32"$'\n'"Endpoint = $(endpoint_for "${nodes[$1]}" "$2"):$3"$'\n'"PersistentKeepalive = 25"
+        line_up "${nodes[$1]}" "${callers[$1]}" "10.128.0.$(($1 + 10))" "" "$caller_peer" "10.128.0.1 lab-db.internal"
+    }
+    for i in "${usable[@]}"; do
+        connect "$i" "$NODE_B" "$port" || die "${images[i]}: its side did not start"
+        wait_for 60 "${images[i]} to get 5 MB over its line" line_gets "${nodes[i]}" "${callers[i]}" lab-db.internal 5432
+        if line_gets "${nodes[i]}" "${callers[i]}" lab-db.internal 5433; then die "${images[i]} reached a port without a line"; fi
+        say "Lines: ${images[i]} on ${nodes[i]##*-} gets its data, and only on that port"
+    done
+
+    say "Lines: after a restart the line is there by itself"
+    i="${usable[0]}"; local boot; boot="$(boot_id "${nodes[i]}" "${callers[i]}")"
+    api POST "/api/vms/${callers[i]}/action" '{"action":2}' >/dev/null || die "the restart was refused"
+    wait_for 300 "the caller to boot again" booted_again "${nodes[i]}" "${callers[i]}" "$boot"
+    wait_for 180 "the line after the restart" line_gets "${nodes[i]}" "${callers[i]}" lab-db.internal 5432
+
+    say "Lines: the database moves to node A; the callers only get its new door"
+    sign_in; migrate "$db" "$A_ID" false
+    wait_for 2400 "VM $db to run on node A" runs_on "$db" "$A_ID"
+    wait_for 600 "the VM to boot on node A" vm_answers "$NODE_A" "$db"
+    in_vm "$NODE_A" "$db" 'wg show decloud listen-port; cd /srv/f; setsid python3 -m http.server 5432 >/dev/null 2>&1 </dev/null &' || true
+    new_door() { port="$(api GET "/api/vms/$db/direct-access" | jq -er '.portMappings[] | select(.vmPort == 51871 and .publicPort > 0) | .publicPort')"; }
+    wait_for 300 "the new door" new_door
+    for i in "${usable[@]}"; do
+        connect "$i" "$NODE_A" "$port" || die "${images[i]}: its side did not start again"
+        wait_for 90 "${images[i]} to get 5 MB after the move" line_gets "${nodes[i]}" "${callers[i]}" lab-db.internal 5432
+        say "Lines: ${images[i]} has its line again"
+    done
+}
+
 
 cmd_up() {
     local recipe="${1:-}"
