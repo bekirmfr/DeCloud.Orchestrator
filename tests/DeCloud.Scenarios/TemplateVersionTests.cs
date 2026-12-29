@@ -50,22 +50,30 @@ public sealed class TemplateVersionTests
         await CheckAsync(customer, oldVm, "1.0.0", 1m, OldPort);
         await CheckAsync(customer, newVm, "1.1.0", 3m, NewPort);
 
+        // An earlier version on request, but only one that exists.
+        using var api = customer.Api();
+        var spec = new { virtualCpuCores = 1, memoryBytes = 1L << 30, diskBytes = 10L << 30 };
+        using var unknown = await api.PostAsJsonAsync("/api/vms", new { name = "scenario-version", templateId, templateVersion = 9, spec });
+        Assert.Contains("no version 9", await unknown.Content.ReadAsStringAsync());
+        var pinned = (await Tenant.ReadAsync(await api.PostAsJsonAsync("/api/vms",
+            new { name = "scenario-version", templateId, templateVersion = 1, spec }), "deploy version 1")).GetProperty("data").GetProperty("vmId").GetString()!;
+        await CheckAsync(customer, pinned, "1.0.0", 1m, OldPort);
+
         var versions = (await Tenant.ReadAsync(await authorApi.GetAsync($"/api/marketplace/templates/{templateId}/versions"), "versions"))
             .GetProperty("data").EnumerateArray().Select(v => (v.GetProperty("number").GetInt32(), v.GetProperty("version").GetString()));
         Assert.Equal([(2, "1.1.0"), (1, "1.0.0")], versions);
 
         // Deleted: gone for new VMs, whichever way they are asked for. The old ones stay as they are.
         await Tenant.ReadAsync(await authorApi.DeleteAsync($"/api/marketplace/templates/{templateId}"), "delete template");
-        using var api = customer.Api();
         using var byTemplate = await api.PostAsJsonAsync($"/api/marketplace/templates/{templateId}/deploy", new { vmName = "scenario-gone" });
         Assert.Equal(HttpStatusCode.NotFound, byTemplate.StatusCode);
-        var spec = new { virtualCpuCores = 1, memoryBytes = 1L << 30, diskBytes = 10L << 30 };
         using var direct = await api.PostAsJsonAsync("/api/vms", new { name = "scenario-gone", templateId, spec });
         Assert.Contains("Template not found", await direct.Content.ReadAsStringAsync());
         await CheckAsync(customer, oldVm, "1.0.0", 1m, OldPort);
 
         await customer.DeleteVmAsync(oldVm);
         await customer.DeleteVmAsync(newVm);
+        await customer.DeleteVmAsync(pinned);
     }
 
     [Fact]

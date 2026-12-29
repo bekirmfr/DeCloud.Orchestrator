@@ -37,7 +37,7 @@ public sealed class CreditLimit(DataStore dataStore, IBalanceService balance, IO
         await owner.WaitAsync(ct);
         try
         {
-            if (await RefusalAsync(vm, hourlyRate) is { } refusal) return refusal;
+            if (await RefusalAsync(vm.OwnerId!, [(vm, hourlyRate)]) is { } refusal) return refusal;
             await start();
             return null;
         }
@@ -47,22 +47,26 @@ public sealed class CreditLimit(DataStore dataStore, IBalanceService balance, IO
         }
     }
 
-    private async Task<string?> RefusalAsync(VirtualMachine vm, decimal hourlyRate)
+    /// <summary>Why the owner's credit doesn't allow all of these at once, or null if it does.</summary>
+    /// <param name="starting">New VMs, and running ones that will cost something else.</param>
+    public async Task<string?> RefusalAsync(string ownerId, IReadOnlyList<(VirtualMachine Vm, decimal HourlyRate)> starting)
     {
+        var ids = starting.Select(s => s.Vm.Id).ToHashSet();
+
         // All that run or are about to. One that is shutting down soon costs nothing.
-        var others = (await dataStore.GetVmsByUserAsync(vm.OwnerId!))
-            .Where(v => v.Id != vm.Id && v.Status != VmStatus.Stopping)
+        var others = (await dataStore.GetVmsByUserAsync(ownerId))
+            .Where(v => !ids.Contains(v.Id) && v.Status != VmStatus.Stopping)
             .ToList();
 
-        var perHour = hourlyRate + others.Sum(v =>
+        var perHour = starting.Sum(s => s.HourlyRate) + others.Sum(v =>
             Math.Max(v.BillingInfo.HourlyRateCrypto, v.Move?.HourlyRate ?? 0m));
         var fees = 0m;
-        foreach (var v in others.Append(vm))
+        foreach (var v in others.Concat(starting.Select(s => s.Vm)))
             if (await dataStore.GetTemplateOfVmAsync(v) is { } template)
                 fees += template.FeeDue(v);
 
         var needed = perHour * (decimal)_duration.TotalHours + fees;
-        var available = await balance.GetAvailableBalanceAsync(vm.OwnerId!);
+        var available = await balance.GetAvailableBalanceAsync(ownerId);
         if (available >= needed) return null;
 
         return $"You need {Credits(needed, up: true)} credits to run this for {Describe(_duration)}"

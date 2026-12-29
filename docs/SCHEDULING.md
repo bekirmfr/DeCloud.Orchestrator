@@ -185,87 +185,37 @@ deploy modal renders `MinimumSpec.Constraints` as locked rows (non-removable),
 `RecommendedSpec.Constraints` as editable defaults, and lets the user
 append their own. See §9 for the unified constraint builder component.
 
-### Path E — Stack deployment
+### Path E — Solutions: several VMs together
 
-A **stack** is a named multi-VM topology defined in a `StackTemplate`.
-Deploying a stack invokes `StackService`, which is the *only* caller that
-reasons about cross-VM placement. The scheduler itself remains stateless
-and single-VM-per-decision — all multi-VM reasoning happens in
-`StackService` before any `CreateVmAsync` call.
+A **solution** (`Models/Solution.cs`, collection `solutions`) is a named list of VMs, running or
+still to be made, and rules between them. A VM can be in several. The size and the rules of a
+running VM are kept only with the VM; the solution holds what is still to be done (`Change`, `New`).
 
 ```
-POST /api/marketplace/stacks/{stackId}/deploy
-  → MarketplaceController.DeployStack
-  → StackService.DeployStackAsync
-
-      STEP 1  Load StackTemplate — blocks, connections, placement policies,
-              stackConstraints[].
-
-      STEP 2  Build placement graph.
-                → Group blocks by mutual co-location policy into
-                  PlacementGroups (A co-locates-with B AND B co-locates-with A
-                  → same group, not a cycle).
-                → Identify anti-affinity edges between groups.
-
-      STEP 3  Resolve already-deployed members.
-                → For each PlacementGroup: if any member block is already
-                  running, its NodeId is the group's anchor. Conflicts
-                  (two already-deployed members on different nodes) are
-                  infeasibility errors surfaced here, before any VM is created.
-
-      STEP 4  Compute per-group merged constraint set.
-                MergeConstraints(
-                    stackConstraints,               ← mandatory for every block
-                    block.extraConstraints,         ← block-specific requirements
-                    template.MinimumSpec.Constraints,
-                    template.RecommendedSpec.Constraints
-                )
-                Co-location groups merge the constraints of ALL members —
-                the combined set must be satisfiable by a single node.
-                → Run POST /api/vms/scheduling/preview per group.
-                  Zero eligible nodes = preflight error. No VM is created
-                  until every group is confirmed feasible.
-
-      STEP 5  Deploy in topological order (dependency DAG, leaves first).
-                Anchor block  → Path A (auto-scheduling, merged constraints)
-                Co-located    → Path B (targetNodeId = anchor's NodeId)
-                Anti-affinity → inject ephemeral
-                                { target: "node.id", operator: "not_in",
-                                  value: [nodeIds of avoided blocks] }
-                                into the anchor's spec before CreateVmAsync.
-                                (node.id is never user-authored — see §7.)
-
-      STEP 6  Propagate inter-VM service discovery.
-                → After each block's IP is known, inject
-                  ${STACK_<BLOCK_ID>_IP} and
-                  ${STACK_<BLOCK_ID>_PORT_<N>}
-                  as cloud-init variables for dependent blocks.
-                  Same substitution pipeline as existing ${DECLOUD_*} vars.
+POST /api/solutions/check          ← dry run of a design, saved or not
+  → SolutionService.CheckAsync
+      each VM  → new: VmService.PrepareAsync (template, minimum, fixed rules, points)
+                 running: VmMover.AsPartAsync (where it is, what more it needs there,
+                 why it can't stay or leave)
+  → VmSchedulingService.PlaceTogetherAsync → JointPlacementSearch
 ```
 
-**Placement policy fallback tiers.** A `co-locate` policy can fail at
-runtime if the target node is full. Each placement policy carries an
-optional fallback:
-
-| Policy | Fallback options |
+| Rule between VMs | Holds when |
 |---|---|
-| `co-locate` | `same-region`, `any`, `fail` |
-| `same-region` | `any`, `fail` |
-| `anti-affinity` | *(no fallback — always enforced via node.id injection)* |
-| `any` | *(no fallback needed)* |
+| `same-node` | all on one node |
+| `different-nodes` | no two on one node |
+| `same-country` | all nodes in one **confirmed** country |
+| `same-region` | all nodes in one region, their countries confirmed |
 
-`StackService` tries the primary policy first (Path B for co-locate).
-If the target node fails capacity checks, it falls back: `same-region`
-injects a `node.locality.region eq <anchor.region>` constraint and
-retries Path A; `any` drops the placement constraint entirely; `fail`
-returns a preflight error.
+`JointPlacementSearch` places one VM after the other, those with the fewest nodes to choose from
+first, and goes back a step when one finds no place. Every node goes through the filter chain
+below, with what the VMs placed before it are to take there (`alongside`) counted as taken. A
+running VM stays where it is if it can. The search has a limit; if it gives up it says so
+(`gaveUp`), because there may still be a way that fits.
 
-**User-paused blocks.** Blocks marked for later deployment store their
-placement policy in the `StackTemplate` intact. When the user deploys
-them, `StackService` re-runs the resolution — by then more blocks are
-deployed and more node IDs are known. The placement policy is the
-durable design-time record; concrete `node.id` constraints are ephemeral
-computation never persisted on the VM.
+The dry run holds and starts nothing. It names, for each VM, the node, the price and the one-time
+fee, or what stood in the way on how many nodes, and it checks the credit for all of them at once.
+Health (`SolutionService.HealthAsync`) is worked out from the VMs each time, never stored.
 
 ### Marketplace browse — NOT scheduling
 
@@ -661,12 +611,8 @@ country is confirmed by its internet address, whatever the operator. See
 `node.country` and `node.locality.country` resolve to the same field.
 Prefer `ConstraintTargets.Node.Locality.Country` in new code.
 
-`node.id` is a **system-generated-only** target. `StackService` injects it
-as an ephemeral anti-affinity constraint before calling `CreateVmAsync` (Path
-E, STEP 5). It is never user-authored, never persisted on the VM, and is not
-exposed in the constraint builder UI or the preset library. Adding it to the
-builder would require the user to know node IDs at design time, which is not
-possible for stacks that mix deployed and not-yet-deployed blocks.
+`node.id` is a **system-generated-only** target. It is never user-authored and is not exposed in the
+constraint builder UI or the preset library. Which VMs share a node is said by a solution's rules (Path E).
 
 Use `ConstraintTargets.Node.ReputationScore` when the composite
 reputation measure matters; use `ConstraintTargets.Node.UptimePercent`
@@ -992,103 +938,6 @@ immediately available in the builder UI — no frontend deploy required.
 Implementation lives in
 `src/Orchestrator/wwwroot-next/src/features/deploy/ConstraintBuilder.tsx`.
 
-### Stack composition (visual infrastructure editor)
-
-The constraint builder is embedded within a larger **visual infrastructure
-editor** where multi-VM topologies are composed as node graphs. Each VM
-template becomes a block with typed port connectors; a wire between two
-ports means "block B can reach block A on that port via an internal
-hostname." The editor is the creation interface for `StackTemplate`
-documents.
-
-#### Two vocabularies at design time
-
-The editor exposes two distinct types of block configuration that must
-not be conflated:
-
-**Node requirements** — `spec.Constraints` (vocabulary-based, §7).
-Expressed using the standard constraint builder embedded in each block's
-config panel. These constraints describe what kind of node the block
-*needs*: GPU, NVMe, EU jurisdiction, architecture. They are absolute and
-apply regardless of what other blocks exist.
-
-**Placement policies** — symbolic, reference other *blocks* by name, not
-node IDs. Never reference concrete node IDs (those do not exist at design
-time). Defined in the `StackTemplate`, resolved into concrete scheduling
-decisions by `StackService` at deploy time.
-
-```
-Placement policy vocabulary:
-
-co-locate    with: <blockId>           fallback: same-region | any | fail
-             "This block must run on the same node as <blockId>."
-
-same-region  as: <blockId>            fallback: any | fail
-             "This block must run in the same region as <blockId>."
-
-anti-affinity against: [<blockId>, …]
-             "This block must NOT share a node with any of these blocks."
-
-any          (default — no placement constraint)
-```
-
-Placement policies are design-time intent. The distinction between
-"deployed block" and "not-yet-deployed block" is not relevant to
-policy definition — the policy references a block ID and `StackService`
-resolves it whenever deployment is triggered, reading current node
-assignments from MongoDB for already-deployed members.
-
-#### Preflight feasibility before any VM is created
-
-Before STEP 5 (actual deployment), `StackService` computes the merged
-constraint set for every placement group and submits it to
-`POST /api/vms/scheduling/preview`. The editor surfaces this result
-on the canvas:
-
-- **Each block** shows its individual eligible node count (standard
-  preview counter from the embedded constraint builder).
-- **Each co-location group** shows the merged feasibility: "3 nodes can
-  host both A and B together" — a lower count than either block alone.
-- **Infeasibility** (0 matching nodes) highlights the group in red and
-  lists the conflicting constraints before the user clicks Deploy. No
-  VM is created.
-
-#### Wire coloring (post-deployment)
-
-After a stack is (partially or fully) deployed, wires are colored by
-the actual relationship between the connected VMs' nodes:
-
-| Color | Meaning |
-|---|---|
-| Green | Same node — direct libvirt bridge, negligible latency |
-| Yellow | Same region — intra-region WireGuard, low latency |
-| Orange | Adjacent region — cross-region, higher latency |
-| Red | Cross-continent or high-latency path |
-
-Source: `Node.Locality.Region` from MongoDB for each VM's `NodeId`,
-evaluated through `LocalityService.AreAdjacent` (the adjacency graph
-already used by the `adjacent_to` constraint operator).
-
-#### Constraint merge order in Path E
-
-When a block in a stack is deployed, four constraint sources are merged
-in priority order (highest to lowest):
-
-```
-stackConstraints                    ← mandatory for every block in the stack
-block.extraConstraints              ← block-specific node requirements
-template.MinimumSpec.Constraints    ← template mandatory (non-removable)
-template.RecommendedSpec.Constraints← template defaults (user-overridable)
-```
-
-Same `MergeConstraints` function used by Path D. `StackService` is the
-new outer caller; the merge logic itself is unchanged.
-
-Co-location groups additionally intersect the merged constraint sets of
-*all* members before scheduling the anchor block — the anchor must
-satisfy every block in the group simultaneously.
-
-
 ---
 
 ## Worked example
@@ -1251,13 +1100,8 @@ deploy.
   is designed to support the inverse direction (`constraint, node, vmSpec`),
   but no `Node.Constraints` field exists yet.
 
-- **Affinity / anti-affinity between VMs.** Implemented at the
-  `StackService` level via placement policies (see §9), not as a scheduler
-  primitive. The scheduler remains stateless and single-VM-per-decision.
-  Co-location is resolved via Path B (`targetNodeId`); anti-affinity is
-  enforced by `StackService` injecting ephemeral `node.id not_in [...]`
-  constraints before each `CreateVmAsync` call. These constraints are never
-  persisted on the VM and are not user-authored.
+- **Affinity / anti-affinity between VMs as a constraint.** A constraint speaks of one VM and a node.
+  Rules between VMs belong to a solution (Path E).
   `VmSpec.SchedulingTags` is reserved for future use but not consumed today.
 
 - **Soft constraint composition (OR, NOT groups).** The constraint list is a
@@ -1323,8 +1167,9 @@ deploy.
 | `src/Orchestrator/Services/NodeCapacityCalculator.cs` | Overcommit math |
 | `src/Orchestrator/Services/NodePerformanceEvaluator.cs` | Tier eligibility |
 | `src/Orchestrator/Services/TemplateService.cs` | `BuildVmRequestFromTemplateAsync` — Path D merge policy |
-| `src/Orchestrator/Services/StackService.cs` | *(planned)* Path E — stack deployment, placement graph solver, constraint merge, anti-affinity injection |
-| `src/Orchestrator/Models/StackTemplate.cs` | *(planned)* `StackTemplate`, `StackBlock`, `StackConnection`, `PlacementPolicy` models |
+| `src/Orchestrator/Services/VmScheduling/JointPlacement.cs` | Path E: finds a node for each of several VMs so that their rules hold |
+| `src/Orchestrator/Services/SolutionService.cs` | Path E: the design, its dry run and its health |
+| `src/Orchestrator/Models/Solution.cs` | Path E: `Solution`, `SolutionPart`, `SolutionRule` |
 | `src/Orchestrator/Controllers/MarketplaceController.cs` | `POST /api/marketplace/templates/{id}/deploy` — Path D entry |
 | `src/Orchestrator/Models/SchedulingConfig.cs` | Config schema |
 | `src/Orchestrator/Models/VirtualMachine.cs` | `VmSpec` (host of `Constraints`) |
