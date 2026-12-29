@@ -1002,11 +1002,21 @@ ssh_vm() {
         -o LogLevel=ERROR -p "$4" "root@$3" "${5:-id -u}" 2>&1 || true
 }
 key_opens() { [ "$(ssh_vm key "$NAT" 198.51.100.21 "$(port_of "$1")")" = 0 ]; }
+why_no_key() { # why_no_key <vm id> <node container it runs on>: what each side sees
+    local ip port; ip="$(api GET "/api/vms/$1" | jq -r '.vm.networkConfig.privateIp')"; port="$(port_of "$1")"
+    say "SSH keys: no login to VM $1, $ip, port $port"
+    echo "from the internet: $(ssh_vm key "$NAT" 198.51.100.21 "$port")"
+    docker exec "$NAT" cat /tmp/lab-key | docker exec -i "$2" sh -c 'umask 077; cat >/tmp/lab-key'
+    echo "from its node: $(ssh_vm key "$2" "$ip" 22)"
+    docker exec "$2" sh -c 'iptables -t nat -S; iptables -S FORWARD; iptables -S | grep -i decloud; virsh net-dhcp-leases default; ip neigh' || true
+    in_vm "$2" "$1" 'ip -br a; ls -la /root/.ssh /etc/ssh/sshd_config.d; cut -c1-200 /root/.ssh/authorized_keys; sshd -T 2>&1 | head -5
+        systemctl status ssh --no-pager 2>&1 | tail -15; cloud-init status --long; tail -20 /var/log/auth.log' || true
+}
 # Keys open the VM from the internet, the password doesn't. That the password is right is shown from the VM's own
 # node, where the terminal and the files in the browser come from.
 only_keys() { # only_keys <vm id> <node container it runs on>
     local got ip
-    wait_for 900 "the owner's key to open VM $1 from the internet" key_opens "$1"
+    ( wait_for 600 "the owner's key to open VM $1 from the internet" key_opens "$1" ) || { why_no_key "$1" "$2"; exit 1; }
     # The rest of the VM's own setup must not let passwords in again.
     ssh_vm key "$NAT" 198.51.100.21 "$(port_of "$1")" 'cloud-init status --wait' >/dev/null
     ip="$(api GET "/api/vms/$1" | jq -er '.vm.networkConfig.privateIp')" || die "VM $1 has no address"
@@ -1059,7 +1069,8 @@ recipe_ssh_keys() {
 
     images="$(curl -fsS "$ORCH_URL/api/system/images" | jq -r '.data[] | .id + "|" + .byArchitecture.amd64.url')"
     [ -n "$images" ] || die "the orchestrator offers no system"
-    for image in $images; do
+    # The default system first: it goes through the most.
+    for image in $(grep '^ubuntu-22.04|' <<<"$images"; grep -v '^ubuntu-22.04|' <<<"$images"); do
         # Nobody gets a VM from an image that is gone, so it says nothing about SSH.
         curl -fsSIL -m 60 -o /dev/null "${image#*|}" || { say "SSH keys: NOT TESTED, no image to download for ${image%%|*}"; continue; }
         image="${image%%|*}"
