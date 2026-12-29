@@ -385,8 +385,10 @@ conditions of their hosting company (`Node.Terms`, set with
 rejected with `NodeTerms.NotAccepted`, on every entry path including moves and
 rebuilds. Because this check is last, that reason means that nothing else stands
 in the way: `ScoredNode.TermsToAccept`, which the previews return, so that the
-website can say how many more nodes there would be. New terms do not touch VMs
-that already run on the node.
+website can say how many more nodes there would be. The owners of
+VMs that already run on the node get 24 hours (`MoveOptions.TermsGrace`) to accept
+new terms or to migrate. Then `VmMover` moves the VM to a node whose terms they
+accepted and that costs no more. As long as there is none, the VM keeps running.
 
 The filters fall into three categories:
 

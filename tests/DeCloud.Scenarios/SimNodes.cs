@@ -49,6 +49,27 @@ public static class SimNodes
         Assert.Contains("1", await DockerAsync("exec", "decloud-dev-mongo-1", "mongosh", "--quiet", "decloud_dev", "--eval",
             $"db.vms.updateOne({{_id: '{vmId}'}}, {{$set: {{NonCompliantSince: new Date(), NonComplianceReason: 'scenario test'}}}}).modifiedCount"));
 
+    /// <summary>As if the owner of the VM had not accepted the new terms of its node for 24 hours. Restarts the orchestrator.</summary>
+    public static async Task EndTermsGraceAsync(Stack stack, string vmId)
+    {
+        await RunOrchestratorAsync(false);
+        try
+        {
+            Assert.Contains("1", await DockerAsync("exec", "decloud-dev-mongo-1", "mongosh", "--quiet", "decloud_dev", "--eval",
+                $"db.vms.updateOne({{_id: '{vmId}'}}, {{$set: {{MoveForTermsAt: new Date()}}}}).modifiedCount"));
+        }
+        finally
+        {
+            await RunOrchestratorAsync(true);
+        }
+        using var http = stack.NewClient();
+        await Stack.Eventually("the orchestrator to be back", TimeSpan.FromMinutes(1), async () =>
+        {
+            try { return (await http.GetAsync("/health")).IsSuccessStatusCode; }
+            catch (HttpRequestException) { return false; }
+        });
+    }
+
     /// <summary>What the node proves itself with to the orchestrator.</summary>
     public static async Task<string> TokenAsync(string container) =>
         (await DockerAsync("exec", container, "sed", "-n", "s/^API_KEY=//p", "/etc/decloud/credentials"))!.Trim();

@@ -494,12 +494,19 @@ public class NodesController : ControllerBase
             return NotFound(ApiResponse<NodeView>.Fail("NOT_FOUND", "Node not found"));
         }
 
-        return Ok(ApiResponse<NodeView>.Ok(NodeView.From(node, CallerOwnsOrAdmin(node))));
+        return Ok(ApiResponse<NodeView>.Ok(await ViewAsync(node)));
+    }
+
+    private async Task<NodeView> ViewAsync(Node node)
+    {
+        var view = NodeView.From(node, CallerOwnsOrAdmin(node));
+        if (CallerOwnsOrAdmin(node)) view.VmsWithoutTerms = await _dataStore.CountVmsWithoutTermsAsync(node);
+        return view;
     }
 
     /// <summary>
     /// The owner says what customers must accept to run on their node. It counts for every VM
-    /// that is placed there from now on; those that run there stay.
+    /// that is placed there from now on; the owners of those that run there get time to accept.
     /// </summary>
     [HttpPut("{nodeId}/terms")]
     public async Task<ActionResult<ApiResponse<NodeView>>> SetTerms(string nodeId, [FromBody] SetTermsRequest request)
@@ -509,9 +516,9 @@ public class NodesController : ControllerBase
         if (!CallerOwns(node))
             return Forbid();
 
-        return await _nodeService.SetTermsAsync(node, request) is { } error
-            ? BadRequest(ApiResponse<NodeView>.Fail("INVALID_TERMS", error))
-            : Ok(ApiResponse<NodeView>.Ok(NodeView.From(node, ownerOrAdmin: true)));
+        if (await _nodeService.SetTermsAsync(node, request) is { } error)
+            return BadRequest(ApiResponse<NodeView>.Fail("INVALID_TERMS", error));
+        return Ok(ApiResponse<NodeView>.Ok(await ViewAsync(node)));
     }
 
     /// <summary>

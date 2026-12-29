@@ -815,7 +815,7 @@ public class NodeSelfController : ControllerBase
         if (GetNodeIdFromToken() is not { Length: > 0 } nodeId)
             return Unauthorized("Invalid node token");
         return await _dataStore.GetNodeAsync(nodeId) is { } node
-            ? Ok(NodeTermsResponse.Of(node))
+            ? Ok(await OwnTermsAsync(node))
             : NotFound("Node not registered");
     }
 
@@ -829,14 +829,15 @@ public class NodeSelfController : ControllerBase
             return NotFound("Node not registered");
         return await _nodeService.SetTermsAsync(node, request) is { } error
             ? BadRequest(new { error })
-            : Ok(NodeTermsResponse.Of(node));
+            : Ok(await OwnTermsAsync(node));
     }
 
-    public record NodeTermsResponse(NodeUse[] Uses, List<NodeUse> Forbidden, string? ConditionsUrl)
-    {
-        public static NodeTermsResponse Of(Node node) =>
-            new(Enum.GetValues<NodeUse>(), node.Terms?.Forbidden ?? [], node.Terms?.ConditionsUrl);
-    }
+    private async Task<NodeTermsResponse> OwnTermsAsync(Node node) => new(
+        Enum.GetValues<NodeUse>(), node.Terms?.Forbidden ?? [], node.Terms?.ConditionsUrl,
+        await _dataStore.CountVmsWithoutTermsAsync(node));
+
+    /// <param name="VmsWithoutTerms">VMs on the node whose owners haven't accepted these terms yet.</param>
+    public record NodeTermsResponse(NodeUse[] Uses, List<NodeUse> Forbidden, string? ConditionsUrl, int VmsWithoutTerms);
 
     /// <summary>
     /// Update node profile (name, description, tags, pricing)

@@ -19,17 +19,28 @@ function useAcceptTerms(api: Api, vmId: string) {
   });
 }
 
+/** What happens to a VM whose owner doesn't accept the new terms of its node, and when. */
+function termsNotice(moveAt?: string | null): string {
+  if (!moveAt) return "Accept them, or migrate this VM to another node.";
+  const at = new Date(moveAt);
+  return at > new Date()
+    ? `Accept them, or migrate this VM, by ${at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}. After that we move it for you, to a node that costs you no more. It is off for some minutes then.`
+    : "The time to accept them is over. We move this VM to another node as soon as one fits that costs you no more. Until then it keeps running here.";
+}
+
 const Failed = ({ error }: { error: Error | null }) =>
   error && <p role="alert" style={{ color: "var(--danger)", fontSize: "var(--text-sm)" }}>{error.message}</p>;
 
 /** The VM's node has terms that its owner hasn't accepted, because they are newer than the VM. */
-export function NewTermsOfNode({ api, vmId, terms, canMove }: { api: Api; vmId: string; terms: NodeTerms; canMove: boolean }) {
+export function NewTermsOfNode({ api, vmId, terms, moveAt, canMove }: {
+  api: Api; vmId: string; terms: NodeTerms; moveAt?: string | null; canMove: boolean;
+}) {
   const accept = useAcceptTerms(api, vmId);
   return (
     <div className="node-terms" role="status">
       <strong>The node this VM runs on has new terms</strong>
       <TermsList terms={terms} />
-      <p>Accept them, or move this VM to another node.</p>
+      <p>{termsNotice(moveAt)}</p>
       <Failed error={accept.error} />
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <button type="button" className="btn-primary" disabled={accept.isPending} onClick={() => accept.mutate(acceptAll(terms))}>I accept</button>

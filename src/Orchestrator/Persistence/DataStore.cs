@@ -157,6 +157,9 @@ public class DataStore
                 Builders<VirtualMachine>.IndexKeys.Ascending(v => v.NonCompliantSince),
                 new CreateIndexOptions { Name = "idx_non_compliant", Sparse = true }),
             new CreateIndexModel<VirtualMachine>(
+                Builders<VirtualMachine>.IndexKeys.Ascending(v => v.MoveForTermsAt),
+                new CreateIndexOptions { Name = "idx_move_for_terms", Sparse = true }),
+            new CreateIndexModel<VirtualMachine>(
                 Builders<VirtualMachine>.IndexKeys.Ascending(v => v.Status),
                 new CreateIndexOptions { Name = "idx_status" }),
             new CreateIndexModel<VirtualMachine>(
@@ -634,6 +637,19 @@ public class DataStore
     public async Task<List<string>> GetMovingVmIdsAsync() =>
         await VmsCollection!.Find(Builders<VirtualMachine>.Filter.Gt(vm => vm.Move!.TargetNodeId, ""))
             .Project(vm => vm.Id).ToListAsync();
+
+    /// <summary>VMs on nodes that have extra terms, and those that wait to be moved because of such terms.</summary>
+    public async Task<List<string>> GetVmIdsWithNodeTermsAsync()
+    {
+        var nodes = ActiveNodes.Values.Where(node => node.Terms != null).Select(node => node.Id).ToList();
+        return await VmsCollection!.Find(vm => (nodes.Contains(vm.NodeId!) || vm.MoveForTermsAt > DateTime.MinValue) &&
+                                               vm.Role == VmRole.General && vm.Status != VmStatus.Deleted)
+            .Project(vm => vm.Id).ToListAsync();
+    }
+
+    /// <summary>Customers' VMs on this node whose owners haven't accepted its terms.</summary>
+    public async Task<int> CountVmsWithoutTermsAsync(Node node) =>
+        node.Terms == null ? 0 : (await GetVmsByNodeAsync(node.Id)).Count(vm => NodeTerms.MissingFor(vm, node));
 
     /// <summary>Running VMs whose node breaks their placement rules and that aren't moving yet.</summary>
     public async Task<List<string>> GetNonCompliantVmIdsAsync() =>

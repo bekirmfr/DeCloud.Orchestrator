@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using DeCloud.Shared.Enums;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 
@@ -45,6 +46,11 @@ public sealed class NodeTerms
     public bool AcceptedBy(AcceptedTerms? accepted) =>
         Forbidden.All(use => accepted?.Forbidden.Contains(use) == true) &&
         (ConditionsUrl == null || accepted?.ConditionsUrls.Contains(ConditionsUrl) == true);
+
+    /// <summary>Whether a customer's VM is on this node without its owner having accepted the terms.</summary>
+    public static bool MissingFor(VirtualMachine vm, Node? node) =>
+        vm.Role == VmRole.General && vm.Status is VmStatus.Running or VmStatus.Stopped &&
+        node?.Terms?.AcceptedBy(vm.Spec.AcceptedTerms) == false;
 
     /// <summary>
     /// The terms as they are stored: null when nothing is asked. The link is opened by
