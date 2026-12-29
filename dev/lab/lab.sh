@@ -999,7 +999,7 @@ ssh_vm() {
     [ "$how" = key ] || options=(-o PubkeyAuthentication=no -o NumberOfPasswordPrompts=1)
     docker exec -e SSH_ASKPASS=/tmp/lab-askpass -e SSH_ASKPASS_REQUIRE=force -e LAB_PASSWORD="$VM_PASSWORD" "$from" \
         ssh "${options[@]}" -o ConnectTimeout=8 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-        -o LogLevel=ERROR -p "$4" "root@$3" 'id -u' 2>&1 || true
+        -o LogLevel=ERROR -p "$4" "root@$3" "${5:-id -u}" 2>&1 || true
 }
 key_opens() { [ "$(ssh_vm key "$NAT" 198.51.100.21 "$(port_of "$1")")" = 0 ]; }
 # Keys open the VM from the internet, the password doesn't. That the password is right is shown from the VM's own
@@ -1011,7 +1011,13 @@ only_keys() { # only_keys <vm id> <node container it runs on>
     got="$(ssh_vm password "$2" "$ip" 22)"
     [ "$got" = 0 ] || die "the password does not open VM $1 from its own node, so terminal and files would not work: $got"
     got="$(ssh_vm password "$NAT" 198.51.100.21 "$(port_of "$1")")"
-    [[ "$got" == *"Permission denied (publickey)"* ]] || die "from the internet VM $1 answered a password with: $got"
+    [[ "$got" == *"Permission denied (publickey)"* ]] && return
+    say "SSH keys: WRONG, from the internet VM $1 answered a password with: $got"
+    KEY_FAILURES="${KEY_FAILURES:-} $1"
+    ssh_vm key "$NAT" 198.51.100.21 "$(port_of "$1")" 'echo "caller, as the VM sees it: $SSH_CONNECTION"; uptime
+        ps -ef | grep [s]shd; ls -l --full-time /etc/ssh/sshd_config.d; tail -n +1 /etc/ssh/sshd_config.d/98* /etc/ssh/sshd_config.d/99*
+        "$(command -v sshd || echo /usr/sbin/sshd)" -T -C "user=root,host=x,addr=${SSH_CONNECTION%% *}" | grep -i "^password\|^authenticationm"'
+    docker exec "$2" iptables -t nat -S || true
 }
 
 # "SSH key only" holds on every system we offer, on a public node and behind a relay, after a restart and a move.
@@ -1057,6 +1063,7 @@ recipe_ssh_keys() {
             sign_in; delete_vm "$vm"
         done
     done
+    [ -z "${KEY_FAILURES:-}" ] || die "these VMs took a password from the internet:$KEY_FAILURES"
 }
 
 cmd_up() {
