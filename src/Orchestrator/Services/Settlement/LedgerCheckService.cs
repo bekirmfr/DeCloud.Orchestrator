@@ -1,4 +1,5 @@
 using Orchestrator.Interfaces.Blockchain;
+using Orchestrator.Models;
 using Orchestrator.Models.Payment;
 using Orchestrator.Persistence;
 
@@ -15,12 +16,15 @@ public class LedgerCheckService
 {
     private readonly UsageLedger _ledger;
     private readonly IBlockchainService _blockchain;
+    private readonly NoticeService _notices;
     private readonly ILogger<LedgerCheckService> _logger;
 
-    public LedgerCheckService(UsageLedger ledger, IBlockchainService blockchain, ILogger<LedgerCheckService> logger)
+    public LedgerCheckService(
+        UsageLedger ledger, IBlockchainService blockchain, NoticeService notices, ILogger<LedgerCheckService> logger)
     {
         _ledger = ledger;
         _blockchain = blockchain;
+        _notices = notices;
         _logger = logger;
     }
 
@@ -54,7 +58,7 @@ public class LedgerCheckService
                 check = check with { Mismatches = await FindMismatchesAsync(state, books) };
 
             Last = check;
-            Report(check, previous);
+            await ReportAsync(check, previous);
         }
         catch (Exception ex)
         {
@@ -76,17 +80,24 @@ public class LedgerCheckService
         return mismatches;
     }
 
-    private void Report(LedgerCheck check, LedgerCheck? previous)
+    private async Task ReportAsync(LedgerCheck check, LedgerCheck? previous)
     {
         if (check.Difference != (previous?.Difference ?? 0m))
         {
             if (check.Difference == 0m)
                 _logger.LogInformation("Ledger and payout contract agree again: {Total} USDC added", check.InLedger);
             else
+            {
                 _logger.LogError(
                     "Ledger and payout contract disagree: we added {InLedger} USDC, the contract says {InContract}, difference {Difference}. "
                     + "If the server key may be stolen, the company wallet must call emergencyStop within 24 hours",
                     check.InLedger, check.InContract, check.Difference);
+                // Once a day at most, so an open difference is told again only by a restart on a later day.
+                await _notices.AddForAdminsAsync(
+                    $"books:{check.CheckedAt:yyyy-MM-dd}:{check.Difference}", VmMessageLevel.Error,
+                    $"Our books and the payout contract differ by {Math.Abs(check.Difference)} USDC. If somebody else may have the server's key, " +
+                    "call emergencyStop from the company wallet within 24 hours.", "/admin/earnings");
+            }
             foreach (var m in check.Mismatches)
                 _logger.LogError("Payee {Payee} earned {InLedger} USDC according to our books, {InContract} according to the contract",
                     m.PayeeWallet, m.InLedger, m.InContract);
@@ -94,9 +105,14 @@ public class LedgerCheckService
 
         var wasShort = previous?.Shortfall > 0m;
         if (check.Shortfall > 0m && !wasShort)
+        {
             _logger.LogWarning(
                 "The company wallet can not pay everybody: {Owed} USDC owed, {Balance} in the wallet, {Approval} approved for the payout contract",
                 check.Owed, check.CompanyBalance, check.CompanyApproval);
+            await _notices.AddForAdminsAsync($"shortfall:{check.CheckedAt:yyyy-MM-dd}", VmMessageLevel.Warning,
+                $"The company wallet can't pay everybody: {check.Shortfall:0.######} USDC are missing in it or in its approval.",
+                "/admin/earnings");
+        }
         else if (check.Shortfall == 0m && wasShort)
             _logger.LogInformation("The company wallet can pay everybody again: {Owed} USDC owed", check.Owed);
     }

@@ -19,6 +19,7 @@ public sealed class EnforcementService : IEnforcementService
     private readonly INodeService _nodeService;
     private readonly ITemplateService _templateService;
     private readonly IAbuseReportService _abuse;
+    private readonly NoticeService _notices;
     private readonly DataStore _dataStore;
     private readonly ILogger<EnforcementService> _logger;
     private readonly AddressUtil _addr = new();
@@ -30,6 +31,7 @@ public sealed class EnforcementService : IEnforcementService
         INodeService nodeService,
         ITemplateService templateService,
         IAbuseReportService abuse,
+        NoticeService notices,
         DataStore dataStore,
         ILogger<EnforcementService> logger)
     {
@@ -39,6 +41,7 @@ public sealed class EnforcementService : IEnforcementService
         _nodeService = nodeService;
         _templateService = templateService;
         _abuse = abuse;
+        _notices = notices;
         _dataStore = dataStore;
         _logger = logger;
     }
@@ -96,6 +99,7 @@ public sealed class EnforcementService : IEnforcementService
         if (user == null)
             return EnforcementResult.Fail("USER_NOT_FOUND", "No such wallet. To block a wallet with no account, use a denylist block instead.");
 
+        var wasBlocked = await _blocklist.IsWalletBlockedAsync(wallet, ct);
         if (user.Status != UserStatus.Suspended)
         {
             user.Status = UserStatus.Suspended;
@@ -122,6 +126,7 @@ public sealed class EnforcementService : IEnforcementService
                 ["templatesArchived"] = templatesArchived.ToString()
             }
         }, ct);
+        if (!wasBlocked) await TellSuspendedAsync(wallet, nodesSuspended);
 
         _logger.LogInformation(
             "Suspended {Wallet}; stopped {VmCount} VM(s), suspended {NodeCount} node(s), archived {TemplateCount} template(s)",
@@ -161,6 +166,7 @@ public sealed class EnforcementService : IEnforcementService
 
     public async Task<EnforcementResult> SuspendVmAsync(string vmId, string reason, string actor, string? reference = null, CancellationToken ct = default)
     {
+        var wasHeld = (await _dataStore.GetVmAsync(vmId))?.ComplianceHold;
         var hold = await _vmService.SetVmComplianceHoldAsync(vmId, true, reference);
         if (!hold.Success)
             return EnforcementResult.Fail(hold.Error ?? "HOLD_FAILED",
@@ -175,6 +181,10 @@ public sealed class EnforcementService : IEnforcementService
             ActorWallet = actor,
             Metadata = new() { ["vmId"] = vmId, ["vmStopped"] = hold.VmStopped.ToString() }
         }, ct);
+
+        if (wasHeld == false && await _dataStore.GetVmAsync(vmId) is { } vm)
+            await _notices.AddAsync(vm.OwnerId, $"vm-held:{vmId}:{DateTime.UtcNow.Ticks}", VmMessageLevel.Error,
+                $"Your VM {vm.Name} is suspended by an administrator and can't be started. Its disk is kept.", $"/vms/{vmId}");
         return EnforcementResult.Ok(hold.VmStopped ? 1 : 0);
     }
 
@@ -346,6 +356,7 @@ public sealed class EnforcementService : IEnforcementService
 
     public async Task BlockAsync(string walletAddress, BlockSource source, string reason, string? reference, string actor, CancellationToken ct = default)
     {
+        var wasBlocked = await _blocklist.IsWalletBlockedAsync(walletAddress, ct);
         await _blocklist.AddBlockAsync(walletAddress, source, reason, reference, actor, ct);
 
         // A targeted block withholds service immediately: stop the wallet's running
@@ -355,7 +366,14 @@ public sealed class EnforcementService : IEnforcementService
         _logger.LogInformation(
             "Blocked {Wallet} ({Source}); stopped {VmCount} VM(s), suspended {NodeCount} node(s), archived {TemplateCount} template(s)",
             walletAddress, source, vmsStopped, nodesSuspended, templatesArchived);
+        if (!wasBlocked) await TellSuspendedAsync(walletAddress, nodesSuspended);
     }
+
+    /// <summary>Suspended and blocked are the same to the customer. The reason stays with the administrators.</summary>
+    private Task<bool> TellSuspendedAsync(string wallet, int nodes) =>
+        _notices.AddAsync(wallet, $"suspended:{DateTime.UtcNow.Ticks}", VmMessageLevel.Error,
+            "Your account is suspended. Your VMs are stopped, and their disks are kept." +
+            (nodes > 0 ? " Your nodes get no new VMs." : ""), "/profile");
 
     public async Task<bool> UnblockAsync(string walletAddress, BlockSource source, string reason, string actor, CancellationToken ct = default)
     {

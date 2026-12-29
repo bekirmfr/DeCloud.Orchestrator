@@ -18,7 +18,7 @@ export function ProfileMenu() {
         style={{ display: "flex", alignItems: "center", gap: 8, background: "none", border: "1px solid var(--border)", borderRadius: "var(--radius)", padding: "4px 10px 4px 4px", cursor: "pointer", color: "var(--text-primary)" }}
       >
         <span style={{ width: 24, height: 24, borderRadius: "50%", background: avatarGradient(address), display: "inline-block", flexShrink: 0 }} />
-        <span style={{ fontFamily: "var(--font-mono)", fontSize: 12.5 }}>{short}</span>
+        <span style={{ fontFamily: "var(--font-mono)", fontSize: 12.5, whiteSpace: "nowrap" }}>{short}</span>
       </button>
 
       {open && (

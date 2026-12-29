@@ -147,6 +147,12 @@ public sealed class BillingTests
         Assert.InRange(left, 0m, 0.0002m); // less than one more charge
         Assert.Equal(credit - left, (await tenant.GetUsageAsync(vmId)).Sum(u => u.GetProperty("cost").GetDecimal()));
 
+        // Behind the bell: one warning, and one that it is stopped.
+        var (notices, unread) = await tenant.GetNoticesAsync();
+        Assert.Equal(2, unread);
+        Assert.Equal(["Your credit ran out", "Your credit lasts a"],
+            notices.Select(n => n.GetProperty("text").GetString()![..19]));
+
         // Auto-resume looks every 30 s for VMs that should be running: not this one.
         await Task.Delay(TimeSpan.FromSeconds(45));
         await tenant.WaitForVmAsync(vmId, VmStatus.Stopped, TimeSpan.Zero);

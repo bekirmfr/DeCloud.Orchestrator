@@ -2246,6 +2246,10 @@ public class NodeService : INodeService
                         "The VM was rebuilt on another node. New copies are being made.",
                         VmMessageLevel.Info, "migration");
                     await _dataStore.SaveVmAsync(postMigration);
+                    await _serviceProvider.GetRequiredService<NoticeService>().AddAsync(
+                        postMigration.OwnerId, $"vm-rebuilt:{reseedId}", VmMessageLevel.Warning,
+                        $"The node of your VM {postMigration.Name} is no longer available. The VM was rebuilt from its copy on another node. " +
+                        "Changes made after that copy are gone.", $"/vms/{postMigration.Id}");
 
                     _logger.LogInformation(
                         "VM {VmId}: post-migration recovery initiated — " +

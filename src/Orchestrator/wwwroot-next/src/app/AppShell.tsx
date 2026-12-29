@@ -4,6 +4,8 @@ import { Outlet, NavLink, Link, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthProvider";
 import { canAccessAdmin } from "./guards";
 import { ProfileMenu } from "../features/profile/ProfileMenu";
+import { NoticeBell } from "../features/notices/NoticeBell";
+import { useUserRealtime } from "../realtime/useUserRealtime";
 import { credits, useBalance, runwayDays, formatRunway, LOW_RUNWAY_DAYS } from "../features/billing/useBalance";
 import { BalanceModal } from "../features/billing/BalanceModal";
 import { useMediaQuery, MOBILE_QUERY } from "./useMediaQuery";
@@ -31,6 +33,9 @@ const ADMIN_NAV: { to: string; label: string }[] = [
 
 export function AppShell() {
     const mobile = useMediaQuery(MOBILE_QUERY);
+    // OwnerId IS the wallet address; the server broadcasts to user:{OwnerId}.
+    const { wallet } = useAuth();
+    useUserRealtime(wallet.kind === "connected" ? wallet.address : "");
     return (
         <div style={{ minHeight: "100vh" }}>
             <div style={{ maxWidth: 1200, margin: "0 auto", padding: mobile ? "12px 16px" : "20px 28px", display: "flex", flexDirection: "column", gap: mobile ? 16 : 20 }}>
@@ -71,12 +76,15 @@ function TopBar({ mobile }: { mobile: boolean }) {
     if (mobile) {
         return (
             <>
-                <header className="card" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "10px 14px" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+                <header className="card" style={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "10px 14px" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                         <button aria-label="Menu" onClick={() => setDrawer(true)} style={{ background: "none", border: "none", cursor: "pointer", padding: 4, color: "var(--text-primary)", fontSize: 20, lineHeight: 1 }}>☰</button>
                         <Wordmark size={16} />
                     </div>
-                    <ProfileMenu />
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <NoticeBell />
+                        <ProfileMenu />
+                    </div>
                 </header>
                 {drawer && <Drawer isAdmin={isAdmin} onClose={() => setDrawer(false)} />}
             </>
@@ -94,6 +102,7 @@ function TopBar({ mobile }: { mobile: boolean }) {
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
                 <HeaderBalance />
+                <NoticeBell />
                 <ProfileMenu />
                 <Link className="btn-primary" to="/deploy">Deploy</Link>
             </div>

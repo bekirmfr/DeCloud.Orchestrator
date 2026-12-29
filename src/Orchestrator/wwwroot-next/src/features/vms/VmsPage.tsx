@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
-import { useUserRealtime } from "../../realtime/useUserRealtime";
 import { useVms, VMS_PAGE_SIZE, type VmSummary } from "./useVms";
 import { unpaidStopTime, type BadgeTone } from "./vmStatus";
 import { vmBadge } from "./migration";
@@ -68,14 +67,8 @@ const specLine = (s: VmSummary["spec"]) => (
 );
 
 export function VmsPage() {
-  const { api, wallet } = useAuth();
+  const { api } = useAuth();
   const mobile = useMediaQuery(MOBILE_QUERY);
-
-  // Live status, same as the dashboard. useUserRealtime patches every cached
-  // ["vms", *] page, and this page reads that cache — so subscribing here makes
-  // the list update on its own instead of only when the dashboard happens to be
-  // mounted alongside it.
-  useUserRealtime(wallet.kind === "connected" ? wallet.address : "");
   const [page, setPage] = useState(1);
   const { data, isLoading, error, isPlaceholderData } = useVms(api, page);
 

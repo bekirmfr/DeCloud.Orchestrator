@@ -75,6 +75,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
             qc.invalidateQueries({ queryKey: ["vms"] });
             qc.invalidateQueries({ queryKey: ["vm-metrics"] });
             qc.invalidateQueries({ queryKey: ["balance"] });
+            qc.invalidateQueries({ queryKey: ["notices"] });
         };
 
         connection.onreconnected(() => { setReady(true); resync(); });

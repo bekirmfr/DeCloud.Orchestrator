@@ -35,6 +35,8 @@ public class BillingService : BackgroundService
     private readonly IBalanceService _balanceService;
     private readonly IVmService _vmService;
     private readonly IVmNotificationService _notifications;
+    private readonly NoticeService _notices;
+    private readonly CreditLedger _credits;
     private readonly ILogger<BillingService> _logger;
     private readonly BillingOptions _options;
     private readonly PricingConfig _pricing;
@@ -48,6 +50,8 @@ public class BillingService : BackgroundService
         IBalanceService balanceService,
         IVmService vmService,
         IVmNotificationService notifications,
+        NoticeService notices,
+        CreditLedger credits,
         IOptions<BillingOptions> options,
         PricingConfig pricing,
         ILogger<BillingService> logger)
@@ -57,6 +61,8 @@ public class BillingService : BackgroundService
         _balanceService = balanceService;
         _vmService = vmService;
         _notifications = notifications;
+        _notices = notices;
+        _credits = credits;
         _options = options.Value;
         _pricing = pricing;
         _logger = logger;
@@ -484,6 +490,8 @@ public class BillingService : BackgroundService
             vm.PushMessage(notice, VmMessageLevel.Warning, "billing");
             await _dataStore.SaveVmAsync(vm);
             await _notifications.BroadcastStatusAsync(vm.Id, vm.OwnerId, vm.Status, notice);
+            await TellOwnerAsync(vm, "credit-out", VmMessageLevel.Error,
+                "Your credit ran out, so your VMs are stopped. The disks are kept: buy credits to start them again.");
         }
 
         // Ask the guest to shut down first. If it is still Stopping a billing cycle
@@ -522,6 +530,18 @@ public class BillingService : BackgroundService
         vm.PushMessage(warning, VmMessageLevel.Warning, "billing");
         await _dataStore.SaveVmAsync(vm);
         await _notifications.BroadcastStatusAsync(vm.Id, vm.OwnerId, vm.Status, warning);
+        await TellOwnerAsync(vm, "credit-low", VmMessageLevel.Warning,
+            $"Your credit lasts about {CreditLimit.Describe(lasts)} at the current usage. " +
+            "Your VMs are stopped when it reaches zero. Buy credits to keep them running.");
+    }
+
+    /// <summary>
+    /// The same behind the bell, but once for all of the owner's VMs, until they buy credits again.
+    /// </summary>
+    private async Task TellOwnerAsync(VirtualMachine vm, string occasion, VmMessageLevel level, string text)
+    {
+        var lastAdded = (await _credits.GetEntriesAsync(vm.OwnerId!)).FirstOrDefault()?.Id;
+        await _notices.AddAsync(vm.OwnerId, $"{occasion}:{lastAdded}", level, text, "/wallet");
     }
 
     /// <summary>The nodes to pay for this VM's copies: online, and not the host itself (it may have become one by migration).</summary>

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Orchestrator.Interfaces;
 using Orchestrator.Models;
+using Orchestrator.Services;
 using System.Security.Claims;
 
 namespace Orchestrator.Controllers;
@@ -15,17 +16,20 @@ public class UserController : ControllerBase
     private readonly IUserService _userService;
     private readonly IVmService _vmService;
     private readonly IWalletBlocklistService _blocklist;
+    private readonly NoticeService _notices;
     private readonly ILogger<UserController> _logger;
 
     public UserController(
         IUserService userService,
         IVmService vmService,
         IWalletBlocklistService blocklist,
+        NoticeService notices,
         ILogger<UserController> logger)
     {
         _userService = userService;
         _vmService = vmService;
         _blocklist = blocklist;
+        _notices = notices;
         _logger = logger;
     }
 
@@ -84,6 +88,32 @@ public class UserController : ControllerBase
 
         await _userService.UpdateUserAsync(user);
 
+        return Ok(ApiResponse<bool>.Ok(true));
+    }
+
+    /// <summary>
+    /// What the user should know, newest first
+    /// </summary>
+    [HttpGet("me/notices")]
+    public async Task<ActionResult<ApiResponse<NoticesResponse>>> GetNotices()
+    {
+        var user = await _userService.GetUserByIdAsync(GetUserId());
+        return user == null
+            ? NotFound(ApiResponse<NoticesResponse>.Fail("NOT_FOUND", "User not found"))
+            : Ok(ApiResponse<NoticesResponse>.Ok(await _notices.GetAsync(user)));
+    }
+
+    /// <summary>
+    /// Mark the notices up to a moment as read
+    /// </summary>
+    [HttpPut("me/notices/read")]
+    public async Task<ActionResult<ApiResponse<bool>>> ReadNotices([FromBody] ReadNoticesRequest request)
+    {
+        var user = await _userService.GetUserByIdAsync(GetUserId());
+        if (user == null)
+            return NotFound(ApiResponse<bool>.Fail("NOT_FOUND", "User not found"));
+
+        await _notices.MarkReadAsync(user, request.UpTo);
         return Ok(ApiResponse<bool>.Ok(true));
     }
 

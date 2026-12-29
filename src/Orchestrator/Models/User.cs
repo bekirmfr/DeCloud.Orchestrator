@@ -35,6 +35,9 @@ public class User
     // SSH Keys for VMs
     public List<SshKey> SshKeys { get; set; } = new();
 
+    /// <summary>Notices up to this moment are read (<see cref="Services.NoticeService"/>).</summary>
+    public DateTime? NoticesReadAt { get; set; }
+
     // Preferences
     public Dictionary<string, string> Preferences { get; set; } = new();
 }

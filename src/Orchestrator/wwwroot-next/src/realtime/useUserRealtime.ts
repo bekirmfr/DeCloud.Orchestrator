@@ -4,12 +4,8 @@ import { useHub } from "./HubProvider";
 import { normalizeStatus } from "../features/vms/vmStatus";
 import type { PagedResult, VmSummary } from "../features/vms/useVms";
 
-// Live status for EVERY VM a user owns — the dashboard's running-workloads list
-// (DESIGN §2: one of only two places real-time earns its place).
-//
-// The hub has exposed SubscribeToUser since it was written, but until the
-// user-group broadcast landed nothing ever published to `user:{id}`. This is
-// its first consumer.
+// Live status for EVERY VM a user owns, and their notices. Used once, by the AppShell:
+// the bell is on every page. The lists read the cache that this patches.
 //
 // `userId` is the WALLET ADDRESS: VirtualMachine.OwnerId is the wallet
 // (confirmed on a live record, and the JWT `sub` is the same value), and the
@@ -56,13 +52,17 @@ export function useUserRealtime(userId: string) {
       qc.invalidateQueries({ queryKey: ["balance"] });
     };
 
+    const onNotice = () => qc.invalidateQueries({ queryKey: ["notices"] });
+
     connection.on("VmStatusChanged", onStatus);
+    connection.on("NoticeAdded", onNotice);
     connection.invoke("SubscribeToUser", userId).catch((err) =>
       console.warn("[hub] SubscribeToUser failed:", err)
     );
 
     return () => {
       connection.off("VmStatusChanged", onStatus);
+      connection.off("NoticeAdded", onNotice);
     };
   }, [connection, ready, userId, qc]);
 }

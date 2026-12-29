@@ -48,6 +48,7 @@ public class NodeHealthMonitorService : BackgroundService
                 var nodeService = scope.ServiceProvider.GetRequiredService<INodeService>();
                 
                 await nodeService.CheckNodeHealthAsync();
+                await scope.ServiceProvider.GetRequiredService<OutageNotices>().CheckAsync();
             }
             catch (Exception ex)
             {

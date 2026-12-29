@@ -349,6 +349,19 @@ public sealed class Tenant
         return vm;
     }
 
+    /// <summary>What is behind the bell: the notices, newest first, and how many are not read.</summary>
+    public async Task<(List<JsonElement> Items, int Unread)> GetNoticesAsync()
+    {
+        using var api = Api();
+        var data = (await ReadAsync(await api.GetAsync("/api/user/me/notices"), "notices")).GetProperty("data");
+        return (data.GetProperty("items").EnumerateArray().ToList(), data.GetProperty("unread").GetInt32());
+    }
+
+    /// <summary>The notices that contain a text.</summary>
+    public async Task<List<string>> NoticesAboutAsync(string text) =>
+        (await GetNoticesAsync()).Items.Select(n => n.GetProperty("text").GetString()!)
+            .Where(t => t.Contains(text, StringComparison.Ordinal)).ToList();
+
     public async Task<decimal> GetBalanceAsync()
     {
         using var http = Api();
