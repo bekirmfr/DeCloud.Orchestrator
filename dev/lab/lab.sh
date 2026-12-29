@@ -1028,6 +1028,11 @@ line_vm() { # line_vm <name> <node id> <spec as JSON> [<template id>]: a VM that
         templateId:(if $t == "" then null else $t end), spec:$spec}')" | jq -r .vmId)"
     [ -n "$VM" ] && [ "$VM" != null ] || die "VM $1 was not created"
 }
+vm_is_ready() { # vm_is_ready <node container> <vm id> <what it is>
+    (wait_for 600 "$3 to finish its first boot" vm_settled "$1" "$2") && return
+    docker exec "$1" sh -c "tr -d '\033' </var/lib/decloud/vms/$2/console.log | tail -n 70" || true
+    die "$3 doesn't answer its node or never finished its first boot"
+}
 lines_are() { api GET "/api/solutions/$1" | tee "$RUN_DIR/lines.json" | jq -e --arg s "$2" '.health.lines | length > 0 and all(.state == $s)' >/dev/null; }
 wait_for_lines() { # wait_for_lines <seconds> <solution id> <what>
     (wait_for "$1" "$3" lines_are "$2" up) || die "$3: $(jq -c '.health.lines[] | select(.state != "up")' "$RUN_DIR/lines.json")"
@@ -1039,18 +1044,25 @@ LINE_SQL='of() { grep "_5432_$1=" /etc/decloud/connections.env | cut -d= -f2; }
     PGPASSWORD="$(of PASSWORD)" PGCONNECT_TIMEOUT=10 psql -h "$(of HOST)" -p "$(of PORT)" -U "$(of USER)" -d "$(of DATABASE)" -tAqc'
 
 recipe_lines() {
-    say "Lines: a database VM from our template on node B, and four callers, one for each system we offer"
+    say "Lines: a database VM from our template on node B, and a caller for each system we offer"
     new_tenant
-    local images=(ubuntu-24.04 debian-12 fedora-40 alpine-3.19) nodes=("$NODE_A" "$NODE_B" "$NODE_A" "$NODE_B") ids=("$A_ID" "$B_ID" "$A_ID" "$B_ID")
+    local images=() nodes=() ids=() image
+    # Debian first: psql for the database is installed in the first caller.
+    for image in $(curl -fsS "$ORCH_URL/api/system/images" | jq -r '.data | sort_by(.id != "debian-12") | .[] | .id + "|" + .byArchitecture.amd64.url'); do
+        curl -fsSIL -m 60 -o /dev/null "${image#*|}" || { say "Lines: NOT TESTED, no image to download for ${image%%|*}"; continue; }
+        images+=("${image%%|*}")
+        if (( ${#images[@]} % 2 )); then nodes+=("$NODE_A"); ids+=("$A_ID"); else nodes+=("$NODE_B"); ids+=("$B_ID"); fi
+    done
+    [ "${#images[@]}" -gt 2 ] || die "too few systems to test: ${images[*]}"
     local small='{virtualCpuCores:1, memoryBytes:1073741824, diskBytes:10737418240, replicationFactor:0' callers=() db i c host solution id boot
     line_vm lab-db "$B_ID" "$(jq -n "$small, imageId:\"debian-12\"} | .virtualCpuCores = 2 | .memoryBytes = 2147483648 | .diskBytes = 21474836480")" \
         "$(api GET /api/marketplace/templates/postgresql | jq -r .id)"; db="$VM"
     for i in "${!images[@]}"; do line_vm "lab-${images[i]//./-}" "${ids[i]}" "$(jq -n "$small, imageId:\"${images[i]}\"}")"; callers+=("$VM"); done
     wait_for 1500 "VM $db to run" vm_is "$db" 3
-    wait_for 900 "VM $db to finish its first boot" vm_settled "$NODE_B" "$db"
+    vm_is_ready "$NODE_B" "$db" "the database VM"
     for i in "${!images[@]}"; do
         wait_for 900 "${images[i]} to run" vm_is "${callers[i]}" 3
-        wait_for 900 "${images[i]} to finish its first boot" vm_settled "${nodes[i]}" "${callers[i]}"
+        vm_is_ready "${nodes[i]}" "${callers[i]}" "${images[i]}"
     done
     in_vm "$NODE_B" "$db" 'mkdir -p /srv/f; head -c 5000000 /dev/urandom >/srv/f/f
         for p in 8000 8001; do
