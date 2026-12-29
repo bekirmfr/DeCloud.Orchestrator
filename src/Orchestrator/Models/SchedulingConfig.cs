@@ -182,6 +182,12 @@ public class ScoringWeightsConfig
 /// </summary>
 public static class SchedulingConfigExtensions
 {
+    /// <summary>What a VM costs in compute points. 0 for an unknown tier, which no node takes.</summary>
+    public static int PointsFor(this SchedulingConfig config, VmSpec spec) =>
+        config.Tiers.TryGetValue(spec.QualityTier, out var tier)
+            ? spec.VirtualCpuCores * (int)tier.GetPointsPerVCpu(config.BaselineBenchmark, config.BaselineOvercommitRatio)
+            : 0;
+
     /// <summary>
     /// Validate scoring weights sum to 1.0
     /// </summary>
@@ -297,6 +303,9 @@ public class ScoredNode
     public NodeScores Scores { get; set; } = new();
     public double TotalScore { get; set; }
     public string? RejectionReason { get; set; }
+
+    /// <summary>The terms that alone stand between the VM and this node; null if there are none or something else does.</summary>
+    public NodeTerms? TermsToAccept => RejectionReason == NodeTerms.NotAccepted ? Node.Terms : null;
 }
 
 /// <summary>

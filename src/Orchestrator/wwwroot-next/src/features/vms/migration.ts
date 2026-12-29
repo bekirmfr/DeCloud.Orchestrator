@@ -38,6 +38,7 @@ export interface MigrationOptions {
   rejectionReasons: SchedulingPreview["rejectionReasons"];
   nodes: MigrationNode[];        // the best match first
   currentHourlyRate: number;
+  termsToAccept: SchedulingPreview["termsToAccept"];
 }
 
 /** From the shutdown on: the VM is off, and nobody can use it or change its state. */

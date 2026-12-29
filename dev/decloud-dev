@@ -129,6 +129,8 @@ cmd_test() {
     fi
     # The orchestrator's throwaway wallet is also the stack's admin (compose.yml).
     # The deployer's throwaway wallet plays the company wallet (chain/deploy.sh).
+    # The nodes' throwaway wallets are those of their owners.
+    DECLOUD_NODE_KEYS="$(. "$ENV_FILE"; echo "$NODE1_PRIVATE_KEY $NODE2_PRIVATE_KEY")" \
     DECLOUD_ADMIN_KEY="$(. "$ENV_FILE"; echo "$ORCHESTRATOR_PRIVATE_KEY")" \
     DECLOUD_COMPANY_KEY="$(. "$ENV_FILE"; echo "$DEPLOYER_PRIVATE_KEY")" \
     DECLOUD_URL="$ORCH_URL" DECLOUD_RPC="http://127.0.0.1:8545" \

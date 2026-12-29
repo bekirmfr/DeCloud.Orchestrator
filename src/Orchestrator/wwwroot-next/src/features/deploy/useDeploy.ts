@@ -8,7 +8,7 @@ export { useBalance, runwayDays } from "../billing/useBalance";
 import {
   resolveTemplate, submitTemplateDeploy, fetchImages, fetchConstraintVocabulary, fetchPlatformVariables,
   type VmTemplate, type DeployPayload, type DeployResult,
-  type Constraint, type ConstraintVocabulary, type SchedulingPreview,
+  type Constraint, type ConstraintVocabulary, type SchedulingPreview, type TemplateSpec,
 } from "./deploySubmit";
 import { cores } from "../vms/VmSpec";
 import type { BalanceResponse } from "../billing/useBalance";
@@ -50,13 +50,14 @@ export function useConstraintVocabulary(api: Api) {
   });
 }
 
-/** Count the online nodes that satisfy the constraints and can run the tier. Every
- *  call runs the scheduler over all online nodes, so changes are settled first. */
-export function useSchedulingPreview(api: Api, constraints: Constraint[], qualityTier: number) {
-  const body = useDebounced(JSON.stringify({ constraints, qualityTier: String(qualityTier) }), 500);
+/** Count the online nodes that satisfy the constraints and can run the tier, and that
+ *  have room when the VM's size is given. Every call runs the scheduler over all online nodes, so changes are settled first. */
+export function useSchedulingPreview(api: Api, constraints: Constraint[], qualityTier: number, spec?: Partial<TemplateSpec>, enabled = true) {
+  const body = useDebounced(JSON.stringify({ constraints, qualityTier: String(qualityTier), spec }), 500);
   return useQuery({
     queryKey: ["scheduling-preview", body],
     queryFn: () => api<SchedulingPreview>("/api/vms/scheduling/preview", { method: "POST", body }),
+    enabled,
     staleTime: 30_000,
     placeholderData: keepPreviousData,
   });

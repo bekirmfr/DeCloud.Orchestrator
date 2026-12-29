@@ -8,6 +8,8 @@ import { copySummary } from "./vmCopies";
 import { ActivityCard } from "./ActivityCard";
 import { canMigrate, isSwitchingOver, vmBadge } from "./migration";
 import { MigrationCard } from "./MigrationCard";
+import { MoreNodesForVm, NewTermsOfNode } from "./VmTerms";
+import { isAccepted } from "../nodes/nodeTerms";
 import { ExportCard } from "./ExportCard";
 import { countryName } from "../deploy/constraintNames";
 import { AddressListCredit, CountryCheck } from "../nodes/Place";
@@ -183,6 +185,7 @@ export function VmDetailPage() {
   if (!data) return null;
 
   const vm = data.vm;
+  const hostTerms = data.hostNode?.terms;
   const stopTime = unpaidStopTime(vm.status, vm.billingInfo?.unpaidStopAt);
   const switchingOver = isSwitchingOver(vm.move);
   const actions = switchingOver ? [] : allowedActions(vm.status, vm.complianceHold, vm.isRestarting);
@@ -234,6 +237,11 @@ export function VmDetailPage() {
       {vm.statusMessage && !stopTime && !vm.move && (
         <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>{vm.statusMessage}</p>
       )}
+
+      {vm.isRecovering
+        ? <MoreNodesForVm api={api} vmId={id} constraints={vm.spec.constraints ?? []} />
+        : hostTerms && !vm.move && !isAccepted(hostTerms, vm.spec.acceptedTerms) &&
+          <NewTermsOfNode api={api} vmId={id} terms={hostTerms} canMove={canMigrate(vm)} />}
 
       {vm.move && <MigrationCard id={id} move={vm.move} />}
 

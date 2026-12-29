@@ -2,6 +2,7 @@ import type { NetworkSpeed } from "./networkSpeed";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Api } from "../../api/client";
 import { sameAddress } from "../../auth/deriveStatus";
+import type { NodeTerms } from "./nodeTerms";
 
 // Phase 5 · Nodes. Two user-facing views over the node fleet:
 //   • My nodes  — GET /api/nodes (whole fleet) filtered to the caller's wallet.
@@ -51,6 +52,7 @@ export interface OrchNode {
   allocatedResources?: NodeResources;
   reservedResources?: NodeResources;
   networkSpeed?: NetworkSpeed | null;
+  terms?: NodeTerms | null;        // on top of DeCloud's own; null = none
   locality?: NodeLocalityInfo;
   isBehindCgnat?: boolean;
   tags?: string[];
@@ -131,6 +133,15 @@ export function useNode(api: Api, id: string) {
     queryKey: ["node", id],
     queryFn: () => api<OrchNode>(`/api/nodes/${id}`),
     enabled: !!id,
+  });
+}
+
+/** The owner says what customers must accept on this node. */
+export function useSetNodeTerms(api: Api, id: string) {
+  const qc = useQueryClient();
+  return useMutation<OrchNode, Error, NodeTerms>({
+    mutationFn: (terms) => api<OrchNode>(`/api/nodes/${id}/terms`, { method: "PUT", body: JSON.stringify(terms) }),
+    onSuccess: (node) => qc.setQueryData(["node", id], node),
   });
 }
 

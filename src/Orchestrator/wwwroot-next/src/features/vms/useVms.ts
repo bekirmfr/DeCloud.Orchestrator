@@ -4,6 +4,7 @@ import { vmActionOrdinal } from "./vmStatus";
 import type { VmMove } from "./migration";
 import type { VmLogEntry } from "./vmActivity";
 import type { Constraint } from "../deploy/deploySubmit";
+import type { AcceptedTerms, NodeTerms } from "../nodes/nodeTerms";
 import type { VmStatus, VmPowerState, VmAction } from "./vmStatus";
 
 // Server data = TanStack Query. Endpoints GROUNDED against the ORCHESTRATOR
@@ -21,6 +22,7 @@ export interface VmSpec {
   qualityTier?: string | number;  // QualityTier enum — already serialized in `spec`
   deploymentMode?: string | number; // DeploymentMode enum (1 = Container: no disk of its own)
   constraints?: Constraint[] | null;
+  acceptedTerms?: AcceptedTerms | null; // extra terms of nodes that its owner accepted for it
 }
 
 export interface VmSummary {
@@ -125,6 +127,7 @@ export interface HostNodeSummary {
   country?: string | null;
   countryConfirmed?: boolean;
   region?: string | null;
+  terms?: NodeTerms | null;
 }
 
 export interface VmDetailResponse {
