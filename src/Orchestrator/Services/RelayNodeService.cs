@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using DeCloud.Shared.Enums;
 using DeCloud.Shared.Models;
 using Orchestrator.Models;
@@ -340,21 +341,67 @@ public class RelayNodeService : IRelayNodeService
             $"(196 CGNAT nodes per relay, currently: {usedOctets.Count} in use)");
     }
 
-    // What comes through the tunnel straight to a VM (system VMs) takes the node's address, so that
-    // the answer finds its way back. Visitors of an opened port keep the relay's: to a VM the
-    // node's address means the node itself, and "SSH key only" lets that one use the password.
-    private const string MasqueradeTunnelTraffic = "-m conntrack ! --ctstate DNAT -j MASQUERADE";
+    /// <summary>The node's side of the tunnel: everything in its setup before the relay's [Peer] part.</summary>
+    internal static string TunnelInterface(string privateKey, string address)
+    {
+        // The interface of libvirt's default network, which every VM on a node is attached to.
+        const string vms = "virbr0";
+
+        // 10.20.0.0/16 is for nodes and system VMs, and those VMs have tunnels of their own. So a
+        // VM answers callers from the tunnel, but starts nothing into it. The rule is in mangle,
+        // which comes before every accepting rule, also those that libvirt puts first at a restart.
+        const string answersOnly = $"FORWARD -i {vms} -o %i -m conntrack ! --ctstate ESTABLISHED,RELATED -j DROP";
+
+        // What comes through the tunnel straight to a VM (system VMs) takes the node's address, so that
+        // the answer finds its way back. Visitors of an opened port keep the relay's: to a VM the
+        // node's address means the node itself, and "SSH key only" lets that one use the password.
+        const string masquerade = $"POSTROUTING -o {vms} -m conntrack ! --ctstate DNAT -j MASQUERADE";
+
+        return $"""
+            [Interface]
+            PrivateKey = {privateKey}
+            Address = {address}
+
+            # Enable IP forwarding for routing traffic between tunnel and VMs
+            PostUp = sysctl -w net.ipv4.ip_forward=1
+            PostUp = sysctl -w net.ipv4.conf.all.forwarding=1
+
+            # From the tunnel to the VMs, and their answers; a VM starts nothing into the tunnel
+            PostUp = iptables -t mangle -A {answersOnly}
+            PostUp = iptables -A FORWARD -i %i -o {vms} -j ACCEPT
+            PostUp = iptables -A FORWARD -i {vms} -o %i -j ACCEPT
+
+            # NAT for traffic between tunnel and VM network, but not for visitors of an opened port
+            PostUp = iptables -t nat -A {masquerade}
+
+            # Cleanup rules on shutdown (with error suppression)
+            PreDown = iptables -t mangle -D {answersOnly} 2>/dev/null || true
+            PreDown = iptables -D FORWARD -i %i -o {vms} -j ACCEPT 2>/dev/null || true
+            PreDown = iptables -D FORWARD -i {vms} -o %i -j ACCEPT 2>/dev/null || true
+            PreDown = iptables -t nat -D {masquerade} 2>/dev/null || true
+
+
+            """.ReplaceLineEndings("\n");
+    }
+
+    /// <summary>A stored tunnel setup with today's rules; its key, address and relay stay. Null if there is nothing to renew.</summary>
+    internal static string? Renewed(string? setup)
+    {
+        var peer = setup?.IndexOf("[Peer]", StringComparison.Ordinal) ?? -1;
+        if (peer < 0) return null;
+        var key = Regex.Match(setup![..peer], @"^PrivateKey = (\S+)", RegexOptions.Multiline);
+        var address = Regex.Match(setup[..peer], @"^Address = (\S+)", RegexOptions.Multiline);
+        if (!key.Success || !address.Success) return null;
+        var renewed = TunnelInterface(key.Groups[1].Value, address.Groups[1].Value) + setup[peer..];
+        return renewed == setup ? null : renewed;
+    }
 
     public async Task RenewWireGuardConfigAsync(Node cgnatNode)
     {
-        // The setup is written once, when the node gets its relay. This brings the one rule of
-        // earlier setups up to date; the node rebuilds its tunnel when it sees the difference.
-        const string before = " POSTROUTING -o virbr0 -j MASQUERADE";
-        if (cgnatNode.CgnatInfo?.WireGuardConfig?.Contains(before, StringComparison.Ordinal) != true)
-            return;
-
-        cgnatNode.CgnatInfo.WireGuardConfig = cgnatNode.CgnatInfo.WireGuardConfig
-            .Replace(before, $" POSTROUTING -o virbr0 {MasqueradeTunnelTraffic}", StringComparison.Ordinal);
+        // The setup is written once, when the node gets its relay. This brings earlier ones up to
+        // date; the node rebuilds its tunnel when it sees the difference.
+        if (Renewed(cgnatNode.CgnatInfo?.WireGuardConfig) is not { } renewed) return;
+        cgnatNode.CgnatInfo!.WireGuardConfig = renewed;
         await _dataStore.SaveNodeAsync(cgnatNode);
         _logger.LogInformation("Renewed the tunnel setup of CGNAT node {NodeId}", cgnatNode.Id);
     }
@@ -398,30 +445,7 @@ public class RelayNodeService : IRelayNodeService
             // ========================================
             // STEP 3: Build configuration with real keys
             // ========================================
-            // Determine VM network interface (default to virbr0 for libvirt)
-            const string vmNetworkInterface = "virbr0";
-
-            var config = $@"[Interface]
-PrivateKey = {privateKey}
-Address = {tunnelIp}/24
-
-# Enable IP forwarding for routing traffic between tunnel and VMs
-PostUp = sysctl -w net.ipv4.ip_forward=1
-PostUp = sysctl -w net.ipv4.conf.all.forwarding=1
-
-# Allow forwarding from WireGuard tunnel to VM network
-PostUp = iptables -A FORWARD -i %i -o {vmNetworkInterface} -j ACCEPT
-PostUp = iptables -A FORWARD -i {vmNetworkInterface} -o %i -j ACCEPT
-
-# NAT for traffic between tunnel and VM network, but not for visitors of an opened port
-PostUp = iptables -t nat -A POSTROUTING -o {vmNetworkInterface} {MasqueradeTunnelTraffic}
-
-# Cleanup rules on shutdown (with error suppression)
-PreDown = iptables -D FORWARD -i %i -o {vmNetworkInterface} -j ACCEPT 2>/dev/null || true
-PreDown = iptables -D FORWARD -i {vmNetworkInterface} -o %i -j ACCEPT 2>/dev/null || true
-PreDown = iptables -t nat -D POSTROUTING -o {vmNetworkInterface} {MasqueradeTunnelTraffic} 2>/dev/null || true
-
-[Peer]
+            var config = TunnelInterface(privateKey, $"{tunnelIp}/24") + $@"[Peer]
 PublicKey = {relayNode.RelayInfo.WireGuardPublicKey}
 Endpoint = {relayNode.RelayInfo.WireGuardEndpoint}
 AllowedIPs = 10.20.0.0/16
@@ -429,8 +453,8 @@ PersistentKeepalive = 25";
 
             _logger.LogInformation(
                 "Generated WireGuard config for CGNAT node {CgnatId} → Relay {RelayId} " +
-                "(Tunnel IP: {TunnelIp}, VM Network: {VmNetwork}, Routing: ENABLED)",
-                cgnatNode.Id, relayNode.Id, tunnelIp, vmNetworkInterface);
+                "(Tunnel IP: {TunnelIp})",
+                cgnatNode.Id, relayNode.Id, tunnelIp);
 
             return config;
         }

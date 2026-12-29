@@ -117,7 +117,7 @@ machine (needs `/dev/kvm`): `dev/decloud-dev up`, then `dev/lab/lab.sh up <recip
 
 | Recipe | What it proves |
 |---|---|
-| `isolation` | no way to a node around its tunnel; the relay's API closed to the internet; a customer's VM can't use the node program, read the store's key or blocks, borrow another address, or reach a VM's screen |
+| `isolation` | no way to a node around its tunnel; the relay's API closed to the internet; a customer's VM can't use the node program, read the store's key or blocks, borrow another address, reach a VM's screen, or get into DeCloud's private network |
 | `network` | a VM behind the tunnel; the relay is lost, replaced, and silent for good (the node moves to another) |
 | `lost-node` | a node dies; its VM is rebuilt from its copy with every file the same, and a second VM that has to stay with it comes back on the same node |
 | `migration` | a VM is restarted while it is copied (and its node confirms it), and moves to another node with every file and its last change the same; it grows on its own node and once more in the move, and the system inside uses the new cores, memory and disk; a cancelled move leaves it running; it comes back when the new node dies on the way |
