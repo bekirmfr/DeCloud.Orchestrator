@@ -30,9 +30,9 @@ ENV DEBIAN_FRONTEND=noninteractive container=docker
 # The packages install.sh installs on a real node (install_libvirt,
 # install_wireguard, base dependencies), plus systemd to run them. With
 # --no-install-recommends, qemu needs its spice modules named (the qxl video
-# card the agent asks for). No resolvconf: a node must not need it for its tunnel.
+# card the agent asks for). udhcpc is for a check of the lab. No resolvconf: a node must not need it for its tunnel.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      systemd systemd-sysv dbus ca-certificates curl wget jq iproute2 iptables \
+      systemd systemd-sysv dbus ca-certificates curl wget jq iproute2 iptables ebtables udhcpc \
       qemu-kvm qemu-system-modules-spice libvirt-daemon-system libvirt-clients bridge-utils virtinst \
       cloud-image-utils genisoimage qemu-utils libguestfs-tools openssh-client \
       openssh-server sysbench wireguard-tools conntrack dnsmasq-base \
