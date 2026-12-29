@@ -27,6 +27,9 @@ public interface IRelayNodeService
     /// 
     Task<bool> AssignCgnatNodeToRelayAsync(Node cgnatNode, Node relayNode, CancellationToken ct = default);
 
+    /// <summary>Brings a node's stored tunnel setup, from an earlier version, up to date.</summary>
+    Task RenewWireGuardConfigAsync(Node cgnatNode);
+
     /// <summary>
     /// Finds an available relay and assigns it to the specified node asynchronously.
     /// </summary>
@@ -337,6 +340,25 @@ public class RelayNodeService : IRelayNodeService
             $"(196 CGNAT nodes per relay, currently: {usedOctets.Count} in use)");
     }
 
+    // What comes through the tunnel straight to a VM (system VMs) takes the node's address, so that
+    // the answer finds its way back. Visitors of an opened port keep the relay's: to a VM the
+    // node's address means the node itself, and "SSH key only" lets that one use the password.
+    private const string MasqueradeTunnelTraffic = "-m conntrack ! --ctstate DNAT -j MASQUERADE";
+
+    public async Task RenewWireGuardConfigAsync(Node cgnatNode)
+    {
+        // The setup is written once, when the node gets its relay. This brings the one rule of
+        // earlier setups up to date; the node rebuilds its tunnel when it sees the difference.
+        const string before = " POSTROUTING -o virbr0 -j MASQUERADE";
+        if (cgnatNode.CgnatInfo?.WireGuardConfig?.Contains(before, StringComparison.Ordinal) != true)
+            return;
+
+        cgnatNode.CgnatInfo.WireGuardConfig = cgnatNode.CgnatInfo.WireGuardConfig
+            .Replace(before, $" POSTROUTING -o virbr0 {MasqueradeTunnelTraffic}", StringComparison.Ordinal);
+        await _dataStore.SaveNodeAsync(cgnatNode);
+        _logger.LogInformation("Renewed the tunnel setup of CGNAT node {NodeId}", cgnatNode.Id);
+    }
+
     private async Task<string> GenerateWireGuardConfigAsync(
         Node cgnatNode,
         Node relayNode,
@@ -391,13 +413,13 @@ PostUp = sysctl -w net.ipv4.conf.all.forwarding=1
 PostUp = iptables -A FORWARD -i %i -o {vmNetworkInterface} -j ACCEPT
 PostUp = iptables -A FORWARD -i {vmNetworkInterface} -o %i -j ACCEPT
 
-# NAT for traffic between tunnel and VM network
-PostUp = iptables -t nat -A POSTROUTING -o {vmNetworkInterface} -j MASQUERADE
+# NAT for traffic between tunnel and VM network, but not for visitors of an opened port
+PostUp = iptables -t nat -A POSTROUTING -o {vmNetworkInterface} {MasqueradeTunnelTraffic}
 
 # Cleanup rules on shutdown (with error suppression)
 PreDown = iptables -D FORWARD -i %i -o {vmNetworkInterface} -j ACCEPT 2>/dev/null || true
 PreDown = iptables -D FORWARD -i {vmNetworkInterface} -o %i -j ACCEPT 2>/dev/null || true
-PreDown = iptables -t nat -D POSTROUTING -o {vmNetworkInterface} -j MASQUERADE 2>/dev/null || true
+PreDown = iptables -t nat -D POSTROUTING -o {vmNetworkInterface} {MasqueradeTunnelTraffic} 2>/dev/null || true
 
 [Peer]
 PublicKey = {relayNode.RelayInfo.WireGuardPublicKey}

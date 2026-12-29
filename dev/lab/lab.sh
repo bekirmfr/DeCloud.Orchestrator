@@ -1020,6 +1020,27 @@ only_keys() { # only_keys <vm id> <node container it runs on>
     docker exec "$2" iptables -t nat -S || true
 }
 
+# A server update meets a node whose tunnel still has the setup of before "SSH key only": the rule that gave
+# every visitor the node's own address. The server renews the setup, the node rebuilds its tunnel by itself.
+visitors_rule() { docker exec "$NODE_B" iptables -t nat -S POSTROUTING | grep -- '-o virbr0 '; }
+tunnel_renewed() { [ "$(visitors_rule)" = '-A POSTROUTING -o virbr0 -m conntrack ! --ctstate DNAT -j MASQUERADE' ]; }
+old_tunnel_is_renewed() {
+    say "SSH keys: a node that still has the tunnel setup of before"
+    docker stop "$ORCH" >/dev/null
+    docker exec "$MONGO" mongosh --quiet decloud_dev --eval '
+        const n = db.nodes.findOne({"CgnatInfo.WireGuardConfig": /ctstate DNAT/});
+        const old = n.CgnatInfo.WireGuardConfig.replaceAll("-m conntrack ! --ctstate DNAT ", "");
+        db.nodes.updateOne({_id: n._id}, {$set: {"CgnatInfo.WireGuardConfig": old}});' >/dev/null || die "the stored setup could not be set back"
+    docker exec "$NODE_B" sh -c 'wg-quick down wg-relay && sed -i "s/-m conntrack ! --ctstate DNAT //" /etc/wireguard/wg-relay.conf \
+        && wg-quick up wg-relay' >/dev/null 2>&1 || die "node B's tunnel could not be set back"
+    [ "$(visitors_rule)" = '-A POSTROUTING -o virbr0 -j MASQUERADE' ] || die "node B does not have the old rule: $(visitors_rule)"
+    docker start "$ORCH" >/dev/null
+    wait_for 300 "node B to have the new rule, and only that" tunnel_renewed
+    wait_for 300 "node B's tunnel to handshake again" handshake "$NODE_B" wg-relay
+    wait_for 300 "the orchestrator to reach node B again" agent_answers "$TIP"
+    wait_for 600 "node B to be ready again" ready lab-node-b
+}
+
 # "SSH key only" holds on every system we offer, on a public node and behind a relay, after a restart and a move.
 recipe_ssh_keys() {
     say "SSH keys: a customer with a key"
@@ -1032,9 +1053,14 @@ recipe_ssh_keys() {
     api POST /api/user/me/ssh-keys "$(jq -n --arg k "$(docker exec "$NAT" cat /tmp/lab-key.pub)" '{name:"lab", publicKey:$k}')" >/dev/null \
         || die "the key was not saved"
 
-    images="$(curl -fsS "$ORCH_URL/api/system/images" | jq -r '.data[].id')"
+    old_tunnel_is_renewed
+
+    images="$(curl -fsS "$ORCH_URL/api/system/images" | jq -r '.data[] | .id + "|" + .byArchitecture.amd64.url')"
     [ -n "$images" ] || die "the orchestrator offers no system"
     for image in $images; do
+        # Nobody gets a VM from an image that is gone, so it says nothing about SSH.
+        curl -fsSIL -m 60 -o /dev/null "${image#*|}" || { say "SSH keys: NOT TESTED, no image to download for $image"; continue; }
+        image="${image%%|*}"
         # The default system on the public node too; every system behind the relay.
         for node in "$B_ID" $([ "$image" != ubuntu-22.04 ] || echo "$A_ID"); do
             c="$NODE_B"; [ "$node" = "$B_ID" ] || c="$NODE_A"

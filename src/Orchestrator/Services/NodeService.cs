@@ -2417,6 +2417,8 @@ public class NodeService : INodeService
 
         try
         {
+            await _relayNodeService.RenewWireGuardConfigAsync(node);
+
             // ========================================
             // STEP 2: Safely Get Relay Node References
             // ========================================
