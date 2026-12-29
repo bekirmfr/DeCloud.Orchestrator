@@ -151,7 +151,8 @@ public record RemovePortRequest(
 public record DirectAccessInfoResponse(
     string DnsName,
     List<PortMappingInfo> PortMappings,
-    bool IsDnsConfigured
+    bool IsDnsConfigured,
+    string? Host = null // where the ports are reached: DnsName, or the node's address without one
 );
 
 public record PortMappingInfo(

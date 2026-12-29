@@ -141,11 +141,11 @@ public class UserController : ControllerBase
     public async Task<ActionResult<ApiResponse<SshKey>>> AddSshKey([FromBody] AddSshKeyRequest request)
     {
         var userId = GetUserId();
-        var key = await _userService.AddSshKeyAsync(userId, request);
+        var (key, error) = await _userService.AddSshKeyAsync(userId, request);
 
         if (key == null)
         {
-            return BadRequest(ApiResponse<SshKey>.Fail("INVALID_KEY", "Invalid SSH key format"));
+            return BadRequest(ApiResponse<SshKey>.Fail("INVALID_KEY", error ?? "Invalid SSH key"));
         }
 
         return Ok(ApiResponse<SshKey>.Ok(key));
