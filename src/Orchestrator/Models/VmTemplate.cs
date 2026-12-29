@@ -374,6 +374,25 @@ public class VmTemplate
             ? Math.Max(0m, TemplatePrice)
             : 0m;
 
+    /// <summary>Why this user can't deploy the template, or null if they can.</summary>
+    public string? WhyNotDeployable(string userId) =>
+        Visibility == TemplateVisibility.Private && AuthorId != userId ? "Template not found."
+        : Status == TemplateStatus.Archived ? "This template is no longer available."
+        // Its author may try out a template before it is approved, nobody else.
+        : Status != TemplateStatus.Published && AuthorId != userId ? "This template is not available for deployment."
+        : null;
+
+    /// <summary>Takes over what a template gathered, when new content replaces the old.</summary>
+    public void KeepHistoryOf(VmTemplate old)
+    {
+        CreatedAt = old.CreatedAt;
+        DeploymentCount = old.DeploymentCount;
+        LastDeployedAt = old.LastDeployedAt;
+        AverageRating = old.AverageRating;
+        TotalReviews = old.TotalReviews;
+        RatingDistribution = old.RatingDistribution;
+    }
+
     // ============================================
     // BANDWIDTH
     // ============================================

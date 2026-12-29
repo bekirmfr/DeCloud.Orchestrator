@@ -98,6 +98,9 @@ export interface VmDetail {
   complianceHold: boolean;
   nodeId?: string | null;
   spec: VmSpec;
+  templateId?: string | null;
+  templateName?: string | null;
+  templateVersion?: string | null;           // as it was when the VM was deployed
   networkConfig?: VmNetworkConfig | null;
   accessInfo?: VmAccessInfo | null;
   services?: VmServiceModel[] | null;

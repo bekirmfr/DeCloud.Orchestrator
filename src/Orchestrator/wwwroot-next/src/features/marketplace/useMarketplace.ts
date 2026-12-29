@@ -79,6 +79,22 @@ export function useCategories(api: Api) {
   });
 }
 
+/** A published version of a template; the server keeps them all, newest first. */
+export interface TemplateVersion {
+  number: number;
+  version: string;             // the name its author gave it
+  publishedAt: string;
+}
+
+export function useTemplateVersions(api: Api, templateId: string | undefined) {
+  return useQuery({
+    queryKey: ["template-versions", templateId],
+    queryFn: () => api<TemplateVersion[]>(`/api/marketplace/templates/${templateId}/versions`),
+    enabled: !!templateId,
+    staleTime: 5 * 60_000,
+  });
+}
+
 // ── Reviews (detail page) ───────────────────────────────────────────────────
 // GET /api/marketplace/reviews/{resourceType}/{resourceId} → MarketplaceReview[]
 

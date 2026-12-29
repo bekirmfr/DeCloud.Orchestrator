@@ -718,6 +718,11 @@ Bandwidth limits enforced at the hypervisor level via libvirt QoS `<bandwidth>` 
 2. Total VMs hosted (lifetime counter, increments on VM assignment)
 3. Successful VM completions (clean terminations)
 
+**Template versions:**
+- Every published version is kept as a fixed copy (`vmTemplateVersions`, numbered 1, 2, 3…); copies are only added, never changed. `DataStore.SaveTemplateAsync` is the one place that adds them
+- A VM uses the version it was deployed from (`TemplateVersionNumber`, `DataStore.GetTemplateOfVmAsync`) for its setup, ports and fee, also after the template changed or was deleted
+- One version name, one content: an author can't publish changed content under a name the template already used
+
 **Review system:**
 - Universal: covers both nodes and templates (1–5 stars, title, comment)
 - Only who really used it can review: the server looks for a VM of theirs on record, also a failed, stopped or deleted one. Authors can't review their own template

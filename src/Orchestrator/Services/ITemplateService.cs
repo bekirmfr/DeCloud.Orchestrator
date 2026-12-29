@@ -14,6 +14,7 @@ public interface ITemplateService
 
     Task<VmTemplate?> GetTemplateByIdAsync(string templateId);
     Task<VmTemplate?> GetTemplateBySlugAsync(string slug);
+    Task<List<TemplateVersionSummary>> GetTemplateVersionsAsync(string templateId);
     Task<List<VmTemplateSummary>> GetTemplatesAsync(TemplateQuery query);
     Task<List<VmTemplateSummary>> GetFeaturedTemplatesAsync(int limit = 10);
     Task<List<TemplateCategory>> GetCategoriesAsync();
@@ -113,7 +114,6 @@ public interface ITemplateService
     // ════════════════════════════════════════════════════════════════════════
 
     Task IncrementDeploymentCountAsync(string templateId);
-    Task UpdateTemplateStatsAsync(string templateId);
     Task UpdateCategoryCountsAsync();
 
     /// <summary>

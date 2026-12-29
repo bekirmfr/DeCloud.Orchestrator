@@ -769,6 +769,10 @@ using (var scope = app.Services.CreateScope())
 
     try
     {
+        // First a copy of what is published, for templates from before versions were kept:
+        // seeding may replace them.
+        await app.Services.GetRequiredService<DataStore>().KeepPublishedTemplatesAsync();
+
         logger.LogInformation("⏳ Auto-seeding marketplace templates...");
 
         // force=false means only create new or update if version is newer

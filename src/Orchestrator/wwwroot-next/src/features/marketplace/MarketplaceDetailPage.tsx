@@ -2,7 +2,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { type CSSProperties } from "react";
 import { useAuth } from "../../auth/AuthProvider";
 import { templateFee, useTemplate } from "../deploy/useDeploy";
-import { useReviews, shortWallet, type MarketplaceReview } from "./useMarketplace";
+import { useReviews, useTemplateVersions, shortWallet, type MarketplaceReview, type TemplateVersion } from "./useMarketplace";
 import { ReviewForm } from "./ReviewForm";
 import { Markdown } from "./Markdown";
 import { VmSpec } from "../vms/VmSpec";
@@ -46,6 +46,23 @@ function ReviewRow({ r }: { r: MarketplaceReview }) {
   );
 }
 
+function Versions({ all }: { all: TemplateVersion[] }) {
+  const line = (v: TemplateVersion) => `${v.version}, published ${new Date(v.publishedAt).toLocaleDateString()}`;
+  const [newest, ...older] = all;
+  if (!newest) return null;
+  return (
+    <div style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
+      Version {line(newest)}
+      {older.length > 0 && (
+        <details>
+          <summary>Older versions ({older.length})</summary>
+          {older.map((v) => <div key={v.number}>{line(v)}</div>)}
+        </details>
+      )}
+    </div>
+  );
+}
+
 export function MarketplaceDetailPage() {
   const { api, session } = useAuth();
   const userId = session.kind === "authenticated" || session.kind === "uncertain" ? session.user.id : undefined;
@@ -57,6 +74,7 @@ export function MarketplaceDetailPage() {
   // Hooks above guards (Rules of Hooks); reviews wait on the template id.
   const { data: template, isLoading, isError } = useTemplate(api, slug ?? "");
   const reviews = useReviews(api, template?.id);
+  const versions = useTemplateVersions(api, template?.id);
 
   if (isLoading) return <p style={{ color: "var(--text-secondary)" }}>Loading template…</p>;
   if (isError || !template) {
@@ -98,6 +116,8 @@ export function MarketplaceDetailPage() {
       {(template.longDescription || template.description) && (
         <Markdown>{template.longDescription || template.description || ""}</Markdown>
       )}
+
+      <Versions all={versions.data ?? []} />
 
       {/* Recommended spec + price */}
       <div className="card" style={{ padding: "var(--space-3)", border: "1px solid var(--border)", borderRadius: "var(--radius-md)", display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
