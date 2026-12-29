@@ -3,7 +3,7 @@ import { useAuth } from "../auth/AuthProvider";
 import { resolveShellView } from "./resolveShellView";
 import { ConnectGate } from "./gates/ConnectGate";
 import { ReauthGate } from "./gates/ReauthGate";
-import { StaleBanner, NetworkBanner } from "./gates/Banners";
+import { StaleBanner, NetworkBanner, SuspendedBanner } from "./gates/Banners";
 
 // The single seam between auth state and what the user sees. Reads the ONE
 // derived status (Phase 1) → resolveShellView → renders connect / reauth / app.
@@ -23,6 +23,7 @@ export function StatusGate({ children }: { children: ReactNode }) {
     <>
       {view.banner === "stale" && <StaleBanner />}
       {view.banner === "wrong-network" && <NetworkBanner />}
+      <SuspendedBanner />
       {/* TODO: provide view.escrowBlocked to fund/escrow actions (context or prop). */}
       {children}
     </>

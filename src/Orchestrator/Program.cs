@@ -476,8 +476,7 @@ builder.Services.AddAuthentication(options =>
             return Task.CompletedTask;
         }
     };
-})
-.AddApiKey();
+});
 
 builder.Services.AddAuthorization();
 

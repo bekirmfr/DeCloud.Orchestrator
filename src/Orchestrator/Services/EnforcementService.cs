@@ -280,6 +280,13 @@ public sealed class EnforcementService : IEnforcementService
                 vmsStopped++;
         }
 
+        // One that is down now but should run would be started again by TenantVmReconciler.
+        foreach (var vm in vms.Where(v => v.Status == VmStatus.Stopped && v.DesiredStatus == VmStatus.Running))
+        {
+            vm.DesiredStatus = VmStatus.Stopped;
+            await _dataStore.SaveVmAsync(vm);
+        }
+
         var nodesSuspended = await SuspendOperatorNodesAsync(wallet, ct);
         var templatesArchived = await _templateService.ArchiveAuthorTemplatesAsync(wallet, ct);
         return (vmsStopped, nodesSuspended, templatesArchived);

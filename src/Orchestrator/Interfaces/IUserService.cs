@@ -6,7 +6,6 @@ namespace Orchestrator.Interfaces
     {
         Task<User?> GetUserByIdAsync(string userId);
         Task<User?> GetUserByWalletAsync(string walletAddress);
-        Task<User?> GetUserByApiKeyAsync(string apiKey);
         Task<User> CreateUserAsync(string walletAddress);
         Task UpdateUserAsync(User user);
         Task<bool> DeleteUserAsync(string userId);
@@ -15,12 +14,6 @@ namespace Orchestrator.Interfaces
         Task<SshKey?> AddSshKeyAsync(string userId, AddSshKeyRequest request);
         Task<bool> RemoveSshKeyAsync(string userId, string keyId);
         Task<List<SshKey>> GetSshKeysAsync(string userId);
-
-        // API Key Management
-        Task<CreateApiKeyResponse?> CreateApiKeyAsync(string userId, CreateApiKeyRequest request);
-        Task<bool> RevokeApiKeyAsync(string userId, string keyId);
-        Task<List<ApiKey>> GetApiKeysAsync(string userId);
-        Task<User?> ValidateApiKeyAsync(string apiKey);
 
         // Authentication
         Task<AuthResponse?> AuthenticateWithWalletAsync(WalletAuthRequest request);

@@ -7,7 +7,6 @@ export interface AuthUser {
   id: string; // == walletAddress (checksum)
   walletAddress: string;
   roles: string[]; // server User.Roles, e.g. ["User"] or ["User","Admin"]
-  email?: string | null;
   username?: string | null;
   displayName?: string | null;
 }

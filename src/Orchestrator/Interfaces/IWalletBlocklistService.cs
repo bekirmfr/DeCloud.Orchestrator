@@ -13,8 +13,8 @@ public interface IWalletBlocklistService
 {
     /// <summary>
     /// One predicate over two boundaries: an internal suspension (User.Status ==
-    /// Suspended) OR a denylist entry from any source. Read at the VM-creation gate
-    /// at action time — never from a JWT claim — so a block takes effect immediately.
+    /// Suspended) OR a denylist entry from any source. Read when a VM is created or
+    /// started, at action time — never from a JWT claim — so a block takes effect immediately.
     /// </summary>
     Task<bool> IsWalletBlockedAsync(string walletAddress, CancellationToken ct = default);
 

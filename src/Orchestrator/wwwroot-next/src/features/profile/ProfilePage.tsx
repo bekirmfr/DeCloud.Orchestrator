@@ -41,13 +41,11 @@ export function ProfilePage() {
 
       <section style={card}>
         <KV k="Status" v={statusLabel(p.status)} />
-        {p.email && <KV k="Email" v={p.email} />}
         <KV k="Roles" v={roles.length ? roles.join(", ") : "User"} />
         <KV k="Joined" v={dt(p.createdAt)} />
         <KV k="Last login" v={dt(p.lastLoginAt)} />
         <KV k="Virtual machines" v={`${p.runningVms ?? 0} running · ${p.totalVms ?? 0} total`} />
         <KV k="SSH keys" v={p.sshKeys?.length ?? 0} />
-        <KV k="API keys" v={p.apiKeys?.length ?? 0} />
       </section>
 
     </div>
