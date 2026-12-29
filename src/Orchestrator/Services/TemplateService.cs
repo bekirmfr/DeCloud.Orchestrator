@@ -22,6 +22,7 @@ public class TemplateService : ITemplateService
     private readonly ITosService _tos;
     private readonly IBaseTenantSource _baseTenantSource;
     private readonly IConstraintEvaluator _constraints;
+    private readonly NoticeService _notices;
     private readonly ILogger<TemplateService> _logger;
 
     // Cloud-init variable pattern: ${VARIABLE_NAME}
@@ -40,6 +41,7 @@ public class TemplateService : ITemplateService
         ITosService tos,
         IBaseTenantSource baseTenantSource,
         IConstraintEvaluator constraints,
+        NoticeService notices,
         ILogger<TemplateService> logger)
     {
         _dataStore = dataStore;
@@ -48,6 +50,7 @@ public class TemplateService : ITemplateService
         _tos = tos;
         _baseTenantSource = baseTenantSource;
         _constraints = constraints;
+        _notices = notices;
         _logger = logger;
     }
 
@@ -524,9 +527,14 @@ public class TemplateService : ITemplateService
         var published = await _dataStore.SaveTemplateAsync(template);
 
         if (published.Status == TemplateStatus.PendingReview)
+        {
             _logger.LogInformation(
                 "Template {TemplateName} ({TemplateId}) by {AuthorId} submitted for review",
                 published.Name, published.Id, published.AuthorId);
+            // One a day for each author, however many they submit.
+            await _notices.AddForAdminsAsync($"template-review:{published.UpdatedAt:yyyy-MM-dd}:{published.AuthorId}",
+                VmMessageLevel.Info, $"The template {published.Name} waits for your review.", "/admin/templates");
+        }
         else
             _logger.LogInformation(
                 "Published template: {TemplateName} ({TemplateId}) by {AuthorId}",
@@ -651,6 +659,7 @@ public class TemplateService : ITemplateService
                 _logger.LogInformation(
                     "Promoted revision {RevisionId} onto template {TemplateId} ({Name}) by {Reviewer}",
                     revisionId, promoted.Id, promoted.Name, reviewerId);
+                await TellApprovedAsync(promoted, "The new version of your");
                 return promoted;
             }
 
@@ -670,8 +679,13 @@ public class TemplateService : ITemplateService
 
         _logger.LogInformation("Approved template {TemplateId} ({Name}) by {Reviewer}",
             saved.Id, saved.Name, reviewerId);
+        await TellApprovedAsync(saved, "Your");
         return saved;
     }
+
+    private Task<bool> TellApprovedAsync(VmTemplate template, string whose) =>
+        _notices.AddAsync(template.AuthorId, $"template-approved:{template.Id}:{template.ReviewedAt!.Value.Ticks}", VmMessageLevel.Info,
+            $"{whose} template {template.Name} was approved and is in the marketplace.", $"/my-templates/{template.Id}");
 
     public async Task<VmTemplate> RejectTemplateAsync(string templateId, string reviewerId, string reason)
     {
@@ -696,6 +710,8 @@ public class TemplateService : ITemplateService
 
         _logger.LogInformation("Rejected template {TemplateId} ({Name}) by {Reviewer}: {Reason}",
             saved.Id, saved.Name, reviewerId, reason);
+        await _notices.AddAsync(saved.AuthorId, $"template-rejected:{saved.Id}:{saved.ReviewedAt!.Value.Ticks}", VmMessageLevel.Warning,
+            $"Your template {saved.Name} was not approved: {reason}", $"/my-templates/{saved.Id}");
         return saved;
     }
 

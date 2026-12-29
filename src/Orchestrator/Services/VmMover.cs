@@ -95,6 +95,8 @@ public sealed class VmMover : BackgroundService
     /// <summary>When a VM that has to leave its node last fitted nowhere. Only for the loop.</summary>
     private readonly Dictionary<string, DateTime> _fittedNowhereAt = new();
 
+    private readonly NoticeService _notices;
+
     private const int BlocksPerQuestion = 250; // about 15 KB, and as much for the answer
 
     /// <summary>For a whole count, as others wait for it. The next count goes on where it stopped.</summary>
@@ -104,7 +106,7 @@ public sealed class VmMover : BackgroundService
         DataStore dataStore, IVmSchedulingService scheduling, IVmService vms, IVmLifecycleManager lifecycle,
         IVmNotificationService notifications, VmRebuilder rebuilder, CreditLimit creditLimit,
         ISchedulingConfigService config, IConstraintEvaluator constraints, IHttpClientFactory http,
-        IOptions<MoveOptions> options, ILogger<VmMover> logger)
+        IOptions<MoveOptions> options, NoticeService notices, ILogger<VmMover> logger)
     {
         _dataStore = dataStore;
         _scheduling = scheduling;
@@ -117,6 +119,7 @@ public sealed class VmMover : BackgroundService
         _constraints = constraints;
         _http = http.CreateClient();
         _options = options.Value;
+        _notices = notices;
         _logger = logger;
     }
 
@@ -437,6 +440,9 @@ public sealed class VmMover : BackgroundService
             _fittedNowhereAt[vmId] = DateTime.UtcNow;
             var message = $"This VM's node no longer keeps to its rules ({vm.NonComplianceReason}), and it can't be moved yet: {ex.Message}";
             if (vm.StatusMessage != message) await SaveAsync(vm, message, VmMessageLevel.Warning);
+            await TellAsync(vm, $"vm-breaks-rules:{vm.NonCompliantSince?.Ticks}", VmMessageLevel.Warning,
+                $"The node of your VM {vm.Name} no longer keeps to the VM's rules ({vm.NonComplianceReason}), " +
+                "and no other node can take it now. It is moved as soon as one can.");
         }
     }
 
@@ -463,6 +469,9 @@ public sealed class VmMover : BackgroundService
             vm.LogMessage($"The node this VM runs on has new terms. Accept them or migrate the VM by {due:d MMM yyyy HH:mm} UTC. " +
                           "After that it is moved to another node.", VmMessageLevel.Warning, "move");
             await SaveAsync(vm);
+            await TellAsync(vm, $"node-terms:{due.Ticks}", VmMessageLevel.Warning,
+                $"The node of your VM {vm.Name} has new terms. Accept them or migrate the VM by {due:d MMM yyyy HH:mm} UTC. " +
+                "After that it is moved to another node.");
             _logger.LogInformation("VM {VmId}: node {NodeId} has terms that its owner hasn't accepted; it is moved from {Due:u}", vmId, vm.NodeId, due);
             return;
         }
@@ -479,6 +488,9 @@ public sealed class VmMover : BackgroundService
             if (vm.Messages.Any(m => m.Text == message)) return;
             vm.LogMessage(message, VmMessageLevel.Warning, "move");
             await SaveAsync(vm);
+            await TellAsync(vm, $"node-terms-over:{due.Ticks}", VmMessageLevel.Warning,
+                $"The time to accept the new terms for your VM {vm.Name} is over. It keeps running until it can be moved to " +
+                "a node that costs you no more.");
         }
     }
 
@@ -551,7 +563,11 @@ public sealed class VmMover : BackgroundService
                 if (move.WaitForOwner && !await MustLeaveAsync(vm))
                 {
                     if (move.Step != VmMoveStep.Ready)
+                    {
                         await StepAsync(vm, VmMoveStep.Ready, "The new node has a copy. The VM moves when you switch it over.");
+                        await TellAsync(vm, $"vm-move-ready:{move.StartedAt.Ticks}", VmMessageLevel.Warning,
+                            $"Your VM {vm.Name} is ready to move to node {move.TargetNodeName}. Switch it over when a short break suits you.");
+                    }
                     return;
                 }
                 if (await _vms.PerformVmActionAsync(vm.Id, VmAction.Stop, forMove: true))
@@ -694,6 +710,7 @@ public sealed class VmMover : BackgroundService
     private async Task EndAsync(VirtualMachine vm, string message, VmMessageLevel level)
     {
         _seen.Remove(vm.Id);
+        var stays = vm.Move!.StaysOnNode;
         vm.Move = null;
         // The VM may have been off for a move that failed. That isn't done to it again and again.
         if (vm.MoveForTermsAt <= DateTime.UtcNow) vm.MoveForTermsAt = DateTime.UtcNow + _options.TermsGrace;
@@ -701,7 +718,15 @@ public sealed class VmMover : BackgroundService
             vm.LazysyncStatus = vm.Spec.ReplicationFactor > 0 ? LazysyncStatus.Replicating : LazysyncStatus.Pending;
         await SaveAsync(vm, message, level);
         _logger.LogInformation("VM {VmId}: move ended: {Message}", vm.Id, message);
+        // Once a day, because a move that nobody asked for is tried again.
+        if (level == VmMessageLevel.Error)
+            await TellAsync(vm, $"vm-move-failed:{DateTime.UtcNow:yyyy-MM-dd}", VmMessageLevel.Warning,
+                $"Your VM {vm.Name} could not be {(stays ? "changed" : "moved")}. {message}");
     }
+
+    /// <summary>What the owner should know even if they don't look at the VM's page.</summary>
+    private Task<bool> TellAsync(VirtualMachine vm, string occasion, VmMessageLevel level, string text) =>
+        _notices.AddAsync(vm.OwnerId, $"{vm.Id}:{occasion}", level, text, $"/vms/{vm.Id}");
 
     private async Task SaveAsync(VirtualMachine vm, string? message = null, VmMessageLevel level = VmMessageLevel.Info)
     {

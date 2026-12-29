@@ -202,9 +202,16 @@ builder.Services.AddSingleton<IVmNotificationService, VmNotificationService>();
 builder.Services.AddSingleton(sp => new NoticeService(
     sp.GetService<IMongoDatabase>(),
     sp.GetRequiredService<DataStore>(),
+    sp.GetServices<INoticeChannel>(),
     sp.GetRequiredService<IHubContext<OrchestratorHub>>(),
     sp.GetRequiredService<ILogger<NoticeService>>()));
 builder.Services.AddSingleton<OutageNotices>();
+if (builder.Configuration.GetValue<bool>("Notices:LogChannel"))
+    builder.Services.AddSingleton<INoticeChannel, LogNoticeChannel>();
+builder.Services.AddHostedService(sp => new NoticeSender(
+    sp.GetService<IMongoDatabase>(),
+    sp.GetServices<INoticeChannel>(),
+    sp.GetRequiredService<ILogger<NoticeSender>>()));
 
 // UserService needs IWebHostEnvironment for dev mode signature validation
 builder.Services.AddSingleton<IUserService, UserService>();

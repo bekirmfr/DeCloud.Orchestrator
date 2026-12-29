@@ -141,7 +141,8 @@ public sealed class EnforcementService : IEnforcementService
         if (user == null)
             return EnforcementResult.Fail("USER_NOT_FOUND", "No such wallet.");
 
-        if (user.Status == UserStatus.Suspended)
+        var wasSuspended = user.Status == UserStatus.Suspended;
+        if (wasSuspended)
         {
             user.Status = UserStatus.Active;
             await _userService.UpdateUserAsync(user);
@@ -150,7 +151,8 @@ public sealed class EnforcementService : IEnforcementService
         // Resume the operator's nodes only if the wallet is no longer blocked by any
         // other source (a standing sanctions/denylist block must keep them suspended).
         var nodesResumed = 0;
-        if (!await _blocklist.IsWalletBlockedAsync(wallet, ct))
+        var isFree = !await _blocklist.IsWalletBlockedAsync(wallet, ct);
+        if (isFree)
             nodesResumed = await ResumeOperatorNodesAsync(wallet, ct);
 
         await _blocklist.RecordActionAsync(new EnforcementAction
@@ -161,6 +163,7 @@ public sealed class EnforcementService : IEnforcementService
             ActorWallet = actor,
             Metadata = new() { ["nodesResumed"] = nodesResumed.ToString() }
         }, ct);
+        if (wasSuspended && isFree) await TellActiveAgainAsync(wallet, nodesResumed);
         return EnforcementResult.Ok(0);
     }
 
@@ -190,6 +193,7 @@ public sealed class EnforcementService : IEnforcementService
 
     public async Task<EnforcementResult> ResumeVmAsync(string vmId, string reason, string actor, CancellationToken ct = default)
     {
+        var wasHeld = (await _dataStore.GetVmAsync(vmId))?.ComplianceHold;
         var hold = await _vmService.SetVmComplianceHoldAsync(vmId, false, null);
         if (!hold.Success)
             return EnforcementResult.Fail(hold.Error ?? "HOLD_FAILED",
@@ -203,6 +207,10 @@ public sealed class EnforcementService : IEnforcementService
             ActorWallet = actor,
             Metadata = new() { ["vmId"] = vmId }
         }, ct);
+
+        if (wasHeld == true && await _dataStore.GetVmAsync(vmId) is { } vm)
+            await _notices.AddAsync(vm.OwnerId, $"vm-released:{vmId}:{DateTime.UtcNow.Ticks}", VmMessageLevel.Info,
+                $"Your VM {vm.Name} is no longer suspended. You can start it again.", $"/vms/{vmId}");
         return EnforcementResult.Ok(0);
     }
 
@@ -375,6 +383,11 @@ public sealed class EnforcementService : IEnforcementService
             "Your account is suspended. Your VMs are stopped, and their disks are kept." +
             (nodes > 0 ? " Your nodes get no new VMs." : ""), "/profile");
 
+    private Task<bool> TellActiveAgainAsync(string wallet, int nodes) =>
+        _notices.AddAsync(wallet, $"active-again:{DateTime.UtcNow.Ticks}", VmMessageLevel.Info,
+            "Your account is active again. Your VMs are still off: start those you need." +
+            (nodes > 0 ? " Log in again on your nodes, so that they get new VMs." : ""), "/vms");
+
     public async Task<bool> UnblockAsync(string walletAddress, BlockSource source, string reason, string actor, CancellationToken ct = default)
     {
         var removed = await _blocklist.RemoveBlockAsync(walletAddress, source, actor, reason, ct);
@@ -388,6 +401,7 @@ public sealed class EnforcementService : IEnforcementService
             _logger.LogInformation(
                 "Unblocked {Wallet} ({Source}); resumed {NodeCount} node(s)",
                 walletAddress, source, nodesResumed);
+            await TellActiveAgainAsync(wallet, nodesResumed);
         }
         return removed;
     }

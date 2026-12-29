@@ -287,7 +287,7 @@ public sealed class Tenant
     }
 
     /// <summary>As an author: publish a template, approved by the stack's administrator; returns its id.</summary>
-    public async Task<string> PublishTemplateAsync(decimal price, int? tcpPort = null, object? acceptedTerms = null)
+    public async Task<string> PublishTemplateAsync(decimal price, int? tcpPort = null, object? acceptedTerms = null, bool approve = true)
     {
         using var api = Api();
         var spec = new { virtualCpuCores = 1, memoryBytes = 1L << 30, diskBytes = 10L << 30, acceptedTerms };
@@ -310,7 +310,7 @@ public sealed class Tenant
 
         await ReadAsync(await api.PatchAsync($"/api/marketplace/templates/{templateId}/publish", null), "submit template");
 
-        await ApproveTemplateAsync(_stack, templateId);
+        if (approve) await ApproveTemplateAsync(_stack, templateId);
         return templateId;
     }
 

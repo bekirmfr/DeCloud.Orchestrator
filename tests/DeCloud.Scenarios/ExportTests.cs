@@ -90,6 +90,7 @@ public sealed class ExportTests(Stack stack)
         Assert.Equal(HttpStatusCode.Forbidden, (await browser.GetAsync(link)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await api.PostAsync(export, null)).StatusCode);
         await Tenant.ReadAsync(await adminApi.PostAsJsonAsync("/api/admin/compliance/resume-vm", new { vmId, reason = "export test" }), "release");
+        Assert.Single(await owner.NoticesAboutAsync("is no longer suspended"));
 
         // The image goes with the VM.
         await owner.DeleteVmAsync(vmId);

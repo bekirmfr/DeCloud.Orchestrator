@@ -186,6 +186,8 @@ services:
       Move__CountInterval: "00:00:01"
       Move__CopyPatience: "00:01:00"
       Move__RetryInterval: "00:00:01"
+      # Notices are also written to the log, as if by email (production: no channel yet)
+      Notices__LogChannel: "true"
       # In which country this stack's addresses are (production: DB-IP's list, monthly)
       LocationCheck__ListUrl: file:///run/decloud/countries.csv
       # Web addresses for VMs, without DNS. For names under .localhost Caddy makes

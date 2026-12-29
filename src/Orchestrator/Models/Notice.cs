@@ -19,6 +19,12 @@ public class Notice
     /// <summary>A node of the wallet that was offline then. Cleared once the owner is told that it is back.</summary>
     [BsonIgnoreIfNull]
     public string? OfflineNodeId { get; set; }
+
+    /// <summary>The channels (<see cref="Services.INoticeChannel"/>) that still have to send it, and when they are tried next.</summary>
+    [BsonIgnoreIfNull]
+    public List<string>? SendTo { get; set; }
+    [BsonIgnoreIfNull]
+    public DateTime? SendAt { get; set; }
 }
 
 /// <summary>The newest notices, newest first, and how many of them are not read yet.</summary>
