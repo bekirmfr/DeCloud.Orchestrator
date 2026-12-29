@@ -17,7 +17,7 @@ namespace Orchestrator.Controllers;
 [Route("api/vms/{vmId}/migration")]
 [Authorize]
 public class VmMigrationController(
-    DataStore dataStore, VmMover mover, IConstraintEvaluator constraints) : ControllerBase
+    DataStore dataStore, VmMover mover, VmPartners partners, IConstraintEvaluator constraints) : ControllerBase
 {
     /// <summary>
     /// The nodes that the VM could move to with this size and these rules, the best first, and
@@ -37,6 +37,7 @@ public class VmMigrationController(
         var rules = await mover.RulesAsync(vm, request.Constraints);
         var own = await mover.OwnNodeAsync(vm, rules, size, ct);
         var targets = await mover.TargetsAsync(vm, rules, size, ct);
+        var together = await partners.OfAsync(vm);
         return Ok(ApiResponse<MigrationOptionsResponse>.Ok(new MigrationOptionsResponse(
             targets.Count,
             VmsController.CountRejections(targets.Select(t => t.RejectionReason)),
@@ -46,9 +47,10 @@ public class VmMigrationController(
             await mover.RulesAsync(vm, []),
             targets.Append(own).Select(t => t?.TermsToAccept).OfType<NodeTerms>().ToList())));
 
-        static MigrationOption Option(MoveTarget t) => new(
+        MigrationOption Option(MoveTarget t) => new(
             t.Node.Id, t.Node.Name, t.Node.Locality?.Country, t.Node.Locality?.CountryConfirmed == true, t.Node.Locality?.Region,
-            t.HourlyRate, t.Node.UptimePercentage, t.Node.NetworkSpeed);
+            t.HourlyRate, t.Node.UptimePercentage, t.Node.NetworkSpeed,
+            together.Where(p => !p.Allows(t.Node)).Select(p => $"{p.Rule} ({p.Solution})").ToList());
     }
 
     [HttpPost]
@@ -130,7 +132,8 @@ public class VmMigrationController(
         List<NodeTerms> TermsToAccept);
 
     /// <param name="NetworkBitsPerSecond">What the network card can do, not a measurement.</param>
+    /// <param name="Breaks">Rules of the VM's solutions that would not hold with the VM there.</param>
     public record MigrationOption(
         string NodeId, string Name, string? Country, bool CountryConfirmed, string? Region,
-        decimal HourlyRate, double UptimePercentage, NetworkSpeed? NetworkSpeed);
+        decimal HourlyRate, double UptimePercentage, NetworkSpeed? NetworkSpeed, List<string> Breaks);
 }

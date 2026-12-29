@@ -55,10 +55,22 @@ public class VmChange
 
     /// <summary>The placement rules from then on. Null: as they are.</summary>
     public List<Constraint>? Constraints { get; set; }
+
+    public bool IsMetBy(VmSpec spec) =>
+        (VirtualCpuCores ?? spec.VirtualCpuCores) == spec.VirtualCpuCores &&
+        (MemoryBytes ?? spec.MemoryBytes) == spec.MemoryBytes &&
+        (DiskBytes ?? spec.DiskBytes) == spec.DiskBytes &&
+        (Constraints == null || JsonSerializer.Serialize(Constraints) == JsonSerializer.Serialize(spec.Constraints ?? []));
 }
 
 public class NewVm
 {
+    /// <summary>
+    /// The id that the VM gets, written down before it is made. If the Orchestrator stops right
+    /// then, the solution still finds its VM and doesn't make a second one.
+    /// </summary>
+    public string? VmId { get; set; }
+
     /// <summary>Null for a plain VM.</summary>
     public string? TemplateId { get; set; }
 

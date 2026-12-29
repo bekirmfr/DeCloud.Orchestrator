@@ -24,20 +24,21 @@ public sealed class CreditLimit(DataStore dataStore, IBalanceService balance, IO
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _owners = new();
 
     /// <summary>
-    /// Runs <paramref name="start"/> if the owner's credit allows <paramref name="vm"/> at
-    /// <paramref name="hourlyRate"/>. One at a time per owner, so <paramref name="start"/> must
-    /// store the VM as one that runs: then the next one counts it.
+    /// Runs <paramref name="start"/> if the owner's credit allows all of <paramref name="starting"/>
+    /// at once. One at a time per owner, so <paramref name="start"/> must store the VMs as ones
+    /// that run: then the next one counts them.
     /// Throws if the credit can't be read; then nothing was started.
     /// </summary>
     /// <returns>Null, or the reason why it was not started.</returns>
     public async Task<string?> StartAsync(
-        VirtualMachine vm, decimal hourlyRate, Func<Task> start, CancellationToken ct = default)
+        string ownerId, IReadOnlyList<(VirtualMachine Vm, decimal HourlyRate)> starting, Func<Task> start,
+        CancellationToken ct = default)
     {
-        var owner = _owners.GetOrAdd(vm.OwnerId!, _ => new SemaphoreSlim(1));
+        var owner = _owners.GetOrAdd(ownerId, _ => new SemaphoreSlim(1));
         await owner.WaitAsync(ct);
         try
         {
-            if (await RefusalAsync(vm.OwnerId!, [(vm, hourlyRate)]) is { } refusal) return refusal;
+            if (await RefusalAsync(ownerId, starting) is { } refusal) return refusal;
             await start();
             return null;
         }
@@ -48,9 +49,10 @@ public sealed class CreditLimit(DataStore dataStore, IBalanceService balance, IO
     }
 
     /// <summary>Why the owner's credit doesn't allow all of these at once, or null if it does.</summary>
-    /// <param name="starting">New VMs, and running ones that will cost something else.</param>
+    /// <param name="starting">New VMs, and running ones that will cost more. Without any, all is allowed.</param>
     public async Task<string?> RefusalAsync(string ownerId, IReadOnlyList<(VirtualMachine Vm, decimal HourlyRate)> starting)
     {
+        if (starting.Count == 0) return null;
         var ids = starting.Select(s => s.Vm.Id).ToHashSet();
 
         // All that run or are about to. One that is shutting down soon costs nothing.

@@ -23,7 +23,7 @@ public sealed class SolutionRefusedException(string code, string message) : Exce
 /// </summary>
 public sealed class SolutionService(
     DataStore dataStore, IVmService vms, VmMover mover, VmRebuilder rebuilder, IVmSchedulingService scheduling,
-    IConstraintEvaluator constraints, CreditLimit creditLimit)
+    IConstraintEvaluator constraints, CreditLimit creditLimit, ILogger<SolutionService> logger)
 {
     private const int MostSolutions = 100;
     private const int MostParts = 50;
@@ -56,10 +56,10 @@ public sealed class SolutionService(
         solution.Parts = design.Parts;
         solution.Rules = design.Rules;
         return await dataStore.ReplaceSolutionAsync(solution) ? solution : throw Changed();
-
-        static SolutionRefusedException Changed() =>
-            new("CHANGED_MEANWHILE", "This solution was changed somewhere else meanwhile. Load it again.");
     }
+
+    private static SolutionRefusedException Changed() =>
+        new("CHANGED_MEANWHILE", "This solution was changed somewhere else meanwhile. Load it again.");
 
     /// <summary>
     /// Whether the design makes sense by itself. That something doesn't fit is no reason to refuse
@@ -113,6 +113,7 @@ public sealed class SolutionService(
         var wanted = part.New!;
         part.VmId = null;
         part.Change = null;
+        if (wanted.VmId is { Length: > 60 }) wanted.VmId = null;
         if (wanted.Spec == null) throw Invalid($"{part.Name}: its size is missing.");
         ValidateRules(part.Name, wanted.Spec.Constraints);
         if (string.IsNullOrEmpty(wanted.TemplateId)) wanted.TemplateVersion = null;
@@ -146,7 +147,13 @@ public sealed class SolutionService(
     // ── What would happen ────────────────────────────────────────────────────
 
     /// <summary>What is to be done for one VM, before it is known where.</summary>
-    private sealed record Step(SolutionPart Part, VirtualMachine Vm, VmSize? Size, bool NewRules, PlacementPart Placement);
+    private sealed record Step(
+        SolutionPart Part, VirtualMachine Vm, VmSize? Size, List<Constraint> Rules, bool NewRules, PlacementPart Placement);
+
+    /// <param name="Starting">New VMs, and running ones that will cost more.</param>
+    private sealed record Plan(
+        SolutionCheck Check, List<(Step Step, Node Node, PartCheck Part)> ToDo,
+        List<(VirtualMachine Vm, decimal HourlyRate)> Starting);
 
     /// <summary>
     /// The dry run: where each VM would go now, what it would cost, and what stands in the way.
@@ -154,18 +161,37 @@ public sealed class SolutionService(
     /// </summary>
     public async Task<SolutionCheck> CheckAsync(string ownerId, SolutionDesign design, CancellationToken ct)
     {
+        await FindMadeAsync(ownerId, design.Parts);
+        return (await PlanAsync(ownerId, design.Parts, design.Rules, null, ct)).Check;
+    }
+
+    /// <summary>For VMs that were made while the Orchestrator stopped before the solution was saved.</summary>
+    private async Task FindMadeAsync(string ownerId, List<SolutionPart> parts)
+    {
+        foreach (var part in parts)
+            if (part.New?.VmId is { } made && await FindVmAsync(ownerId, made) != null)
+                (part.VmId, part.New) = (made, null);
+    }
+
+    /// <param name="nodes">By the VM's name, the only node that it may get. Null: any.</param>
+    private async Task<Plan> PlanAsync(
+        string ownerId, List<SolutionPart> wanted, List<SolutionRule> rules, IReadOnlyDictionary<string, string>? nodes, CancellationToken ct)
+    {
         var steps = new List<Step>();
         var problems = new Dictionary<string, List<string>>();
-        foreach (var part in design.Parts)
+        foreach (var part in wanted)
             try { steps.Add(part.New != null ? await NewStepAsync(ownerId, part) : await ExistingStepAsync(ownerId, part)); }
             catch (MoveRefusedException ex) { problems[part.Name] = [ex.Message]; }
 
-        var placement = await scheduling.PlaceTogetherAsync(steps.Select(s => s.Placement).ToList(), design.Rules, ct);
+        var placement = await scheduling.PlaceTogetherAsync(
+            steps.Select(s => nodes == null ? s.Placement : s.Placement with { OnlyNodeId = nodes.GetValueOrDefault(s.Part.Name, "") }).ToList(),
+            rules, ct);
         foreach (var (name, reasons) in placement.Problems) problems[name] = reasons;
 
         var parts = new List<PartCheck>();
+        var toDo = new List<(Step, Node, PartCheck)>();
         var starting = new List<(VirtualMachine Vm, decimal HourlyRate)>();
-        foreach (var part in design.Parts)
+        foreach (var part in wanted)
         {
             var step = steps.Find(s => s.Part == part);
             var node = placement.Nodes.GetValueOrDefault(part.Name);
@@ -182,19 +208,21 @@ public sealed class SolutionService(
                 // What costs no more than now is always allowed.
                 if (isNew || changes && rate > step.Vm.BillingInfo.HourlyRateCrypto) starting.Add((step.Vm, rate.Value));
             }
-            parts.Add(new PartCheck(
+            var check = new PartCheck(
                 part.Name, ActionFor(step, node), node?.Id, node?.Name, node?.Locality?.Country, rate, fee,
                 problems.GetValueOrDefault(part.Name, []).GroupBy(r => r).OrderByDescending(g => g.Count()).Take(5)
-                    .Select(g => new PartProblem(g.Key, g.Count())).ToList()));
+                    .Select(g => new PartProblem(g.Key, g.Count())).ToList());
+            parts.Add(check);
+            if (check.Action != PartAction.None) toDo.Add((step!, node!, check));
         }
 
         var fits = placement.Fits && problems.Count == 0;
-        return new SolutionCheck(
+        return new Plan(new SolutionCheck(
             fits, placement.GaveUp, parts,
             fits ? parts.Sum(p => p.HourlyRate ?? 0m) : null,
             fits ? parts.Sum(p => p.TemplateFee) : null,
-            fits && starting.Count > 0 ? await creditLimit.RefusalAsync(ownerId, starting) : null,
-            placement.TermsToAccept.ToList());
+            fits ? await creditLimit.RefusalAsync(ownerId, starting) : null,
+            placement.TermsToAccept.ToList()), toDo, starting);
     }
 
     private static PartAction ActionFor(Step? step, Node? node) =>
@@ -207,15 +235,10 @@ public sealed class SolutionService(
 
     private async Task<Step> NewStepAsync(string ownerId, SolutionPart part)
     {
-        var (request, template, version, refusal) = await vms.PrepareAsync(ownerId, part.New!.ToRequest(part.Name));
-        if (refusal != null) throw new MoveRefusedException(refusal.Error!, refusal.Message);
-        // Not stored: only what the price and the credit are worked out from.
-        var vm = new VirtualMachine
-        {
-            Id = Guid.NewGuid().ToString(), Name = part.Name, OwnerId = ownerId, Spec = request.Spec,
-            TemplateId = template?.Id, TemplateVersionNumber = version,
-        };
-        return new Step(part, vm, null, false, new PlacementPart(part.Name, request.Spec));
+        var (vm, refusal) = await vms.DraftAsync(ownerId, part.New!.ToRequest(part.Name));
+        return vm == null
+            ? throw new MoveRefusedException(refusal!.Error ?? "INVALID", refusal.Message)
+            : new Step(part, vm, null, [], false, new PlacementPart(part.Name, vm.Spec));
     }
 
     private async Task<Step> ExistingStepAsync(string ownerId, SolutionPart part)
@@ -231,8 +254,116 @@ public sealed class SolutionService(
         var own = now.Constraints ?? [];
         var rules = part.Change?.Constraints is { } wanted ? await mover.RulesAsync(vm, wanted) : own;
         var newRules = JsonSerializer.Serialize(rules) != JsonSerializer.Serialize(own);
-        return new Step(part, vm, size, newRules,
+        return new Step(part, vm, size, rules, newRules,
             await mover.AsPartAsync(part.Name, vm, rules, size, changes: size != null || newRules));
+    }
+
+    // ── Doing it ─────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Does what is still to be done: creates VMs, changes them, moves them. Nothing starts unless
+    /// all of it fits, on the nodes and for no more than its owner was shown. If something fails
+    /// after that, the rest goes on, and what is left can be applied again.
+    /// </summary>
+    /// <returns>Null if the owner has no such solution.</returns>
+    public async Task<SolutionApplied?> ApplyAsync(string ownerId, string id, SolutionApply asked, CancellationToken ct)
+    {
+        if (await dataStore.GetSolutionAsync(id, ownerId) is not { } solution) return null;
+        if (await vms.WhyNotAllowedAsync(ownerId) is { } notAllowed)
+            throw new SolutionRefusedException(notAllowed.Error!, notAllowed.Message);
+
+        var results = new Dictionary<string, PartResult>();
+        var created = new List<(Step Step, Node Node)>();
+        // From here on it goes through even if the browser is closed.
+        await mover.AloneAsync(async () =>
+        {
+            if (solution.Revision != asked.Revision) throw Changed();
+            await FindMadeAsync(ownerId, solution.Parts);
+            var plan = await PlanAsync(ownerId, solution.Parts, solution.Rules, asked.Nodes ?? [], ct);
+            if (!plan.Check.Fits || plan.Check.HourlyRate > asked.HourlyRate || plan.Check.TemplateFees > asked.TemplateFees)
+                throw new SolutionRefusedException("PLAN_CHANGED", "This isn't possible any more as it was shown to you. Nothing was started. Check it again.");
+            if (plan.ToDo.Count == 0) return;
+
+            var refusal = await creditLimit.StartAsync(ownerId, plan.Starting, () => BeginAsync(solution, plan, results, created), ct);
+            if (refusal != null) throw new SolutionRefusedException("INSUFFICIENT_BALANCE", refusal);
+        }, ct);
+
+        // One after the other: each only takes the time to hand it to its node.
+        foreach (var (step, node) in created)
+            try
+            {
+                results[step.Part.Name] = new PartResult(step.Part.Name, PartAction.Create, step.Vm.Id, await vms.SetUpAsync(step.Vm, node), null);
+                if (step.Vm.TemplateId != null) await dataStore.IncrementTemplateDeploymentCountAsync(step.Vm.TemplateId);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Solution {SolutionId}: VM {VmId} could not be set up", id, step.Vm.Id);
+                results[step.Part.Name] = new PartResult(step.Part.Name, PartAction.Create, step.Vm.Id, null, "The VM could not be prepared. Delete it and try again.");
+            }
+        solution = await dataStore.GetSolutionAsync(id, ownerId) ?? solution; // a change of rules is done by now
+        return new SolutionApplied(solution, solution.Parts.Where(p => results.ContainsKey(p.Name)).Select(p => results[p.Name]).ToList());
+    }
+
+    /// <summary>Holds the room for all, then writes down everything that starts, so that the room and the credit stay taken.</summary>
+    private async Task BeginAsync(
+        Solution solution, Plan plan, Dictionary<string, PartResult> results, List<(Step Step, Node Node)> created)
+    {
+        var held = new List<(VmSpec Spec, string NodeId)>();
+        try
+        {
+            foreach (var (step, node, _) in plan.ToDo)
+            {
+                var needs = node.Id == step.Placement.Home?.Id ? step.Placement.Growth : step.Placement.Spec;
+                if (needs == null) continue;
+                var (reserved, rejection) = await scheduling.ReserveNodeForVmAsync(needs, node.Id);
+                if (reserved == null)
+                    throw new SolutionRefusedException("PLAN_CHANGED", $"{step.Part.Name}: {rejection} Nothing was started. Check it again.");
+                held.Add((needs, node.Id));
+            }
+
+            foreach (var (step, _, _) in plan.ToDo)
+            {
+                if (step.Part.New != null) step.Part.New.VmId = step.Vm.Id;
+                // With the rules of its template, as the VM will have them: so that it shows when it is done.
+                else if (step.Part.Change?.Constraints != null) step.Part.Change.Constraints = step.Rules;
+            }
+            if (!await dataStore.ReplaceSolutionAsync(solution)) throw Changed();
+        }
+        catch
+        {
+            foreach (var (spec, nodeId) in held) await scheduling.ReleaseNodeAsync(spec, nodeId);
+            throw;
+        }
+
+        // New VMs first: they are only written down here, so all of them count from now on.
+        foreach (var (step, node, part) in plan.ToDo.Where(t => t.Part.Action == PartAction.Create))
+            await TryAsync(part, async () =>
+            {
+                await vms.AssignToNodeAsync(step.Vm, node);
+                await dataStore.SaveVmAsync(step.Vm);
+                created.Add((step, node));
+                (step.Part.VmId, step.Part.New) = (step.Vm.Id, null);
+            });
+        if (created.Count > 0 && !await dataStore.ReplaceSolutionAsync(solution))
+            logger.LogWarning("Solution {SolutionId} was changed while it was applied; it finds its new VMs the next time", solution.Id);
+
+        foreach (var (step, node, part) in plan.ToDo.Where(t => t.Part.Action != PartAction.Create))
+            await TryAsync(part, async () =>
+            {
+                await mover.BeginHeldAsync(step.Vm, node, part.HourlyRate ?? 0m, step.Rules, step.Size, waitForOwner: false);
+                results[part.Name] = new PartResult(part.Name, part.Action, step.Vm.Id, null, null);
+            });
+
+        async Task TryAsync(PartCheck part, Func<Task> action)
+        {
+            try { await action(); }
+            catch (Exception ex)
+            {
+                // Its room is free again with the node's next heartbeat, which counts only what was written down.
+                logger.LogError(ex, "Solution {SolutionId}: {Action} of {Part} failed", solution.Id, part.Action, part.Name);
+                results[part.Name] = new PartResult(part.Name, part.Action, null, null, "This didn't work. Apply the solution again to do the rest.");
+            }
+        }
     }
 
     // ── What is ──────────────────────────────────────────────────────────────
@@ -308,6 +439,17 @@ public sealed record PartCheck(
 public sealed record SolutionCheck(
     bool Fits, bool GaveUp, List<PartCheck> Parts, decimal? HourlyRate, decimal? TemplateFees,
     string? CreditRefusal, List<NodeTerms> TermsToAccept);
+
+/// <summary>What its owner was shown by the dry run and agreed to.</summary>
+/// <param name="Nodes">By the VM's name.</param>
+/// <param name="HourlyRate">Of all VMs. It may cost less by now, but not more.</param>
+public sealed record SolutionApply(int Revision, Dictionary<string, string>? Nodes, decimal HourlyRate, decimal TemplateFees);
+
+/// <param name="Results">Of each VM that something was done for.</param>
+public sealed record SolutionApplied(Solution Solution, List<PartResult> Results);
+
+/// <param name="Password">Of a new VM. It is kept nowhere, so it can only be shown now.</param>
+public sealed record PartResult(string Name, PartAction Action, string? VmId, string? Password, string? Problem);
 
 /// <param name="Status">Null if the VM is still to be made.</param>
 public sealed record PartHealth(

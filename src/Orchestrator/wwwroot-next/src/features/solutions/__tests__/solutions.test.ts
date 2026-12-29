@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import { agreedTo, besideDesign, describeAction, describeProblem, withoutPart, type PartCheck, type Solution, type SolutionCheck } from "../solutions";
+
+const spec = { virtualCpuCores: 1, memoryBytes: 1, diskBytes: 1 };
+const part = (over: Partial<PartCheck>): PartCheck => ({ name: "db", action: "none", templateFee: 0, problems: [], ...over });
+
+describe("solutions", () => {
+  it("puts a new VM next to a running one, with names the server takes", () => {
+    const design = besideDesign({ id: "vm-1", name: "w".repeat(45) }, "d".repeat(40), { spec });
+    expect(design.name.length).toBeLessThanOrEqual(60);
+    expect(design.rules).toEqual([{ kind: "same-node", parts: ["w".repeat(45), "d".repeat(40)] }]);
+    expect(design.parts[0]).toEqual({ name: "w".repeat(45), vmId: "vm-1" });
+  });
+
+  it("takes a VM out of its rules too, and drops a rule for one", () => {
+    const left = withoutPart({
+      name: "x", parts: [{ name: "a" }, { name: "b" }, { name: "c" }],
+      rules: [{ kind: "same-node", parts: ["a", "b"] }, { kind: "same-country", parts: ["a", "b", "c"] }],
+    }, "b");
+    expect(left.parts.map((p) => p.name)).toEqual(["a", "c"]);
+    expect(left.rules).toEqual([{ kind: "same-country", parts: ["a", "c"] }]);
+  });
+
+  it("agrees to what was shown, also if the new VM got its name afterwards", () => {
+    const solution = { id: "s", revision: 3, name: "x", parts: [{ name: "web" }, { name: "db" }], rules: [] } as Solution;
+    const check = { parts: [part({ name: "web", nodeId: "n1" }), part({ name: "new-vm", nodeId: "n2" })], hourlyRate: 0.5 } as SolutionCheck;
+    expect(agreedTo(solution, check)).toEqual({ revision: 3, nodes: { web: "n1", db: "n2" }, hourlyRate: 0.5, templateFees: 0 });
+  });
+
+  it("says when a running VM is off for it", () => {
+    expect(describeAction(part({ action: "move", nodeName: "alpha" }))).toContain("off for some minutes");
+    expect(describeAction(part({ action: "none", nodeName: "alpha" }))).toBe("stays on alpha");
+    expect(describeAction(part({ action: "none", nodeName: null }))).toBe("would fit by itself");
+  });
+
+  it("explains a rule that no node keeps", () => {
+    const rule = { target: "node.locality.country", operator: "eq", value: "DE" };
+    expect(describeProblem("Constraint #0 failed: node.locality.country eq DE", [rule])).toContain("Germany");
+    expect(describeProblem("Constraint #4 failed: something else", [rule])).toBe("something else");
+    expect(describeProblem("Node not online")).toBe("Node not online");
+  });
+});

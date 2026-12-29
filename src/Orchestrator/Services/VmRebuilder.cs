@@ -207,6 +207,7 @@ public sealed class VmRebuilder
         vm.Move = null;
         vm.UpdatedAt = DateTime.UtcNow;
         await _dataStore.SaveVmAsync(vm);
+        await _dataStore.ClearMetChangesAsync(vm);
         await _notifications.BroadcastStatusAsync(vm.Id, vm.OwnerId, vm.Status, vm.StatusMessage);
         await _notices.AddAsync(vm.OwnerId, $"vm-moved:{vm.Id}:{move.StartedAt.Ticks}", VmMessageLevel.Info,
             $"Your VM {vm.Name} now runs on node {move.TargetNodeName}.{off}", $"/vms/{vm.Id}");

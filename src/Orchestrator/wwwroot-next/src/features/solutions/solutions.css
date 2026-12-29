@@ -1,0 +1,17 @@
+.solution-page { display: flex; flex-direction: column; gap: var(--space-5); max-width: 860px; }
+.solution-page h1 { font-family: var(--font-display); font-weight: 600; overflow-wrap: anywhere; }
+.solution-page a { color: var(--text-accent); }
+.solution-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+.solution-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.solution-card { border: 1px solid var(--border-subtle); border-radius: var(--radius-card); padding: var(--space-5); background: var(--surface-1); }
+.solution-card h2 { font-family: var(--font-display); font-size: var(--text-md); font-weight: 600; margin-bottom: var(--space-3); }
+.solution-card p, .solution-note { color: var(--text-secondary); font-size: var(--text-sm); }
+.solution-rows { list-style: none; padding: 0; margin: 0; }
+.solution-rows > li { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 10px 0; border-top: 1px solid var(--border-subtle); }
+.solution-rows > li > div { min-width: 0; overflow-wrap: anywhere; }
+.solution-ok { color: var(--success); }
+.solution-bad { color: var(--warning); }
+.solution-error { color: var(--danger); font-size: var(--text-sm); }
+.solution-plan { font-size: var(--text-sm); margin: var(--space-3) 0; overflow-wrap: anywhere; }
+.solution-plan ul { padding-left: 1.2em; margin: 0; }
+.solution-plan li { padding: 2px 0; }
