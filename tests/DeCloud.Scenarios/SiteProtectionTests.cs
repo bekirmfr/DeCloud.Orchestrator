@@ -35,13 +35,13 @@ public sealed class SiteProtectionTests
     }
 
     [Fact]
-    public async Task A_customers_site_decides_for_itself()
+    public async Task A_visitor_cannot_pose_as_a_customers_site()
     {
-        using var response = await GetAsync("/", ("X-DeCloud-Subdomain", "no-such-vm"), ("X-Forwarded-Proto", "http"));
+        // The server once passed requests with this header on to a node, with the node's key.
+        using var response = await GetAsync("/", ("X-DeCloud-Subdomain", "no-such-vm"), ("X-Forwarded-Proto", "https"));
 
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode); // reached the VM lookup, no redirect
-        Assert.Null(Header(response, "Content-Security-Policy"));
-        Assert.Null(Header(response, "Strict-Transport-Security"));
+        Assert.NotNull(Header(response, "Content-Security-Policy")); // treated as any visitor of our own pages
+        Assert.NotEqual(HttpStatusCode.NotFound, response.StatusCode);
     }
 
     [Theory]
