@@ -84,6 +84,7 @@ public sealed class StatisticsService
             {
                 decimal Share(ChargeTotal t) => ShareOf(earned(t), t.Cost);
                 var isNode = g.Key.Source == "Node";
+                var usage = g.Where(t => t.Kind != UsageKind.Relay).ToList();
                 return new EarningsRow
                 {
                     Start = g.Key.Start,
@@ -94,8 +95,9 @@ public sealed class StatisticsService
                         : vms.GetValueOrDefault(g.First().VmId)?.TemplateName,
                     Total = g.Sum(earned),
                     Settled = g.Sum(settled),
-                    Resources = Add(g.Select(t => t.Split.Times(Share(t)))),
-                    Unspecified = isNode ? g.Sum(t => (t.Cost - t.Split.Total) * Share(t)) : 0m
+                    Resources = Add(usage.Select(t => t.Split.Times(Share(t)))),
+                    Relay = g.Except(usage).Sum(earned),
+                    Unspecified = isNode ? usage.Sum(t => (t.Cost - t.Split.Total) * Share(t)) : 0m
                 };
             })
             .OrderBy(r => r.Start).ThenByDescending(r => r.Total)
@@ -115,7 +117,8 @@ public sealed class StatisticsService
     {
         static decimal Share(KindTotal k) => ShareOf(k.NodeShare, k.Cost);
         var fees = transaction.Kinds.Where(k => k.Kind == UsageKind.TemplateFee).ToList();
-        var usage = transaction.Kinds.Except(fees).ToList();
+        var relay = transaction.Kinds.Where(k => k.Kind == UsageKind.Relay).ToList();
+        var usage = transaction.Kinds.Except(fees).Except(relay).ToList();
         return new TransactionRow
         {
             TxHash = transaction.TxHash,
@@ -125,6 +128,7 @@ public sealed class StatisticsService
             PlatformFee = transaction.Kinds.Sum(k => k.Cost - k.NodeShare),
             Resources = Add(usage.Select(k => k.Split.Times(Share(k)))),
             TemplateFees = fees.Sum(k => k.Cost * Share(k)),
+            Relay = relay.Sum(k => k.Cost * Share(k)),
             Unspecified = usage.Sum(k => (k.Cost - k.Split.Total) * Share(k))
         };
     }

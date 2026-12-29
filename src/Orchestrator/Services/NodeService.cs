@@ -2719,8 +2719,7 @@ public class NodeService : INodeService
 
         // Degraded means "tunnel issues" not "relay broken"
         // We'll try to heal the tunnel rather than abandon the relay
-        if (relayNode.RelayInfo.Status != RelayStatus.Active &&
-            relayNode.RelayInfo.Status != RelayStatus.Degraded)
+        if (!relayNode.RelayInfo.IsWorking)
         {
             return false;
         }

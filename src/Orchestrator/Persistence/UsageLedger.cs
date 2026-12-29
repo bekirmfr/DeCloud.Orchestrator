@@ -42,7 +42,7 @@ public sealed class UsageLedger
 
     // ── Charges ─────────────────────────────────────────────────────────────
 
-    public Task AddAsync(UsageRecord charge) => Records.InsertOneAsync(charge);
+    public Task AddAsync(IEnumerable<UsageRecord> charges) => Records.InsertManyAsync(charges);
 
     /// <summary>What the user owes: everything not settled, however old.</summary>
     public async Task<decimal> GetUnpaidAsync(string userId)

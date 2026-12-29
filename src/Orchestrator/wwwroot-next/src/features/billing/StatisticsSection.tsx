@@ -75,7 +75,7 @@ export function StatisticsSection({ api, payoutSymbol, explorerTx }: {
             <div className="stats-note">
               {kind === "spending"
                 ? `Charged in the ${range}`
-                : `Earned in the ${range} after the platform fee, ${formatUsdc(settled)} of it settled`}
+                : `Earned in the ${range} after the platform fee and any relay share, ${formatUsdc(settled)} of it settled`}
             </div>
           </div>
 
@@ -198,7 +198,7 @@ function Transactions({ api, period, range, symbol, explorerTx }: {
   const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
   return (
     <ClosedList title="On-chain transactions" query={useTransactions(api, period, open)} setOpen={setOpen}
-      empty={`No transactions in the ${range}.`} about={`Added to your earnings, after the platform fee, ${range}, in ${symbol}.`}
+      empty={`No transactions in the ${range}.`} about={`Added to your earnings, after the platform fee and any relay share, ${range}, in ${symbol}.`}
       file="decloud-earnings-transactions.csv" text={(rows, separator) => transactionsText(rows, symbol, separator)}>
       {(rows) => {
         const parts = PARTS.filter((p) => rows.some((t) => t.parts[p.key] !== 0));

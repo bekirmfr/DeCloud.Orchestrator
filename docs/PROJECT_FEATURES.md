@@ -286,8 +286,8 @@ protected override async Task ExecuteAsync(CancellationToken ct)
 
 | Role | Revenue share | Detail |
 |---|---|---|
-| CGNAT node (VM host) | 80% | Keeps majority despite needing relay |
-| Relay node | 20% | Passive income for providing connectivity |
+| CGNAT node (VM host) | 95% | Of what it earns for running VMs and keeping copies, after the platform fee |
+| Relay node | 5% | `Payment:RelayShareRatio`; nothing while the relay is offline. The customer pays the same |
 
 **For relay node operators:** 512MB RAM / 1 CPU relay VM earns passive income from every CGNAT node connected. Low resource cost, predictable earnings.
 

@@ -687,7 +687,7 @@ Economic differentiation: Not competing on price, competing on capability
 
 ### Priority 5: Economics (Weeks 17-20) — ⚠️ 15% COMPLETE
 - [ ] Dynamic pricing engine — Only static floor + operator pricing exists
-- [ ] Relay revenue sharing — Documented but not coded
+- [x] Relay revenue sharing — 5% of what the nodes behind the relay earn (`Payment:RelayShareRatio`)
 - [ ] Node staking system — Deferred until XDE token launch + 50 nodes + 3 months data
 - [x] Settlement automation — `DeCloudEscrow.sol` + `OnChainSettlementService.cs`
 

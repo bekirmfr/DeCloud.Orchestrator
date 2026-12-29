@@ -399,7 +399,7 @@ public class RelayController : ControllerBase
                 endpoint = n.RelayInfo.WireGuardEndpoint,
                 public_key_prefix = n.RelayInfo.WireGuardPublicKey?[..16] + "...",
                 connected_nodes = n.RelayInfo.ConnectedNodeIds.Count,
-                capacity = n.RelayInfo.MaxCapacity,
+                capacity = n.RelaySeats,
                 status = n.RelayInfo.Status.ToString()
             })
             .ToList();
