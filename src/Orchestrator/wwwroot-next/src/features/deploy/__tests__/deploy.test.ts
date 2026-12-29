@@ -101,9 +101,9 @@ describe("CUSTOMIZE_HINTS — every Customize control has description-card help"
   });
 });
 
-describe("shouldRevealPassword — verbatim legacy sniff (memorable format only)", () => {
-  it("reveals the memorable format (has '-', no '_')", () => {
-    expect(shouldRevealPassword("brave-otter-1234")).toBe(true);
+describe("shouldRevealPassword — verbatim legacy sniff (VM passwords only)", () => {
+  it("reveals a VM password (has '-', no '_')", () => {
+    expect(shouldRevealPassword("k7mxq-3hwpt-9dzra-v2ncb")).toBe(true);
   });
   it("does NOT reveal system format (has '_')", () => {
     expect(shouldRevealPassword("sys_abc-123")).toBe(false);

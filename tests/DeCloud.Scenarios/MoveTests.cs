@@ -93,6 +93,12 @@ public sealed class MoveTests
         vm = await WaitUntilMovedAsync(tenant, vmId);
         Assert.NotEqual(from, vm.GetProperty("nodeId").GetString());
 
+        // The owner heard each time that the VM waits for them. Cancelling is no failure.
+        await Stack.Eventually("the notice of the move", TimeSpan.FromSeconds(10), async () =>
+            (await tenant.NoticesAboutAsync("now runs on node")).Count == 1);
+        Assert.Equal(2, (await tenant.NoticesAboutAsync("is ready to move")).Count);
+        Assert.Empty(await tenant.NoticesAboutAsync("could not be moved"));
+
         // Its copy is now on the node that it left.
         await Stack.Eventually("the copy to be confirmed", MoveTimeout, async () =>
         {
@@ -135,6 +141,7 @@ public sealed class MoveTests
 
         // What the new node made of it, if anything, goes away.
         await Stack.Eventually("one node to have the VM", MoveTimeout, async () => await HostsAsync(vmId) == 1);
+        Assert.Single(await tenant.NoticesAboutAsync("could not be moved"));
         await tenant.DeleteVmAsync(vmId);
     }
 

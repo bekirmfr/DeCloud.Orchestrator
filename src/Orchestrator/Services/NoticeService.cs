@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.SignalR;
+using MongoDB.Bson;
 using MongoDB.Driver;
 using Nethereum.Util;
 using Orchestrator.Hubs;
@@ -17,15 +18,18 @@ public sealed class NoticeService
 
     private readonly IMongoCollection<Notice>? _notices;
     private readonly DataStore _dataStore;
+    private readonly List<INoticeChannel> _channels;
     private readonly IHubContext<OrchestratorHub> _hub;
     private readonly ILogger<NoticeService> _logger;
     private readonly AddressUtil _addr = new();
 
     public NoticeService(
-        IMongoDatabase? database, DataStore dataStore, IHubContext<OrchestratorHub> hub, ILogger<NoticeService> logger)
+        IMongoDatabase? database, DataStore dataStore, IEnumerable<INoticeChannel> channels,
+        IHubContext<OrchestratorHub> hub, ILogger<NoticeService> logger)
     {
         _notices = database?.GetCollection<Notice>("notices");
         _dataStore = dataStore;
+        _channels = channels.ToList();
         _hub = hub;
         _logger = logger;
 
@@ -40,6 +44,9 @@ public sealed class NoticeService
                     new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(90) }),
                 new CreateIndexModel<Notice>(
                     Builders<Notice>.IndexKeys.Ascending(n => n.OfflineNodeId),
+                    new CreateIndexOptions { Sparse = true }),
+                new CreateIndexModel<Notice>(
+                    Builders<Notice>.IndexKeys.Ascending(n => n.SendAt),
                     new CreateIndexOptions { Sparse = true }),
             ]);
         }
@@ -60,16 +67,21 @@ public sealed class NoticeService
         try
         {
             var owner = _addr.ConvertToChecksumAddress(wallet);
-            var set = Builders<Notice>.Update
-                .SetOnInsert(n => n.Wallet, owner)
-                .SetOnInsert(n => n.Level, level)
-                .SetOnInsert(n => n.Text, text)
-                .SetOnInsert(n => n.Link, link)
-                .SetOnInsert(n => n.CreatedAt, DateTime.UtcNow);
-            if (offlineNodeId != null) set = set.SetOnInsert(n => n.OfflineNodeId, offlineNodeId);
+            var notice = new Notice
+            {
+                Id = $"{owner}|{occasion}",
+                Wallet = owner,
+                Level = level,
+                Text = text,
+                Link = link,
+                CreatedAt = DateTime.UtcNow,
+                OfflineNodeId = offlineNodeId,
+            };
+            if (_channels.Where(c => c.Takes(notice)).Select(c => c.Name).ToList() is { Count: > 0 } channels)
+                (notice.SendTo, notice.SendAt) = (channels, notice.CreatedAt);
 
-            var id = $"{owner}|{occasion}";
-            var added = await _notices.UpdateOneAsync(n => n.Id == id, set, new UpdateOptions { IsUpsert = true });
+            var added = await _notices.UpdateOneAsync(
+                n => n.Id == notice.Id, new BsonDocument("$setOnInsert", notice.ToBsonDocument()), new UpdateOptions { IsUpsert = true });
             if (added.UpsertedId == null) return false;
 
             await _hub.Clients.Group($"user:{owner}").SendAsync("NoticeAdded");

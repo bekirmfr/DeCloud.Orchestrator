@@ -126,6 +126,11 @@ public sealed class NodeTermsTests
                 (await tenant.GetVmAsync(vmId)).GetProperty("vm") is var now && now.GetProperty("nodeId").GetString() == nodes[1] &&
                 now.GetProperty("status").GetInt32() == (int)VmStatus.Running && !now.TryGetProperty("move", out _));
             await Stack.Eventually("no countdown there", TimeSpan.FromSeconds(20), async () => await MoveAtAsync() == null);
+
+            // Behind the bell: each countdown once, that no node fitted once, and the move.
+            Assert.Equal(3, (await tenant.NoticesAboutAsync("has new terms")).Count);
+            Assert.Single(await tenant.NoticesAboutAsync("is over"));
+            Assert.Single(await tenant.NoticesAboutAsync("now runs on node"));
             await tenant.DeleteVmAsync(vmId);
         }
         finally

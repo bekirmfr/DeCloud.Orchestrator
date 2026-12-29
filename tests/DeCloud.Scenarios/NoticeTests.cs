@@ -48,16 +48,18 @@ public sealed class NoticeTests(Stack stack)
         await ReadUpToAsync(customer, seen);
         Assert.Equal(0, (await customer.GetNoticesAsync()).Unread);
         await AsAdminAsync("unsuspend");
-        await AsAdminAsync("suspend");
         (items, unread) = await customer.GetNoticesAsync();
         Assert.Equal((2, 1), (items.Count, unread));
+
+        // Both also left through the channel that the test stack has.
+        await Stack.Eventually("the channel to have them", TimeSpan.FromSeconds(20), async () =>
+            (await SimNodes.OrchestratorLogAsync()).Split('\n').Count(l => l.Contains($"Notice for {customer.Address}: ")) == 2);
 
         // An earlier moment doesn't make read ones new, and a late one doesn't hide what is to come.
         await ReadUpToAsync(customer, "2020-01-01T00:00:00Z");
         Assert.Equal(1, (await customer.GetNoticesAsync()).Unread);
         await ReadUpToAsync(customer, "2100-01-01T00:00:00Z");
         Assert.Equal(0, (await customer.GetNoticesAsync()).Unread);
-        await AsAdminAsync("unsuspend");
         await AsAdminAsync("suspend");
         Assert.Equal(1, (await customer.GetNoticesAsync()).Unread);
 

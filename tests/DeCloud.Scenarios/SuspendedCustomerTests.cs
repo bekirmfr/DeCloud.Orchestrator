@@ -50,6 +50,7 @@ public sealed class SuspendedCustomerTests(Stack stack)
         Assert.DoesNotContain(reason, Assert.Single(await customer.NoticesAboutAsync("account is suspended")));
 
         await AsAdminAsync(lift);
+        Assert.Single(await customer.NoticesAboutAsync("account is active again"));
         await Tenant.ReadAsync(await customer.TryStartVmAsync(vmId), "start after the suspension");
         await customer.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
         await customer.DeleteVmAsync(vmId);

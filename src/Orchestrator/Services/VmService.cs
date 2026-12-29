@@ -149,8 +149,7 @@ public class VmService : IVmService
 
         request.Spec.AcceptedTerms = AcceptedTerms.Add(null, request.Spec.AcceptedTerms);
 
-        // Generate memorable password
-        var password = isSystemVm ? null : GenerateMemorablePassword();
+        var password = isSystemVm ? null : GeneratePassword();
 
         // Validate and apply replication factor.
         // System VMs are always ephemeral (factor=0): they redeploy from cloud-init,
@@ -1366,20 +1365,13 @@ public class VmService : IVmService
         });
     }
 
-    private static string GenerateMemorablePassword()
-    {
-        var adjectives = new[] { "happy", "bright", "swift", "calm", "bold", "wise", "brave", "cool", "warm", "kind" };
-        var nouns = new[] { "cloud", "river", "mountain", "forest", "ocean", "tiger", "eagle", "phoenix", "dragon", "wolf" };
-        var verbs = new[] { "runs", "jumps", "flies", "swims", "climbs", "soars", "dances", "sings", "glides", "roars" };
-
-        var random = RandomNumberGenerator.GetInt32(0, int.MaxValue);
-        var adj = adjectives[random % adjectives.Length];
-        var noun = nouns[(random / 10) % nouns.Length];
-        var verb = verbs[(random / 100) % verbs.Length];
-        var num = RandomNumberGenerator.GetInt32(10, 100);
-
-        return $"{adj}-{noun}-{verb}-{num}";
-    }
+    /// <summary>
+    /// The VM's root password, which templates also use for the app inside it. Both can be open to
+    /// the internet, so no program may be able to guess it: about 99 bits. Groups and no look-alikes,
+    /// because people also type it.
+    /// </summary>
+    private static string GeneratePassword() => string.Join('-', Enumerable.Range(0, 4)
+        .Select(_ => RandomNumberGenerator.GetString("abcdefghjkmnpqrstuvwxyz23456789", 5)));
 
     /// <summary>
     /// Resolve a tenant VM imageId + node architecture to a base image

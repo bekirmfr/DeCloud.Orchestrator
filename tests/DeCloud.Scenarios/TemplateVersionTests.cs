@@ -44,6 +44,8 @@ public sealed class TemplateVersionTests
         var customer = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
         var oldVm = await DeployAsync(customer, templateId);
         await Tenant.ApproveTemplateAsync(_stack, templateId: draftId);
+        Assert.Single(await author.NoticesAboutAsync("Your template Scenario template was approved"));
+        Assert.Single(await author.NoticesAboutAsync("The new version of your template Scenario template was approved"));
         var newVm = await DeployAsync(customer, templateId);
         await CheckAsync(customer, oldVm, "1.0.0", 1m, OldPort);
         await CheckAsync(customer, newVm, "1.1.0", 3m, NewPort);
@@ -64,6 +66,23 @@ public sealed class TemplateVersionTests
 
         await customer.DeleteVmAsync(oldVm);
         await customer.DeleteVmAsync(newVm);
+    }
+
+    [Fact]
+    public async Task Admins_hear_of_a_submitted_template_and_its_author_of_the_refusal()
+    {
+        var author = new Tenant(_stack);
+        await author.SignInAsync();
+        await author.AcceptTosAsync();
+        var templateId = await author.PublishTemplateAsync(price: 0m, approve: false);
+
+        var admin = Tenant.Admin(_stack);
+        await admin.SignInAsync();
+        Assert.NotEmpty(await admin.NoticesAboutAsync("waits for your review"));
+        using var adminApi = admin.Api();
+        await Tenant.ReadAsync(await adminApi.PostAsJsonAsync(
+            $"/api/marketplace/templates/{templateId}/reject", new { reason = "It needs a better description." }), "reject");
+        Assert.EndsWith("It needs a better description.", Assert.Single(await author.NoticesAboutAsync("was not approved")));
     }
 
     private static async Task SaveAsync(HttpClient api, JsonNode draft) =>

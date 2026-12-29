@@ -74,6 +74,8 @@ public static class SimNodes
     public static async Task<string> TokenAsync(string container) =>
         (await DockerAsync("exec", container, "sed", "-n", "s/^API_KEY=//p", "/etc/decloud/credentials"))!.Trim();
 
+    public static Task<string> OrchestratorLogAsync() => LogAsync(Orchestrator);
+
     /// <summary>What the node wrote to its log.</summary>
     public static async Task<string> LogAsync(string container) => (await DockerAsync("logs", container))!;
 
