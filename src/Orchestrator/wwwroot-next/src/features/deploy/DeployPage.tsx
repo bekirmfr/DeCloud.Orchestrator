@@ -14,7 +14,7 @@ import { useDeployTerms } from "./useDeployTerms";
 import { DeployTarget } from "./DeployTarget";
 import { DeployCost } from "./DeployCost";
 import { DepositModal } from "../billing/DepositModal";
-import { credits } from "../billing/useBalance";
+import { rate } from "../billing/useBalance";
 import { PasswordReveal } from "./PasswordReveal";
 import { SshLogin } from "./SshLogin";
 import type { AppError } from "../../api/errors";
@@ -501,13 +501,13 @@ export function DeployPage() {
 
                         {price && (
                             <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: "var(--space-3)", gridColumn: "1 / -1" }}>
-                                <Row k="CPU" v={`${credits(price.cpuCost.toFixed(4))}/hr`} />
-                                <Row k="Memory" v={`${credits(price.memoryCost.toFixed(4))}/hr`} />
-                                <Row k="Storage" v={`${credits(price.storageCost.toFixed(4))}/hr`} />
-                                <Row k="Bandwidth" v={`${credits(price.bandwidthCost.toFixed(4))}/hr`} />
-                                {price.gpuCost > 0 && <Row k="GPU" v={`${credits(price.gpuCost.toFixed(4))}/hr`} />}
-                                {price.replicationCost > 0 && <Row k="Replication" v={`${credits(price.replicationCost.toFixed(4))}/hr`} />}
-                                <Row k="Total" v={`${credits(price.hourlyTotal.toFixed(4))}/hr`} />
+                                <Row k="CPU" v={rate(price.cpuCost)} />
+                                <Row k="Memory" v={rate(price.memoryCost)} />
+                                <Row k="Storage" v={rate(price.storageCost)} />
+                                <Row k="Bandwidth" v={rate(price.bandwidthCost)} />
+                                {price.gpuCost > 0 && <Row k="GPU" v={rate(price.gpuCost)} />}
+                                {price.replicationCost > 0 && <Row k="Replication" v={rate(price.replicationCost)} />}
+                                <Row k="Total" v={rate(price.hourlyTotal)} />
                             </div>
                         )}
 

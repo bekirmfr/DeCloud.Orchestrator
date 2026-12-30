@@ -1,4 +1,4 @@
-import { credits } from "../billing/useBalance";
+import { credits, rate } from "../billing/useBalance";
 import type { Constraint } from "../deploy/deploySubmit";
 import { describeAction, describeProblem, type SolutionCheck } from "./solutions";
 import "./solutions.css";
@@ -15,7 +15,7 @@ export function SolutionPlan({ check, constraintsOf }: {
           <li key={p.name}>
             <strong>{p.name}</strong>{" "}
             {p.problems.length === 0
-              ? <>{describeAction(p)}.{p.hourlyRate != null && ` ${credits(p.hourlyRate.toFixed(4))}/h.`}{p.templateFee > 0 && ` One-time fee: ${credits(p.templateFee)}.`}</>
+              ? <>{describeAction(p)}.{p.hourlyRate != null && ` ${rate(p.hourlyRate)}.`}{p.templateFee > 0 && ` One-time fee: ${credits(p.templateFee)}.`}</>
               : <span className="solution-bad">has no place now:</span>}
             {p.problems.length > 0 && (
               <ul>{p.problems.map((q) => (
@@ -26,7 +26,7 @@ export function SolutionPlan({ check, constraintsOf }: {
         ))}
       </ul>
       {check.fits && check.hourlyRate != null && (
-        <p>All together: {credits(check.hourlyRate.toFixed(4))}/h{!!check.templateFees && `, and ${credits(check.templateFees)} once`}.</p>
+        <p>All together: {rate(check.hourlyRate)}{!!check.templateFees && `, and ${credits(check.templateFees)} once`}.</p>
       )}
       {!check.fits && check.gaveUp && <p>There were too many ways to try them all, so there may still be one that fits.</p>}
       {!check.fits && check.termsToAccept.length > 0 && <p>Some nodes would fit if you accepted their extra terms.</p>}

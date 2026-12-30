@@ -44,6 +44,16 @@ export interface BalanceResponse {
  */
 export const credits = (amount: number | string) => `${amount} ${Number(amount) === 1 ? "credit" : "credits"}`;
 
+export const HOURS_PER_MONTH = 24 * 30; // as the server's price calculation
+
+/** What something costs: billed by the hour, but one more GB of disk only shows in the price of a month. */
+export const rate = (perHour: number, upTo = perHour) => {
+  const show = (hours: number, digits: number) =>
+    [...new Set([perHour, upTo].map((price) => (price * hours).toFixed(digits)))].join(" to ");
+  // In a narrow place the hour goes to a line of its own.
+  return [`≈ ${show(HOURS_PER_MONTH, 2)} credits/month`, `(≈ ${show(1, 4)}/h)`].map((s) => s.replace(/ (?!to )/g, "\u00a0")).join(" ");
+};
+
 export function useBalance(api: Api) {
   return useQuery({
     queryKey: ["balance"],

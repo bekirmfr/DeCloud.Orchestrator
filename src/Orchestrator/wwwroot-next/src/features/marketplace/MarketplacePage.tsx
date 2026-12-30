@@ -4,7 +4,7 @@ import { useAuth } from "../../auth/AuthProvider";
 import { useTemplates, useCategories, type VmTemplateSummary, type TemplateFilters } from "./useMarketplace";
 import { MyTemplatesPage } from "../templates/MyTemplatesPage";
 import { VmSpec } from "../vms/VmSpec";
-import { credits } from "../billing/useBalance";
+import { rate } from "../billing/useBalance";
 
 // Phase 5 · Marketplace. Two tabs (URL-driven, ?tab=): Search — the published
 // template browse (GET /templates), URL-driven filters, into the deploy flow;
@@ -81,7 +81,7 @@ function TemplateCard({ t }: { t: VmTemplateSummary }) {
 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginTop: "auto" }}>
         <span className="mono" style={{ fontSize: "var(--text-sm)" }}>
-          ≈ {credits(t.estimatedCostPerHour.toFixed(4))}/hr
+          {t.estimatedCostPerHour > 0 && rate(t.estimatedCostPerHour)}
         </span>
         {t.totalReviews > 0 && (
           <span style={{ color: "var(--text-secondary)", fontSize: "var(--text-xs)" }}>

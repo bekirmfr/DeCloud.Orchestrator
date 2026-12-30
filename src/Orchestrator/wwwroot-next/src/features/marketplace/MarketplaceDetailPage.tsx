@@ -6,7 +6,7 @@ import { useReviews, useTemplateVersions, shortWallet, type MarketplaceReview, t
 import { ReviewForm } from "./ReviewForm";
 import { Markdown } from "./Markdown";
 import { VmSpec } from "../vms/VmSpec";
-import { credits } from "../billing/useBalance";
+import { credits, rate } from "../billing/useBalance";
 
 // Phase 5 · Marketplace template detail. Full template info, the SERVER's price
 // (estimatedCostPerHour — never a client table; that's what retires
@@ -130,8 +130,8 @@ export function MarketplaceDetailPage() {
           <div style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>Configured at deploy time.</div>
         )}
         <div style={{ display: "flex", gap: "var(--space-3)", flexWrap: "wrap", alignItems: "baseline" }}>
-          {typeof template.estimatedCostPerHour === "number" && (
-            <span style={{ fontFamily: "var(--font-mono)" }}>≈ {credits(template.estimatedCostPerHour.toFixed(4))}/hr</span>
+          {!!template.estimatedCostPerHour && (
+            <span style={{ fontFamily: "var(--font-mono)" }}>{rate(template.estimatedCostPerHour)}</span>
           )}
           {fee > 0 && (
             <span style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>

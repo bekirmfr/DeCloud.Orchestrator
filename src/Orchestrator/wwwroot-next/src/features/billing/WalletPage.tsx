@@ -1,9 +1,7 @@
 import { useState } from "react";
 import type { ReactNode, CSSProperties } from "react";
 import { useAuth } from "../../auth/AuthProvider";
-import {
-    credits, useBalance, useDepositInfo, runwayDays, formatRunway, LOW_RUNWAY_DAYS,
-} from "./useBalance";
+import { credits, useBalance, useDepositInfo, runwayDays, formatRunway, LOW_RUNWAY_DAYS, rate } from "./useBalance";
 import { EarningsSection } from "./EarningsSection";
 import { DepositModal } from "./DepositModal";
 import { PaymentDetails } from "./PaymentDetails";
@@ -65,7 +63,7 @@ export function WalletPage() {
                                 <div style={{ fontSize: "var(--text-xl)", fontFamily: "var(--font-display)", fontWeight: 600 }}>{(bal.balance ?? 0).toFixed(2)}</div>
                                 <div style={{ marginTop: 4, fontSize: "var(--text-sm)", color: lowRunway ? "var(--warning)" : "var(--text-secondary)" }}>
                                     {days == null ? "No active spend" : `Runway: ${formatRunway(days)}`}
-                                    {bal.hourlyBurnRate > 0 ? ` · ${credits(bal.hourlyBurnRate.toFixed(4))}/hr` : ""}
+                                    {bal.hourlyBurnRate > 0 ? ` · ${rate(bal.hourlyBurnRate)}` : ""}
                                 </div>
                             </div>
                             <button className="btn-primary" disabled={!connected || !info} onClick={() => setDepositOpen(true)}>Buy credits</button>

@@ -1,4 +1,4 @@
-import { credits, runwayDays, type BalanceResponse } from "../billing/useBalance";
+import { credits, runwayDays, type BalanceResponse, rate } from "../billing/useBalance";
 import type { PriceCalculation } from "./useDeploy";
 
 // What a deployment costs, shown the same way on every deploy page.
@@ -40,7 +40,7 @@ const formatDays = (days: number) =>
 
 const note = { fontSize: "var(--text-xs)", marginTop: 4 };
 
-/** Hourly price, one-time fee, and how long the credits last after that fee, or how many are missing. */
+/** Price, one-time fee, and how long the credits last after that fee, or how many are missing. */
 export function DeployCost({ price, fee = 0, balance, needed, onBuy }: {
   price?: PriceCalculation; fee?: number; balance?: BalanceResponse; needed?: number; onBuy: () => void;
 }) {
@@ -52,10 +52,7 @@ export function DeployCost({ price, fee = 0, balance, needed, onBuy }: {
         <div style={{ marginTop: "var(--space-3)", paddingTop: "var(--space-3)", borderTop: "1px solid var(--border-subtle)" }}>
           {price && (
             <>
-              <Line label="Estimated cost" value={`${credits(price.hourlyTotal.toFixed(4))}/hr`} />
-              <p style={{ ...note, color: "var(--text-secondary)", fontFamily: "var(--font-mono)" }}>
-                ≈ {price.dailyTotal.toFixed(2)}/day · {price.monthlyTotal.toFixed(2)}/month
-              </p>
+              <Line label="Estimated cost" value={rate(price.hourlyTotal)} />
               {/* The estimator prices at PLATFORM DEFAULT rates (nodePricing: null).
                   A node whose operator set higher rates bills more — never below floor. */}
               <p style={{ ...note, color: "var(--text-tertiary)" }}>
