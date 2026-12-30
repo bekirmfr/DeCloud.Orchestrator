@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Deploy MockUSDC + DeCloudPayouts + DeCloudEscrow to the throwaway local dev chain (Anvil).
+# Deploy MockUSDC + DeCloudPayouts to the throwaway local dev chain (Anvil).
 #
 # Local only. Before sending anything, the script asks the RPC endpoint for
 # `anvil_nodeInfo`, a method only Anvil answers. Any real network (Amoy,
@@ -15,10 +15,9 @@
 #   OUT_FILE              where to write the result (default ./deployed.env)
 #
 # The deployer also plays the company wallet: customers buy credits by sending
-# USDC to it, it owns the payout contract, and payees are paid from it. The old
-# escrow is still deployed because the orchestrator carries balances over from it.
+# USDC to it, it owns the payout contract, and payees are paid from it.
 #
-# Output: OUT_FILE with PAYOUTS_ADDRESS, ESCROW_ADDRESS, USDC_ADDRESS,
+# Output: OUT_FILE with PAYOUTS_ADDRESS, USDC_ADDRESS,
 #         COMPANY_WALLET_ADDRESS, CHAIN_ID, in KEY=value form.
 # Needs: forge, cast (Foundry), git.
 # =============================================================================
@@ -74,9 +73,6 @@ deploy() {  # <contract path:name> [constructor args...]
 USDC_ADDRESS="$(deploy src/MockUSDC.sol:MockUSDC)"
 [ -n "$USDC_ADDRESS" ] || { echo "deploy.sh: MockUSDC deployment failed" >&2; exit 1; }
 
-ESCROW_ADDRESS="$(deploy ../../contracts/DeCloudEscrow.sol:DeCloudEscrow "$USDC_ADDRESS" "$ORCHESTRATOR_ADDRESS")"
-[ -n "$ESCROW_ADDRESS" ] || { echo "deploy.sh: DeCloudEscrow deployment failed" >&2; exit 1; }
-
 # At most 1000 USDC can be withdrawn per day.
 PAYOUTS_ADDRESS="$(deploy ../../contracts/DeCloudPayouts.sol:DeCloudPayouts \
     "$USDC_ADDRESS" "$DEPLOYER_ADDRESS" "$ORCHESTRATOR_ADDRESS" 1000000000)"
@@ -94,7 +90,6 @@ cat > "$OUT_FILE" <<EOF
 CHAIN_ID=$CHAIN_ID
 USDC_ADDRESS=$USDC_ADDRESS
 PAYOUTS_ADDRESS=$PAYOUTS_ADDRESS
-ESCROW_ADDRESS=$ESCROW_ADDRESS
 COMPANY_WALLET_ADDRESS=$DEPLOYER_ADDRESS
 EOF
-echo "deploy.sh: MockUSDC=$USDC_ADDRESS DeCloudPayouts=$PAYOUTS_ADDRESS DeCloudEscrow=$ESCROW_ADDRESS (chain $CHAIN_ID) -> $OUT_FILE"
+echo "deploy.sh: MockUSDC=$USDC_ADDRESS DeCloudPayouts=$PAYOUTS_ADDRESS (chain $CHAIN_ID) -> $OUT_FILE"

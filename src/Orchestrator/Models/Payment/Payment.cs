@@ -148,8 +148,8 @@ public class PaymentConfig
     public string ChainId { get; set; } = "80002";  // Polygon Amoy
     public string RpcUrl { get; set; } = "https://rpc-amoy.polygon.technology";
     /// <summary>
-    /// The old escrow contract. Only read: for balances from before credits, and
-    /// by payees who still have earnings to withdraw there.
+    /// The contract used before credits, closed in December 2026. USDC that comes out
+    /// of it is the company's own money, so it must not count as credits bought.
     /// </summary>
     public string EscrowContractAddress { get; set; } = string.Empty;
 

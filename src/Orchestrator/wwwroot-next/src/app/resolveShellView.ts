@@ -2,7 +2,7 @@ import type { DerivedStatus } from "../auth/types";
 
 // THE Phase 2 pure decision (analog of deriveStatus). Given the ONE derived
 // status the shell reads, decide which surface to render — and, when the app IS
-// shown, whether it's degraded and whether escrow/fund actions are blocked.
+// shown, whether it's degraded and whether payment actions are blocked.
 //
 // Keeping this pure means the whole gate is unit-tested with no React, no auth,
 // no mocks (see resolveShellView.test.ts). The visual gates just render whatever
@@ -14,7 +14,7 @@ export type ShellView =
   | {
       surface: "app"; // the app is usable
       banner: "none" | "stale" | "wrong-network";
-      escrowBlocked: boolean; // gate ONLY fund/escrow actions (DESIGN §4: wrong network)
+      paymentsBlocked: boolean; // gate ONLY payment actions (DESIGN §4: wrong network)
     };
 
 /**
@@ -23,7 +23,7 @@ export type ShellView =
  *  - NEEDS_AUTH        → reauth gate ("sign in" — wallet is present)
  *  - ADDRESS_MISMATCH  → reauth gate, but reason=address-mismatch (fail closed;
  *                        prompt sign-in AS THE NEW ADDRESS; B never operates A)
- *  - WRONG_NETWORK     → app IS shown (you can view/operate); banner + escrow blocked
+ *  - WRONG_NETWORK     → app IS shown (you can view/operate); banner + payments blocked
  *  - UNCERTAIN         → app IS shown with last-known data; stale banner; NOT blocked
  *  - READY             → app, no banner, nothing blocked
  */
@@ -36,11 +36,11 @@ export function resolveShellView(status: DerivedStatus): ShellView {
     case "ADDRESS_MISMATCH":
       return { surface: "reauth", reason: "address-mismatch" };
     case "WRONG_NETWORK":
-      return { surface: "app", banner: "wrong-network", escrowBlocked: true };
+      return { surface: "app", banner: "wrong-network", paymentsBlocked: true };
     case "UNCERTAIN":
-      return { surface: "app", banner: "stale", escrowBlocked: false };
+      return { surface: "app", banner: "stale", paymentsBlocked: false };
     case "READY":
-      return { surface: "app", banner: "none", escrowBlocked: false };
+      return { surface: "app", banner: "none", paymentsBlocked: false };
     default: {
       // Exhaustiveness guard — if DerivedStatus grows, TS errors here.
       const _never: never = status;

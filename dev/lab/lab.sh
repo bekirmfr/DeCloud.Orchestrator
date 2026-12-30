@@ -153,7 +153,7 @@ tunnel_ip_b() { docker exec "$NODE_B" ip -4 -o addr show wg-relay 2>/dev/null | 
 agent_answers() { docker exec "$ORCH" timeout 5 bash -c "exec 3<>/dev/tcp/$1/5443" 2>/dev/null; }
 
 # --- A tenant, as tests/DeCloud.Scenarios/Tenant.cs does it: Sign-In With
-# Ethereum, ToS acceptance, test USDC into the real escrow contract.
+# Ethereum, ToS acceptance, credits bought with test USDC.
 api() { # api <method> <path> [json]: the tenant's call, prints the "data" field
     local out
     out="$(curl -sS -X "$1" "$ORCH_URL$2" -H "Authorization: Bearer $TENANT_TOKEN" \

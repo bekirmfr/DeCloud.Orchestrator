@@ -44,7 +44,7 @@ export function deriveStatus(
 
   // From here: authed AND address matches.
 
-  // 4. Wrong chain → blocks fund/escrow only (not the whole app), but surface it
+  // 4. Wrong chain → blocks payment only (not the whole app), but surface it
   //    so those actions can gate + prompt a switch.
   if (wallet.chainId !== expectedChainId) return "WRONG_NETWORK";
 

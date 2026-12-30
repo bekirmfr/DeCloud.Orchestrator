@@ -29,7 +29,7 @@ export interface AuthContextValue {
     /** Sign an arbitrary message with the connected wallet (for client-side
      *  encryption like the VM-password reveal). Delegates to the wallet adapter. */
     signMessage(message: string): Promise<string>;
-    /** Ethers signer for on-chain writes (escrow deposit/withdraw). Delegates to the wallet adapter. */
+    /** Ethers signer for on-chain writes (buying credits, withdrawing earnings). Delegates to the wallet adapter. */
     getSigner(): Promise<import("ethers").Signer>;
 }
 

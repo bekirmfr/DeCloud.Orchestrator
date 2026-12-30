@@ -7,8 +7,8 @@ namespace Orchestrator.Models.Payment;
 public enum CreditEntryKind
 {
     /// <summary>
-    /// What a user had when credits were introduced: their balance in the old
-    /// escrow contract, carried over once.
+    /// What a user had when credits were introduced in December 2026: their balance
+    /// in the old escrow contract. No new ones are made.
     /// </summary>
     Opening = 1,
     /// <summary>USDC sent to the company wallet.</summary>

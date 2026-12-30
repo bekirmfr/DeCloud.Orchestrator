@@ -51,13 +51,6 @@ public sealed class CreditLedger
         }
     }
 
-    /// <summary>Take out purchases that were recorded for a wallet by mistake. Returns how many.</summary>
-    public async Task<long> RemovePurchasesOfAsync(string wallet)
-    {
-        var lower = wallet.ToLowerInvariant();
-        return (await Entries.DeleteManyAsync(e => e.Wallet == lower && e.Kind == CreditEntryKind.Purchase)).DeletedCount;
-    }
-
     /// <summary>Every time credits were added to the user, newest first.</summary>
     public Task<List<CreditEntry>> GetEntriesAsync(string userId) =>
         Entries.Find(e => e.UserId == userId).SortByDescending(e => e.CreatedAt).ToListAsync();
@@ -74,16 +67,16 @@ public sealed class CreditLedger
     }
 
     /// <summary>
-    /// The books are open once the balances of the old escrow contract are carried over, which
-    /// is when the first scanned block is recorded. Before that every user would seem to have
-    /// no credit, and their VMs would be stopped.
+    /// The books are open once the chain is being read, which is when the first scanned block
+    /// is recorded. Before that every user would seem to have no credit, and their VMs would
+    /// be stopped.
     /// </summary>
     private async Task RequireOpenAsync()
     {
         if (_open) return;
         if (await GetScannedBlockAsync() == null)
             throw new InvalidOperationException(
-                "Credits are not known yet: the balances of the escrow contract have not been carried over. " +
+                "Credits are not known yet: purchases have not been read from the chain. " +
                 "This needs Payment:CompanyWalletAddress and a chain that can be read.");
         _open = true;
     }
@@ -91,11 +84,6 @@ public sealed class CreditLedger
     /// <summary>Everything ever charged to the user.</summary>
     public Task<decimal> GetChargedAsync(string userId) =>
         SumAsync(Charges.Aggregate().Match(r => r.UserId == userId), nameof(UsageRecord.TotalCost));
-
-    public async Task<bool> HasOpeningAsync(string userId) =>
-        await Entries.Find(e => e.Id == OpeningId(userId)).AnyAsync();
-
-    public static string OpeningId(string userId) => $"opening:{userId}";
 
     // ── Reading the chain ───────────────────────────────────────────────────
 

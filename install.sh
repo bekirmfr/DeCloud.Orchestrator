@@ -26,7 +26,6 @@
 #       --orchestrator-wallet "0x..." \
 #       --orchestrator-private-key "0x..." \
 #       --blockchain-rpc "https://polygon-mainnet.g.alchemy.com/v2/..." \
-#       --escrow-contract "0x..." \
 #       --usdc-token "0x..." \
 #       --ingress-domain vms.stackfi.tech \
 #       --caddy-email admin@stackfi.tech \
@@ -86,7 +85,6 @@ MONGODB_URI=""
 # Blockchain network
 BLOCKCHAIN_CHAIN_ID=""              # 80002=Polygon Amoy (testnet), 137=Polygon (mainnet)
 BLOCKCHAIN_RPC_URL=""               # Alchemy/Infura RPC endpoint
-ESCROW_CONTRACT_ADDRESS=""          # Deployed escrow contract
 COMPANY_WALLET_ADDRESS=""           # Where customers send USDC to buy credits (default: the orchestrator wallet)
 USDC_TOKEN_ADDRESS=""               # USDC token on selected chain
 
@@ -209,7 +207,7 @@ parse_args() {
                 shift 2
                 ;;
             --escrow-contract)
-                ESCROW_CONTRACT_ADDRESS="$2"
+                log_warn "--escrow-contract is ignored: the old contract is Payment:EscrowContractAddress in appsettings.json"
                 shift 2
                 ;;
             --company-wallet)
@@ -352,7 +350,6 @@ ${GREEN}Required:${NC}
 ${CYAN}Blockchain Configuration (Required for production):${NC}
   --blockchain-chain-id <id>         Chain ID (80002=Amoy testnet, 137=Polygon mainnet)
   --blockchain-rpc <url>             RPC endpoint (Alchemy/Infura)
-  --escrow-contract <address>        Deployed escrow contract address
   --company-wallet <address>         Wallet customers pay to (default: the orchestrator wallet; required on mainnet)
   --usdc-token <address>             USDC token address on selected chain
 
@@ -387,7 +384,6 @@ ${YELLOW}Examples:${NC}
      --orchestrator-private-key "0xYOUR_PRIVATE_KEY" \\
      --blockchain-chain-id "80002" \\
      --blockchain-rpc "https://polygon-amoy.g.alchemy.com/v2/YOUR_KEY" \\
-     --escrow-contract "0xESCROW_CONTRACT" \\
      --usdc-token "0xUSDC_TOKEN"
 
   ${CYAN}# Full production deployment (Polygon mainnet with ingress and CGNAT)${NC}
@@ -397,7 +393,6 @@ ${YELLOW}Examples:${NC}
      --orchestrator-private-key "0xYOUR_PRIVATE_KEY" \\
      --blockchain-chain-id "137" \\
      --blockchain-rpc "https://polygon-mainnet.g.alchemy.com/v2/YOUR_KEY" \\
-     --escrow-contract "0xESCROW_CONTRACT" \\
      --usdc-token "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174" \\
      --confirmations 20 \\
      --ingress-domain vms.stackfi.tech \\
@@ -417,7 +412,7 @@ ${GREEN}Payment System:${NC}
   - Blockchain integration for deposits and settlements
   - Automatic deposit monitoring
   - Billing pauses when a node's heartbeat goes stale
-  - Smart contract escrow for security
+  - Suppliers withdraw their earnings from a contract themselves
 EOF
 }
 
@@ -513,14 +508,6 @@ check_blockchain_config() {
         fi
     fi
     
-    # Validate contract addresses if provided
-    if [ -n "$ESCROW_CONTRACT_ADDRESS" ]; then
-        if ! validate_wallet_address "$ESCROW_CONTRACT_ADDRESS" "Escrow contract address"; then
-            exit 1
-        fi
-        log_success "Escrow contract address validated"
-    fi
-
     # Customers' payments go to the orchestrator wallet unless another one is named.
     # Not with real money: this server holds the orchestrator wallet's key.
     if [ -z "$COMPANY_WALLET_ADDRESS" ]; then
@@ -1421,7 +1408,6 @@ Cloudflare__ZoneId=$CLOUDFLARE_ZONE_ID
 # Blockchain Configuration
 Payment__ChainId=$BLOCKCHAIN_CHAIN_ID
 Payment__RpcUrl=$BLOCKCHAIN_RPC_URL
-Payment__EscrowContractAddress=$ESCROW_CONTRACT_ADDRESS
 Payment__CompanyWalletAddress=$COMPANY_WALLET_ADDRESS
 Payment__UsdcTokenAddress=$USDC_TOKEN_ADDRESS
 
@@ -1531,7 +1517,6 @@ create_configuration() {
   "Payment": {
     "ChainId": "",
     "RpcUrl": "",
-    "EscrowContractAddress": "",
     "CompanyWalletAddress": "",
     "UsdcTokenAddress": "",
     "OrchestratorWalletAddress": "",
@@ -1785,13 +1770,11 @@ print_summary() {
         echo "    Network:         $network_name (Chain ID: $BLOCKCHAIN_CHAIN_ID)"
     fi
     echo "    Wallet:          ${ORCHESTRATOR_WALLET_ADDRESS}"
-    echo "    Escrow:          ${ESCROW_CONTRACT_ADDRESS:-Not configured}"
     echo "    Company wallet:  ${COMPANY_WALLET_ADDRESS:-Not configured}"
     echo "    USDC Token:      ${USDC_TOKEN_ADDRESS:-Not configured}"
     echo "    Confirmations:   ${REQUIRED_CONFIRMATIONS} blocks"
     echo ""
     echo "    ${GREEN}✓ Deposit monitoring active${NC}"
-    echo "    ${GREEN}✓ Smart contract escrow configured${NC}"
     echo ""
     
     # Billing model info

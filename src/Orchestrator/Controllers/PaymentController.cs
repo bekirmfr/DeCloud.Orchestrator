@@ -64,7 +64,7 @@ public class PaymentController : ControllerBase
     ///
     /// Anonymous by design. Nothing here depends on the caller — this method
     /// never touches User — and every field is already public on-chain (the
-    /// escrow address is the destination of every deposit transaction). The
+    /// company wallet is the destination of every purchase). The
     /// class-level [Authorize] would only make the client's config load fail
     /// for an authentication reason it has no way to act on.
     /// </summary>
@@ -74,7 +74,6 @@ public class PaymentController : ControllerBase
     {
         var response = new DepositInfoResponse
         {
-            EscrowContractAddress = _paymentConfig.EscrowContractAddress,
             PayoutContractAddress = _paymentConfig.PayoutContractAddress,
             CompanyWalletAddress = _paymentConfig.CompanyWalletAddress,
             UsdcTokenAddress = _paymentConfig.UsdcTokenAddress,
@@ -224,7 +223,7 @@ public class PaymentController : ControllerBase
             await _statistics.GetPlatformEarningsAsync(period, StartOfRange(period, from, zone), zone)));
     }
 
-    /// <summary>Every time credits were added to the caller, newest first: purchases, and the balance carried over from the old escrow.</summary>
+    /// <summary>Every time credits were added to the caller, newest first: purchases, and the balance carried over from the old contract.</summary>
     [HttpGet("purchases")]
     public async Task<ActionResult<ApiResponse<List<CreditRow>>>> GetPurchases() =>
         Ok(ApiResponse<List<CreditRow>>.Ok(
@@ -316,7 +315,6 @@ public class PaymentController : ControllerBase
 
 public record DepositInfoResponse
 {
-    public string EscrowContractAddress { get; init; } = string.Empty;
     /// <summary>Where payees withdraw their earnings. Empty while there is none.</summary>
     public string PayoutContractAddress { get; init; } = string.Empty;
     /// <summary>Where USDC is sent to buy credits. Empty when credits cannot be bought.</summary>

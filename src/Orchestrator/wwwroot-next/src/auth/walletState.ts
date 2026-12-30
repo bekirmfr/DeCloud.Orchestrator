@@ -25,7 +25,7 @@ export interface WalletAdapter {
     disconnect(): Promise<void>;
     switchChain(chainId: number): Promise<void>;
     signMessage(message: string): Promise<string>;
-    /** Ethers signer for on-chain writes (escrow deposit/withdraw). Re-acquired on account switch. */
+    /** Ethers signer for on-chain writes (buying credits, withdrawing earnings). Re-acquired on account switch. */
     getSigner(): Promise<Signer>;
 }
 
