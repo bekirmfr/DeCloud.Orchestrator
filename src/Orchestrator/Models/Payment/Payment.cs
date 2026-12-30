@@ -40,7 +40,6 @@ public enum UsageKind
 /// Amounts are stored as Decimal128. The driver's default for decimal is a
 /// string, which MongoDB's $sum silently counts as zero.
 /// </summary>
-[BsonIgnoreExtraElements]
 public class UsageRecord
 {
     public string Id { get; set; } = Guid.NewGuid().ToString();

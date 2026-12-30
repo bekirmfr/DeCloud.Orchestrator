@@ -17,6 +17,15 @@
 		</EmbeddedResource>
 	</ItemGroup>
 
+	<!-- The shape of the stored data, as a number. Raise it only in a release that rewrites
+	     stored records so that the release before can't use them: the server then refuses to
+	     go back past it. A new field is no reason, older releases skip fields they don't know.
+	     A build without this file is from before they did. -->
+	<ItemGroup>
+		<None Remove="data-version" />
+		<Content Include="data-version" CopyToOutputDirectory="Never" CopyToPublishDirectory="PreserveNewest" />
+	</ItemGroup>
+
 	<!-- ============================================== -->
 	<!-- NuGet Package References -->
 	<!-- ============================================== -->

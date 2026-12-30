@@ -138,7 +138,6 @@ public sealed class CreditLedger
         return sums.ToDictionary(s => s["_id"].IsBsonNull ? "" : s["_id"].AsString, s => s["total"].ToDecimal());
     }
 
-    [BsonIgnoreExtraElements]
     private sealed class CreditState
     {
         [BsonId]

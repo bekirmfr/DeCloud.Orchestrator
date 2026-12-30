@@ -12,7 +12,6 @@ namespace Orchestrator.Models;
 /// part of several solutions. Whether all is as it should be is worked out when someone asks and
 /// never stored (<see cref="Services.SolutionService"/>).
 /// </summary>
-[BsonIgnoreExtraElements]
 public class Solution
 {
     public string Id { get; init; } = Guid.NewGuid().ToString();
@@ -37,7 +36,6 @@ public class Solution
 }
 
 /// <summary>A VM of a solution: either one that exists already, or one that is to be made.</summary>
-[BsonIgnoreExtraElements]
 public class SolutionPart
 {
     /// <summary>What the solution's rules call it. Also the name that a new VM gets.</summary>

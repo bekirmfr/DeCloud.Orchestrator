@@ -663,7 +663,6 @@ public enum SubdomainTier
 }
 
 /// <summary>What LazysyncManager found when it last counted the copies of a VM's blocks.</summary>
-[BsonIgnoreExtraElements] // stored ones may still have fields of an earlier release
 public sealed class CopyProgress
 {
     /// <summary>Different blocks that are on enough other nodes.</summary>
