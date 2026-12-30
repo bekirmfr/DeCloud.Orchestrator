@@ -247,9 +247,12 @@ public sealed class SnapshotCopies(
 
         var payable = new Dictionary<string, decimal>();
         var elsewhere = 0m; // what others than DeCloud are paid
+        var kept = false;
         foreach (var (nodeId, blocks) in snapshot.Holders)
-            if (blocks > 0 && await dataStore.GetNodeAsync(nodeId) is { Status: NodeStatus.Online } node && !await dataStore.LacksRelayAsync(node))
+            if (await dataStore.GetNodeAsync(nodeId) is { Status: NodeStatus.Online } node && !await dataStore.LacksRelayAsync(node))
             {
+                kept = true;
+                if (blocks == 0) continue;
                 payable[nodeId] = Math.Round(blocks * RatePerBlockHour * (decimal)(now - since).TotalHours, 12);
                 if (!platformNodes.IsOwn(node)) elsewhere += payable[nodeId];
             }
@@ -258,6 +261,7 @@ public sealed class SnapshotCopies(
         // If it can't be read this throws, and the time stays open: "we don't know" must not count as "no credit".
         var credit = await balance.GetCreditAsync(snapshot.OwnerId);
         snapshot.ChargedUntil = now;
+        if (!kept) return; // free of charge while no node has it; that says nothing about the credit
         if (!credit.Covers(cost, elsewhere) || credit.Total <= 0m)
         {
             await KeepUnpaidAsync(snapshot, now);
@@ -269,7 +273,8 @@ public sealed class SnapshotCopies(
             return;
         }
         // Saved before it is recorded: after a crash in between, some time is free and none is charged twice.
-        if (cost == 0m || !await dataStore.SaveSnapshotAsync(snapshot)) return;
+        // Nor is it if somebody else charged for this time meanwhile, such as a second click on "Delete".
+        if (cost == 0m || !await dataStore.SaveSnapshotAsync(snapshot, chargedUntil: since)) return;
         foreach (var (nodeId, amount) in payable)
             await settlement.RecordStorageRewardAsync(snapshot.OwnerId, snapshot.VmId, nodeId, amount, since, now, forSnapshot: true);
     }

@@ -125,6 +125,25 @@ public sealed class SnapshotTests(Stack stack)
     }
 
     [Fact]
+    public async Task Without_enough_credit_the_stores_never_keep_a_snapshot()
+    {
+        // Hardly more than the two minutes that a VM without copies must be paid for (0.0075 per hour).
+        var owner = await Tenant.ReadyWithCreditsAsync(stack, 0.0003m);
+        var vmId = await owner.CreateSmallVmAsync();
+        await owner.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.FromMinutes(3));
+        await owner.WaitForVmAsync(vmId, VmStatus.Stopped, TimeSpan.FromMinutes(6)); // the credit is used up
+        using var api = owner.Api();
+        // What is left, less than the smallest charge, would do for a small one. How big it is shows
+        // only once the disk was read.
+        using var taken = await api.PostAsJsonAsync($"/api/vms/{vmId}/snapshots", new { name = "for free", copies = 5 });
+        var id = (await Tenant.ReadAsync(taken, "take a snapshot")).GetProperty("data").GetString()!;
+        await Stack.Eventually("the snapshot to be given up", TimeSpan.FromMinutes(1), async () =>
+            (await RowAsync(api, vmId, id))!.Value.GetProperty("state").GetString() == "Failed");
+        Assert.Contains("credits to keep this", (await RowAsync(api, vmId, id))!.Value.GetProperty("error").GetString());
+        await owner.DeleteVmAsync(vmId);
+    }
+
+    [Fact]
     public async Task Earned_credits_pay_for_snapshots_only_on_decloud_s_own_nodes()
     {
         var owner = new Tenant(stack);

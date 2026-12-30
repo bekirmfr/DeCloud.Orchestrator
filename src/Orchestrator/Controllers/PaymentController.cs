@@ -2,6 +2,7 @@ using DeCloud.Shared.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using Orchestrator.Services;
 using Orchestrator.Models;
 using Orchestrator.Models.Payment;
 using Orchestrator.Persistence;
@@ -26,6 +27,7 @@ public class PaymentController : ControllerBase
     private readonly IBalanceService _balanceService;
     private readonly PaymentConfig _paymentConfig;
     private readonly BillingOptions _billingOptions;
+    private readonly SnapshotCopies _snapshots;
     private readonly ILogger<PaymentController> _logger;
 
     public PaymentController(
@@ -38,6 +40,7 @@ public class PaymentController : ControllerBase
         IBalanceService balanceService,
         PaymentConfig paymentConfig,
         IOptions<BillingOptions> billingOptions,
+        SnapshotCopies snapshots,
         ILogger<PaymentController> logger)
     {
         _dataStore = dataStore;
@@ -49,6 +52,7 @@ public class PaymentController : ControllerBase
         _balanceService = balanceService;
         _paymentConfig = paymentConfig;
         _billingOptions = billingOptions.Value;
+        _snapshots = snapshots;
         _logger = logger;
     }
 
@@ -112,7 +116,8 @@ public class PaymentController : ControllerBase
             var userVms = await _dataStore.GetVmsByUserAsync(userId);
             var hourlyBurnRate = userVms
                 .Where(v => v.Status == VmStatus.Running && v.BillingInfo?.IsPaused != true)
-                .Sum(v => v.BillingInfo?.HourlyRateCrypto ?? 0m);
+                .Sum(v => v.BillingInfo?.HourlyRateCrypto ?? 0m)
+                + (await _snapshots.PerHourAsync(userId)).All;
 
             var response = new BalanceResponse
             {
@@ -340,7 +345,7 @@ public record BalanceResponse
 
     /// <summary>
     /// Current hourly burn: the sum of HourlyRateCrypto across this user's
-    /// Running, non-paused VMs. Runway = Balance / HourlyBurnRate.
+    /// Running, non-paused VMs, and what their snapshots cost. Runway = Balance / HourlyBurnRate.
     ///
     /// Computed server-side because VmSummaryDto carries no billing info — a
     /// client could only re-derive it from specs, which would produce a
