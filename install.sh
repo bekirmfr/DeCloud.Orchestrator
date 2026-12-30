@@ -1371,7 +1371,6 @@ create_env_file() {
             log_error "The key for the copies of VMs could not be made"
             exit 1
         fi
-        COPY_KEY_IS_NEW=true
         log_success "Made the key that opens the encrypted copies of VMs"
     fi
 
@@ -1842,13 +1841,13 @@ print_summary() {
     echo ""
     echo "    ${YELLOW}⚠ IMPORTANT: Never commit $ENV_FILE to git${NC}"
     echo "    ${YELLOW}⚠ Backup $ENV_FILE securely (encrypted)${NC}"
-    echo "    ${YELLOW}⚠ Rotate private keys periodically${NC}"
-    if [ "${COPY_KEY_IS_NEW:-false}" = true ]; then
-        echo ""
-        echo "    ${YELLOW}⚠ NEW KEY: it opens the encrypted copies of all VMs. Keep a spare copy in a${NC}"
-        echo "    ${YELLOW}  safe place away from this server, and share it with nobody. To see it:${NC}"
-        echo "      sudo grep CopyKeys__PrivateKey $ENV_FILE"
-    fi
+    echo "    ${YELLOW}⚠ Rotate the other private keys periodically, but never CopyKeys__PrivateKey${NC}"
+    echo ""
+    echo "    ${YELLOW}⚠ CopyKeys__PrivateKey opens the encrypted copies of all VMs. If it is lost or${NC}"
+    echo "    ${YELLOW}  changed, this server can't rebuild a VM from the copies made with it.${NC}"
+    echo "    ${YELLOW}  Keep a spare copy in a safe place away from this server, and share it with${NC}"
+    echo "    ${YELLOW}  nobody. To see it:${NC}"
+    echo "      sudo grep CopyKeys__PrivateKey $ENV_FILE"
     echo ""
     
     echo "  ─────────────────────────────────────────────────────────────"
