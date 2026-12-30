@@ -6,6 +6,7 @@ using DeCloud.Shared.Models;
 using Orchestrator.Models;
 using Orchestrator.Persistence;
 using Orchestrator.Services.SystemVm;
+using Orchestrator.Services.VmScheduling;
 
 namespace Orchestrator.Services;
 
@@ -14,19 +15,12 @@ namespace Orchestrator.Services;
 /// calculation as the nodes (<see cref="ProcessorTest"/>), fills the memory and tries the disk,
 /// with this server's clock. The code in the line stands for the VM; it works once.
 /// </summary>
-public sealed class VmChecks(DataStore dataStore, ProcessorTest processorTest, BinaryReleaseResolver releases, ILogger<VmChecks> logger)
+public sealed class VmChecks(DataStore dataStore, ProcessorTest processorTest, BinaryReleaseResolver releases, ISchedulingConfigService scheduling, ILogger<VmChecks> logger)
 {
     public const string RateLimit = "vm-check";
 
     /// <summary>The release of DeCloud.Builds with the program vm-check. Apart from the system VMs' release, which moves with maintenance.</summary>
     private const string ProgramRelease = "binaries/v1.5.4";
-
-    /// <summary>
-    /// The work that one compute point stands for: a point is a quarter of a basic core (1,000 on
-    /// the old scale). The VPS node, 1,477 on that scale, did 380 million steps per second per core
-    /// (measured on 30 December 2026).
-    /// </summary>
-    public const long StepsPerPoint = 64_400_000;
 
     private static readonly TimeSpan CodeLasts = TimeSpan.FromMinutes(15);
 
@@ -73,7 +67,7 @@ public sealed class VmChecks(DataStore dataStore, ProcessorTest processorTest, B
         {
             CheckedAt = DateTime.UtcNow,
             NodeId = vm.NodeId,
-            ProcessorPercent = (int)Math.Round(100.0 * speed.AllCores / (Math.Max(vm.Spec.ComputePointCost, 1) * StepsPerPoint)),
+            ProcessorPercent = (int)Math.Round(100 * processorTest.Points(speed.AllCores, await scheduling.GetConfigAsync()) / Math.Max(vm.Spec.ComputePointCost, 1)),
             RentedMemoryBytes = vm.Spec.MemoryBytes,
             MemoryBytes = report.MemoryBytes,
             MemoryTestedBytes = report.MemoryTestedBytes,
@@ -110,6 +104,7 @@ public sealed class VmChecks(DataStore dataStore, ProcessorTest processorTest, B
             echo "$sum  $dir/vm-check" | sha256sum -c - >/dev/null || { echo "The download is damaged, please try again." >&2; exit 1; }
             chmod +x "$dir/vm-check"
             "$dir/vm-check" "$1" "$2"
+            echo "$1/app/vms/${3:-}"
 
             """.ReplaceLineEndings("\n");
     }

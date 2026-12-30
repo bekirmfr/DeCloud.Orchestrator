@@ -418,8 +418,12 @@ public class NodeSelfController : ControllerBase
 
         inventory.NodeId = nodeId;
 
-        // ── Step 1: Benchmark ────────────────────────────────────────────
-        var evaluation = await _evaluator.EvaluateNodeAsync(inventory, ct);
+        // ── Step 1: Points and tiers, from this server's own measurement ─
+        // The node lets itself be measured right before it asks for this.
+        if (node.ProcessorSpeed is not { } speed || speed.MeasuredAt < DateTime.UtcNow - ProcessorTest.GoodFor)
+            return BadRequest("The orchestrator has not just measured this node's processor. Update the node (sudo decloud update) and evaluate again.");
+
+        var evaluation = await _evaluator.EvaluateNodeAsync(inventory, speed, ct);
         if (evaluation == null)
             return StatusCode(500, "Failed to evaluate node performance");
 
@@ -428,6 +432,7 @@ public class NodeSelfController : ControllerBase
             return BadRequest($"Node performance below minimum requirements: {evaluation.RejectionReason}");
         }
 
+        inventory.Cpu.BenchmarkScore = evaluation.BenchmarkScore;
         node.HardwareInventory = inventory;
         node.PerformanceEvaluation = evaluation;
 

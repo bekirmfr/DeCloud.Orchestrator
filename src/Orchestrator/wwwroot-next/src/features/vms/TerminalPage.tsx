@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import { useAuth } from "../../auth/AuthProvider";
 import { ConnectForm, Disconnected, type Login } from "./ConnectForm";
 import { WRONG_LOGIN } from "./fileConnection";
@@ -39,6 +40,7 @@ export function TerminalPage() {
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
+    term.loadAddon(new WebLinksAddon()); // a click opens a web address in a new tab
     term.open(containerRef.current);
     fit.fit();
 

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using DeCloud.Shared;
+using DeCloud.Shared.Models;
 using Xunit;
 
 namespace DeCloud.Scenarios;
@@ -23,14 +24,31 @@ public sealed class ProcessorTests(Stack stack)
         using var node = stack.NewClient(token);
         Assert.False((await NodeAsync(node, nodeId)).TryGetProperty("processorSpeed", out _));
 
-        // It says 16 and does the work on one, a core after the other.
-        var step = await StartAsync(node, 16);
-        while (!step.TryGetProperty("result", out _))
-            step = await PlainAsync(await AnswerAsync(node, step, Work(step)));
+        // No points without the measurement.
+        var claims = new HardwareInventory
+        {
+            Cpu = new CpuInfo { PhysicalCores = 16, LogicalCores = 16, BenchmarkScore = 1_000_000 },
+            Memory = new MemoryInfo { TotalBytes = 16L << 30 },
+            Storage = [new StorageInfo { DevicePath = "/dev/sda", MountPoint = "/", TotalBytes = 1000L << 30 }],
+        };
+        using (var refused = await node.PostAsJsonAsync("/api/nodes/me/evaluate", claims))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            Assert.Contains("measured", await refused.Content.ReadAsStringAsync());
+        }
 
+        // It says 16 and does the work on one, a core after the other.
+        await MeasureAsync(node, 16);
         var speed = (await NodeAsync(node, nodeId)).GetProperty("processorSpeed");
         Assert.Equal(16, speed.GetProperty("claimedCores").GetInt32());
-        Assert.InRange(speed.GetProperty("coresDelivered").GetDouble(), 1, 3);
+        var delivered = speed.GetProperty("coresDelivered").GetDouble();
+        Assert.InRange(delivered, 1, 3);
+
+        // The points are for the work, not for the claims.
+        var evaluation = (await PlainAsync(await node.PostAsJsonAsync("/api/nodes/me/evaluate", claims))).GetProperty("performanceEvaluation");
+        Assert.NotEqual(1_000_000, evaluation.GetProperty("benchmarkScore").GetInt32());
+        var perCoreDelivered = evaluation.GetProperty("cappedBenchmarkScore").GetInt32() / 1000.0 * 4;
+        Assert.InRange(evaluation.GetProperty("totalComputePoints").GetDouble(), perCoreDelivered * (delivered - 0.2), perCoreDelivered * (delivered + 0.2));
         await DeregisterAsync(node, nodeId);
     }
 
@@ -66,6 +84,14 @@ public sealed class ProcessorTests(Stack stack)
         Assert.False((await NodeAsync(node, nodeId)).TryGetProperty("processorSpeed", out _));
         await DeregisterAsync(node, nodeId);
         await DeregisterAsync(other, otherId);
+    }
+
+    /// <summary>Lets the orchestrator measure this node, which does all the work on one core.</summary>
+    internal static async Task MeasureAsync(HttpClient node, int cores)
+    {
+        var step = await StartAsync(node, cores);
+        while (!step.TryGetProperty("result", out _))
+            step = await PlainAsync(await AnswerAsync(node, step, Work(step)));
     }
 
     internal static List<byte[]> Work(JsonElement step) =>
