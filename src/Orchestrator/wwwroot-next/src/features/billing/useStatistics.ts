@@ -135,13 +135,22 @@ export const fromTransaction = ({ resources, templateFees, relay, unspecified, .
   ({ ...t, parts: { ...resources, snapshots: 0, templateFees, relay, unspecified } });
 
 /** Credits added to the account. No transaction: the balance carried over from the old contract. */
-export interface Purchase { at: string; credits: number; txHash?: string | null }
+/** kind 1: carried over, 2: bought, 3: earned, with what for in `text`. */
+export interface Purchase { at: string; credits: number; txHash?: string | null; kind?: number | string; text?: string | null }
+
+export const isEarned = (p: Purchase) => p.kind === 3 || p.kind === "Earned";
+/** Where credits came from, if not from a payment on the chain. */
+export const originOf = (p: Purchase) =>
+  isEarned(p) ? `Earned credits${p.text ? `: ${p.text}` : ""}` : "Carried over from the old contract";
 
 // Lists as text: tabs to paste into a sheet or commas for a CSV file. Plain digits, never 1e-7.
 // What a node earns with snapshots counts as replication, here and in the payout contract.
 const EARNED = PARTS.filter((p) => p.key !== "snapshots");
 const digits = (n: number) => n.toFixed(9).replace(/\.?0+$/, "");
 const asText = (lines: string[][], separator: "\t" | ",") => lines.map((line) => line.join(separator)).join("\r\n");
+
+/** Text that somebody chose: quoted, and never the start of a formula in a sheet. */
+const name = (text: string) => `"${text.replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""')}"`;
 
 /** The transactions with every column and digit. */
 export function transactionsText(rows: Transaction[], symbol: string, separator: "\t" | ","): string {
@@ -154,15 +163,13 @@ export function transactionsText(rows: Transaction[], symbol: string, separator:
 
 export function purchasesText(rows: Purchase[], separator: "\t" | ","): string {
   return asText([
-    ["Added (UTC)", "Credits", "Payment"],
-    ...rows.map((p) => [p.at, digits(p.credits), p.txHash ?? "carried over from the old contract"]),
+    ["Added (UTC)", "Credits", "From"],
+    ...rows.map((p) => [p.at, digits(p.credits), p.txHash ?? (p.text ? name(originOf(p)) : originOf(p))]),
   ], separator);
 }
 
 /** The platform's fees with every digit: a line for each source in each period. */
 export function platformText(rows: StatRow[], symbol: string, separator: "\t" | ","): string {
-  // Node and template names are chosen by their owners: quote them, and let none start a formula in a sheet.
-  const name = (text: string) => `"${text.replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""')}"`;
   return asText([
     ["From (UTC)", "Source", `Fee (${symbol})`, ...EARNED.map((p) => p.label)],
     ...rows.map((r) => [new Date(r.start).toISOString(), name(r.name), digits(r.total),

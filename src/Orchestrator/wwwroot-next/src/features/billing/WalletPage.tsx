@@ -65,6 +65,11 @@ export function WalletPage() {
                                     {days == null ? "No active spend" : `Runway: ${formatRunway(days)}`}
                                     {bal.hourlyBurnRate > 0 ? ` · ${rate(bal.hourlyBurnRate)}` : ""}
                                 </div>
+                                {(bal.ownNodesOnly ?? 0) >= 0.01 && (
+                                    <div style={{ marginTop: 4, fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>
+                                        {bal.ownNodesOnly!.toFixed(2)} of them earned, for VMs on DeCloud's own nodes with free templates
+                                    </div>
+                                )}
                             </div>
                             <button className="btn-primary" disabled={!connected || !info} onClick={() => setDepositOpen(true)}>Buy credits</button>
                         </div>

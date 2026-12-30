@@ -25,7 +25,7 @@ namespace Orchestrator.Services;
 /// has it too, nor if it belongs to the VM's own copies there, which the VM pays for.
 /// </summary>
 public sealed class SnapshotCopies(
-    DataStore dataStore, ISettlementService settlement, IBalanceService balance, NoticeService notices,
+    DataStore dataStore, ISettlementService settlement, IBalanceService balance, PlatformNodes platformNodes, NoticeService notices,
     CreditLedger credits, PricingConfig pricing, IHttpClientFactory http, ILogger<SnapshotCopies> logger)
 {
     /// <summary>A charge for less time waits for the next check: a line per check and node would be many.</summary>
@@ -44,8 +44,17 @@ public sealed class SnapshotCopies(
 
     public decimal PerHour(VmSnapshot snapshot) => snapshot.Holders.Values.Sum() * RatePerBlockHour;
 
-    public async Task<decimal> PerHourAsync(string ownerId) =>
-        (await dataStore.GetLiveSnapshotsAsync(ownerId)).Where(s => s.UnpaidSince == null).Sum(PerHour);
+    /// <summary>What the owner's snapshots cost, and the part of it that others than DeCloud are paid.</summary>
+    public async Task<(decimal All, decimal Elsewhere)> PerHourAsync(string ownerId)
+    {
+        var (all, elsewhere) = (0m, 0m);
+        foreach (var (nodeId, blocks) in (await dataStore.GetLiveSnapshotsAsync(ownerId)).Where(s => s.UnpaidSince == null).SelectMany(s => s.Holders))
+        {
+            all += blocks * RatePerBlockHour;
+            if (!await platformNodes.IsOwnAsync(nodeId)) elsewhere += blocks * RatePerBlockHour;
+        }
+        return (all, elsewhere);
+    }
 
     /// <summary>The snapshots that a node's block store signed for: it has all of each.</summary>
     public async Task ClaimAsync(string nodeId, Dictionary<string, SignedConfirmation> confirmations)
@@ -237,15 +246,19 @@ public sealed class SnapshotCopies(
         if (now - since < ChargedPeriod && !final && snapshot.UnpaidSince == null) return;
 
         var payable = new Dictionary<string, decimal>();
+        var elsewhere = 0m; // what others than DeCloud are paid
         foreach (var (nodeId, blocks) in snapshot.Holders)
             if (blocks > 0 && await dataStore.GetNodeAsync(nodeId) is { Status: NodeStatus.Online } node && !await dataStore.LacksRelayAsync(node))
+            {
                 payable[nodeId] = Math.Round(blocks * RatePerBlockHour * (decimal)(now - since).TotalHours, 12);
+                if (!platformNodes.IsOwn(node)) elsewhere += payable[nodeId];
+            }
         var cost = payable.Values.Sum();
 
         // If it can't be read this throws, and the time stays open: "we don't know" must not count as "no credit".
-        var available = await balance.GetAvailableBalanceAsync(snapshot.OwnerId);
+        var credit = await balance.GetCreditAsync(snapshot.OwnerId);
         snapshot.ChargedUntil = now;
-        if (available < cost || available <= 0m)
+        if (!credit.Covers(cost, elsewhere) || credit.Total <= 0m)
         {
             await KeepUnpaidAsync(snapshot, now);
             return; // unpaid time is never charged for later
@@ -275,9 +288,9 @@ public sealed class SnapshotCopies(
         }
         else if (now >= deletedAt - LastWarning)
             await notices.AddAsync(snapshot.OwnerId, $"snapshots-unpaid-last:{lastAdded}", VmMessageLevel.Error,
-                $"There is no credit for your snapshots. They are deleted on {deletedAt:d MMM yyyy}. Buy credits to keep them.", "/wallet");
+                $"There is no credit left that can pay for your snapshots. They are deleted on {deletedAt:d MMM yyyy}. Buy credits to keep them.", "/wallet");
         else
             await notices.AddAsync(snapshot.OwnerId, $"snapshots-unpaid:{lastAdded}", VmMessageLevel.Warning,
-                $"There is no credit left for your snapshots. They are kept until {deletedAt:d MMM yyyy} and then deleted. Buy credits to keep them.", "/wallet");
+                $"There is no credit left that can pay for your snapshots. They are kept until {deletedAt:d MMM yyyy} and then deleted. Buy credits to keep them.", "/wallet");
     }
 }

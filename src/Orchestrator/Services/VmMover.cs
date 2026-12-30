@@ -100,6 +100,7 @@ public sealed class VmMover : BackgroundService
 
     private readonly NoticeService _notices;
     private readonly SnapshotNodes _snapshots;
+    private readonly PlatformNodes _platformNodes;
 
     private const int BlocksPerQuestion = 250; // about 15 KB, and as much for the answer
 
@@ -110,7 +111,7 @@ public sealed class VmMover : BackgroundService
         DataStore dataStore, IVmSchedulingService scheduling, IVmService vms, IVmLifecycleManager lifecycle,
         IVmNotificationService notifications, VmRebuilder rebuilder, CreditLimit creditLimit, VmPartners partners,
         ISchedulingConfigService config, IConstraintEvaluator constraints, IHttpClientFactory http,
-        IOptions<MoveOptions> options, NoticeService notices, SnapshotNodes snapshots, ILogger<VmMover> logger)
+        IOptions<MoveOptions> options, NoticeService notices, SnapshotNodes snapshots, PlatformNodes platformNodes, ILogger<VmMover> logger)
     {
         _dataStore = dataStore;
         _scheduling = scheduling;
@@ -126,6 +127,7 @@ public sealed class VmMover : BackgroundService
         _options = options.Value;
         _notices = notices;
         _snapshots = snapshots;
+        _platformNodes = platformNodes;
         _logger = logger;
     }
 
@@ -157,9 +159,10 @@ public sealed class VmMover : BackgroundService
         return refusal == null ? size : throw new MoveRefusedException("INVALID_SIZE", refusal);
     }
 
-    /// <summary>These rules, and those that the author of the VM's template fixed.</summary>
+    /// <summary>These rules, those that the author of the VM's template fixed, and what the owner's credits can pay for.</summary>
     public async Task<List<Constraint>> RulesAsync(VirtualMachine vm, List<Constraint>? constraints) =>
-        (await _dataStore.GetTemplateOfVmAsync(vm))?.WithFixedRules(constraints) ?? constraints ?? [];
+        await _creditLimit.WithOwnNodesAsync(
+            vm, (await _dataStore.GetTemplateOfVmAsync(vm))?.WithFixedRules(constraints) ?? constraints);
 
     /// <summary>
     /// The VM's own node, or why the VM can't stay there with this size and these rules.
@@ -310,7 +313,7 @@ public sealed class VmMover : BackgroundService
             if (chosen.RejectionReason != null)
                 throw new MoveRefusedException("NODE_REJECTED", $"This node can't take the VM: {chosen.RejectionReason}");
 
-            await BeginWithinCreditAsync(vm, chosen.HourlyRate, byOwner, BeginAsync, ct);
+            await BeginWithinCreditAsync(vm, chosen.HourlyRate, chosen.Node, byOwner, BeginAsync, ct);
 
             async Task BeginAsync()
             {
@@ -394,7 +397,7 @@ public sealed class VmMover : BackgroundService
             return;
         }
 
-        await BeginWithinCreditAsync(vm, node.HourlyRate, byOwner: true, async () =>
+        await BeginWithinCreditAsync(vm, node.HourlyRate, node.Node, byOwner: true, async () =>
         {
             var (reserved, rejection) = await _scheduling.ReserveNodeForVmAsync(
                 vm.Spec.GrowthTo(vm.Spec.With(size)), node.Node.Id, bypassChecks: true, ct: ct);
@@ -437,7 +440,7 @@ public sealed class VmMover : BackgroundService
 
             // It starts at the end, so one that is off must be paid for like any that is started.
             if (vm.Status == VmStatus.Running) await BeginAsync();
-            else if (await _creditLimit.StartAsync(vm.OwnerId!, [(vm, vm.BillingInfo.HourlyRateCrypto)], BeginAsync, ct) is { } refusal)
+            else if (await _creditLimit.StartAsync(vm.OwnerId!, [(vm, vm.BillingInfo.HourlyRateCrypto, vm.NodeId)], BeginAsync, ct) is { } refusal)
                 throw new MoveRefusedException("INSUFFICIENT_BALANCE", refusal);
         }
         finally
@@ -486,13 +489,14 @@ public sealed class VmMover : BackgroundService
             $"{spec.VirtualCpuCores} CPU core{(spec.VirtualCpuCores == 1 ? "" : "s")}, {spec.MemoryBytes / gb:0.##} GB memory and {spec.DiskBytes / gb:0.##} GB disk");
     }
 
-    /// <summary>What costs no more than now is always allowed.</summary>
+    /// <summary>What costs no more than now is always allowed, unless earned credits pay for it now and can't there.</summary>
     private async Task BeginWithinCreditAsync(
-        VirtualMachine vm, decimal hourlyRate, bool byOwner, Func<Task> begin, CancellationToken ct)
+        VirtualMachine vm, decimal hourlyRate, Node node, bool byOwner, Func<Task> begin, CancellationToken ct)
     {
-        if (!byOwner || hourlyRate <= vm.BillingInfo.HourlyRateCrypto)
+        if (!byOwner || hourlyRate <= vm.BillingInfo.HourlyRateCrypto
+                && (_platformNodes.IsOwn(node) || !await _platformNodes.IsOwnAsync(vm.NodeId)))
             await begin();
-        else if (await _creditLimit.StartAsync(vm.OwnerId!, [(vm, hourlyRate)], begin, ct) is { } refusal)
+        else if (await _creditLimit.StartAsync(vm.OwnerId!, [(vm, hourlyRate, node.Id)], begin, ct) is { } refusal)
             throw new MoveRefusedException("INSUFFICIENT_BALANCE", refusal);
     }
 

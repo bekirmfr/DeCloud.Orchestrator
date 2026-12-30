@@ -38,6 +38,7 @@ public class BillingService : BackgroundService
     private readonly NoticeService _notices;
     private readonly CreditLedger _credits;
     private readonly SnapshotCopies _snapshots;
+    private readonly PlatformNodes _platformNodes;
     private readonly ILogger<BillingService> _logger;
     private readonly BillingOptions _options;
     private readonly PricingConfig _pricing;
@@ -54,6 +55,7 @@ public class BillingService : BackgroundService
         NoticeService notices,
         CreditLedger credits,
         SnapshotCopies snapshots,
+        PlatformNodes platformNodes,
         IOptions<BillingOptions> options,
         PricingConfig pricing,
         ILogger<BillingService> logger)
@@ -66,6 +68,7 @@ public class BillingService : BackgroundService
         _notices = notices;
         _credits = credits;
         _snapshots = snapshots;
+        _platformNodes = platformNodes;
         _options = options.Value;
         _pricing = pricing;
         _logger = logger;
@@ -294,7 +297,10 @@ public class BillingService : BackgroundService
             var shouldResume =
                 vm.BillingInfo.PauseReason != PauseReasonInsufficientBalance || // the node: it returned
                                                                                 // early above if still away
-                await _balanceService.GetAvailableBalanceAsync(vm.OwnerId) >= vm.BillingInfo.HourlyRateCrypto;
+                (await _balanceService.GetCreditAsync(vm.OwnerId)).Covers(
+                    vm.BillingInfo.HourlyRateCrypto,
+                    Elsewhere(vm.BillingInfo.HourlyRateCrypto, vm.BillingInfo.HourlyRateSplit?.Replication ?? 0m,
+                        node, await GetPayableHoldersAsync(vm)));
 
             if (shouldResume)
             {
@@ -391,7 +397,8 @@ public class BillingService : BackgroundService
         // Read the balance before closing the period. If it cannot be read (the
         // RPC server is down) this throws and the period simply stays open: "we
         // don't know" must not be treated as "no money".
-        var balance = await _balanceService.GetAvailableBalanceAsync(vm.OwnerId);
+        var credit = await _balanceService.GetCreditAsync(vm.OwnerId);
+        var elsewhere = Elsewhere(cost, split?.Replication ?? 0m, node, holders);
 
         // From here the period is closed: either charged below, or (no funds)
         // deliberately not charged — the balance hold starts a fresh period on
@@ -410,7 +417,7 @@ public class BillingService : BackgroundService
         // BALANCE CHECK
         // ═══════════════════════════════════════════════════════════════════════
 
-        if (balance < cost)
+        if (!credit.Covers(cost, elsewhere))
         {
             _logger.LogWarning(
                 "⚠️ Insufficient balance for user {UserId}, pausing billing for VM {VmId}",
@@ -471,7 +478,7 @@ public class BillingService : BackgroundService
         }
 
         if (evt.Trigger != BillingTrigger.VmStop)
-            await WarnIfCreditIsLowAsync(vm, balance - cost);
+            await WarnIfCreditIsLowAsync(vm, new Credit(credit.Total - cost, credit.Elsewhere - elsewhere), elsewhere > 0m);
 
         _logger.LogInformation(
             "✓ Billed VM {VmId}: {Cost:F4} USDC for {Duration}, trigger={Trigger}, " +
@@ -493,13 +500,17 @@ public class BillingService : BackgroundService
     {
         if (vm.BillingInfo.UnpaidStopAt == null)
         {
-            const string notice = "Stopped because your credit ran out. The disk is kept: buy credits to start it again.";
+            var onlyEarned = (await _balanceService.GetCreditAsync(vm.OwnerId!)).OwnNodesOnly >= vm.BillingInfo.HourlyRateCrypto;
+            var notice = onlyEarned
+                ? "Stopped because your bought credits ran out. Earned credits only pay on DeCloud's own nodes. The disk is kept: buy credits to start it again."
+                : "Stopped because your credit ran out. The disk is kept: buy credits to start it again.";
             vm.BillingInfo.UnpaidStopAt = DateTime.UtcNow;
             vm.PushMessage(notice, VmMessageLevel.Warning, "billing");
             await _dataStore.SaveVmAsync(vm);
             await _notifications.BroadcastStatusAsync(vm.Id, vm.OwnerId, vm.Status, notice);
-            await TellOwnerAsync(vm, "credit-out", VmMessageLevel.Error,
-                "Your credit ran out, so your VMs are stopped. The disks are kept: buy credits to start them again.");
+            await TellOwnerAsync(vm, onlyEarned ? "bought-out" : "credit-out", VmMessageLevel.Error, onlyEarned
+                ? "Your bought credits ran out, so your VMs outside DeCloud's own nodes are stopped. The disks are kept: buy credits to start them again."
+                : "Your credit ran out, so your VMs are stopped. The disks are kept: buy credits to start them again.");
         }
 
         // Ask the guest to shut down first. If it is still Stopping a billing cycle
@@ -513,16 +524,29 @@ public class BillingService : BackgroundService
     /// Tell the owner once when the credit left after this charge lasts less than
     /// <see cref="BillingOptions.LowCreditWarning"/> at what their VMs cost now.
     /// </summary>
-    private async Task WarnIfCreditIsLowAsync(VirtualMachine vm, decimal creditLeft)
+    /// <param name="paysOthers">Whether somebody else than DeCloud is paid for this VM, so that earned credits don't help.</param>
+    private async Task WarnIfCreditIsLowAsync(VirtualMachine vm, Credit left, bool paysOthers)
     {
         // What the owner's VMs cost per hour: only those really being charged.
-        var perHour = (await _dataStore.GetVmsByUserAsync(vm.OwnerId!))
+        var charged = (await _dataStore.GetVmsByUserAsync(vm.OwnerId!))
             .Where(v => v.Status == VmStatus.Running && v.BillingInfo?.IsPaused != true)
-            .Sum(v => v.BillingInfo?.HourlyRateCrypto ?? 0m)
-            + await _snapshots.PerHourAsync(vm.OwnerId!);
+            .ToList();
+        var snapshots = await _snapshots.PerHourAsync(vm.OwnerId!);
+        var perHour = charged.Sum(v => v.BillingInfo?.HourlyRateCrypto ?? 0m) + snapshots.All;
         if (perHour <= 0m) return;
 
-        var lasts = TimeSpan.FromHours((double)Math.Min(creditLeft / perHour, 100_000m));
+        var hours = Math.Min(left.Total / perHour, 100_000m);
+        var bought = false;
+        if (paysOthers && left.OwnNodesOnly > 0m)
+        {
+            var elsewhere = snapshots.Elsewhere;
+            foreach (var v in charged)
+                if (!await _platformNodes.IsOwnAsync(v.NodeId)) elsewhere += v.BillingInfo?.HourlyRateCrypto ?? 0m;
+            bought = elsewhere > 0m && left.Elsewhere / elsewhere < hours;
+            if (bought) hours = left.Elsewhere / elsewhere;
+        }
+        var lasts = TimeSpan.FromHours((double)hours);
+        var credit = bought ? "Your bought credits last" : "Your credit lasts";
         if (lasts >= _options.LowCreditWarning)
         {
             if (vm.BillingInfo.LowCreditWarnedAt == null) return;
@@ -533,14 +557,14 @@ public class BillingService : BackgroundService
 
         if (vm.BillingInfo.LowCreditWarnedAt != null) return;
 
-        var warning = $"Your credit lasts about {CreditLimit.Describe(lasts)} at the current usage. " +
+        var warning = $"{credit} about {CreditLimit.Describe(lasts)} at the current usage. " +
                       "This VM is stopped when it reaches zero. Buy credits to keep it running.";
         vm.BillingInfo.LowCreditWarnedAt = DateTime.UtcNow;
         vm.PushMessage(warning, VmMessageLevel.Warning, "billing");
         await _dataStore.SaveVmAsync(vm);
         await _notifications.BroadcastStatusAsync(vm.Id, vm.OwnerId, vm.Status, warning);
         await TellOwnerAsync(vm, "credit-low", VmMessageLevel.Warning,
-            $"Your credit lasts about {CreditLimit.Describe(lasts)} at the current usage. " +
+            $"{credit} about {CreditLimit.Describe(lasts)} at the current usage. " +
             "Your VMs are stopped when it reaches zero. Buy credits to keep them running.");
     }
 
@@ -564,6 +588,19 @@ public class BillingService : BackgroundService
                 payable.Add((nodeId, share));
         }
         return payable;
+    }
+
+    /// <summary>
+    /// The part of a cost that others than DeCloud are paid: the host, unless it is DeCloud's own
+    /// node, and the holders of copies for which that is true.
+    /// </summary>
+    private decimal Elsewhere(decimal cost, decimal replication, Node host, List<(string NodeId, decimal Share)> holders)
+    {
+        var shares = holders.Sum(h => h.Share);
+        var others = holders
+            .Where(h => !_dataStore.ActiveNodes.TryGetValue(h.NodeId, out var node) || !_platformNodes.IsOwn(node))
+            .Sum(h => h.Share);
+        return (_platformNodes.IsOwn(host) ? 0m : cost - replication) + (shares > 0m ? replication * others / shares : 0m);
     }
 
     /// <summary>Divide an amount by share. The last holder takes what rounding leaves, so the parts add up exactly.</summary>

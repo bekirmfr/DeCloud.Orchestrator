@@ -625,6 +625,7 @@ country is confirmed by its internet address, whatever the operator. See
 | `ConstraintTargets.Node.Gpu.ProxiedAvailable` | `node.gpu.proxiedAvailable` | `SupportsGpu && Gpus.Count > 0 && HasProxiedCapableGpu` | bool |
 | `ConstraintTargets.Node.Gpu.PassthroughAvailable` | `node.gpu.passthroughAvailable` | `SupportsGpu && Gpus.Count > 0 && HasPassthroughCapableGpu` | bool |
 | `ConstraintTargets.Node.HasActiveBlockStore` | `node.hasActiveBlockStore` | `Node.BlockStoreInfo?.Status == BlockStoreStatus.Active` | bool |
+| `ConstraintTargets.Node.PlatformOwned` | `node.platformOwned` | `PlatformNodes.IsOwn`: the node's wallet is the company's or the admin's, and so is its relay's. Added by the server for customers who have only earned credits; binds the VM's copies too | bool |
 | `ConstraintTargets.Node.Hardware.HasGpu` | `node.hardware.hasGpu` | `Node.HardwareInventory.SupportsGpu` | bool |
 | `ConstraintTargets.Node.Hardware.HasNvme` | `node.hardware.hasNvme` | `Node.HardwareInventory.Storage.Any(s => s.Type == StorageType.NVMe)` | bool |
 | `ConstraintTargets.Node.Hardware.HighBandwidth` | `node.hardware.highBandwidth` | Outdated, kept for stored rules: the network card's claim. Use `node.network.speedMbps` | bool |

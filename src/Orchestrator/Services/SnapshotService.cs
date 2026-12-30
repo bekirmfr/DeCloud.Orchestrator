@@ -23,7 +23,7 @@ public sealed class SnapshotRefusedException(string code, string message) : Exce
 /// It stays until its owner deletes it, also if the VM is gone.
 /// </summary>
 public sealed class SnapshotService(
-    DataStore dataStore, SnapshotNodes nodes, SnapshotCopies copies, CreditLimit creditLimit,
+    DataStore dataStore, SnapshotNodes nodes, SnapshotCopies copies, CreditLimit creditLimit, PlatformNodes platformNodes,
     IConstraintEvaluator constraints, NoticeService notices, ILogger<SnapshotService> logger) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
@@ -50,8 +50,10 @@ public sealed class SnapshotService(
         if (vm.Move != null) throw new SnapshotRefusedException("MOVING", "The VM is being changed or moved. Take the snapshot when that is done.");
         if (vm.Status is not (VmStatus.Running or VmStatus.Stopped) || await dataStore.GetNodeAsync(vm.NodeId) is not { } node)
             throw new SnapshotRefusedException("INVALID_STATE", "The VM must be running or stopped.");
-        if (!(await dataStore.GetAllNodesAsync()).Any(n => n.Id != node.Id && n is { Status: NodeStatus.Online, BlockStoreInfo: not null } && Allows(vm, n)))
-            throw new SnapshotRefusedException("NO_STORE", "No other node that fits this VM's location rules can keep a snapshot now. Please try again later.");
+        var keepers = (await dataStore.GetAllNodesAsync())
+            .Where(n => n.Id != node.Id && n is { Status: NodeStatus.Online, BlockStoreInfo: not null } && Allows(vm, n)).ToList();
+        if (keepers.Count == 0)
+            throw new SnapshotRefusedException("NO_STORE", "No other node that fits this VM's rules can keep a snapshot now. Please try again later.");
 
         await _oneAtATime.WaitAsync(ct);
         try
@@ -61,7 +63,8 @@ public sealed class SnapshotService(
             if (live.Any(s => s.VmId == vm.Id && s.State != VmSnapshotState.Ready))
                 throw new SnapshotRefusedException("BUSY", "Another snapshot of this VM is still being taken or copied.");
             var most = (await ExpectedBlocksAsync(vm) ?? 0) * numberOfCopies * copies.RatePerBlockHour;
-            if (await creditLimit.RefusalAsync(ownerId, [], most) is { } refusal)
+            // The stores choose among them by themselves, so it can be any.
+            if (await creditLimit.RefusalAsync(ownerId, [], (most, keepers.All(platformNodes.IsOwn) ? 0m : most)) is { } refusal)
                 throw new SnapshotRefusedException("INSUFFICIENT_BALANCE", refusal);
 
             var snapshot = new VmSnapshot
@@ -89,7 +92,7 @@ public sealed class SnapshotService(
     }
 
     private bool Allows(VirtualMachine vm, Node node) =>
-        (vm.Spec.Constraints ?? []).Where(c => ConstraintTargets.Node.IsLocation(c.Target)).All(c => constraints.Evaluate(c, node).Passed);
+        (vm.Spec.Constraints ?? []).Where(c => ConstraintTargets.Node.BindsCopies(c.Target)).All(c => constraints.Evaluate(c, node).Passed);
 
     /// <summary>The owner's snapshot of this VM.</summary>
     public async Task<VmSnapshot> GetAsync(string ownerId, string vmId, string id) =>
