@@ -895,8 +895,11 @@ recipe_copy_encryption() {
     docker kill "$NODE_B" >/dev/null
     sed -i '/^COPY_PRIVATE_KEY=/d' "$RUN_DIR/stack.env"
     echo "COPY_PRIVATE_KEY=$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 | openssl pkcs8 -topk8 -nocrypt -outform DER | base64 -w0)" >>"$RUN_DIR/stack.env"
+    # Its tunnel stays up: it belongs to Caddy's container. Only the files are in the replaced one.
+    docker cp "$ORCH:/etc/wireguard" "$RUN_DIR/wireguard" >/dev/null
     lab_compose up -d --wait --no-deps orchestrator
-    docker exec "$ORCH" /lab/orchestrator-wg.sh
+    docker cp "$RUN_DIR/wireguard" "$ORCH:/etc/" >/dev/null
+    rm -r "$RUN_DIR/wireguard"
     sign_in
     wait_for 1500 "the new node to ask for both keys" locks_waiting "$vm" 2
     sleep 30
