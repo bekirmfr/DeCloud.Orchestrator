@@ -322,7 +322,7 @@ public class TemplateService : ITemplateService
             // Content that changes in place is a new version, and the script led to the one before.
             if (existing is { Status: TemplateStatus.Published } && !string.IsNullOrEmpty(template.UpgradeScript) &&
                 template.UpgradeScript == existing.UpgradeScript && !TemplateVersion.Of(existing, 0).HasContentOf(template))
-                template.UpgradeScript = null;
+                (template.UpgradeScript, template.UpgradesFromAnyVersion) = (null, false);
 
             // Validate before updating
             var validation = await ValidateTemplateAsync(template);
@@ -588,7 +588,7 @@ public class TemplateService : ITemplateService
         revision.RejectionReason = null;
         revision.CreatedAt = DateTime.UtcNow;
         revision.UpdatedAt = DateTime.UtcNow;
-        revision.UpgradeScript = null; // that one led to the parent
+        (revision.UpgradeScript, revision.UpgradesFromAnyVersion) = (null, false); // that one led to the parent
         // Accrued history belongs to the live parent, not the revision.
         revision.AverageRating = 0;
         revision.TotalReviews = 0;

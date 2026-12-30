@@ -23,7 +23,7 @@ export interface UpgradeVersion {
 
 export interface UpgradeOffer {
   fromVersion: string;
-  versions: UpgradeVersion[]; // all that are newer, the oldest first
+  versions: UpgradeVersion[]; // those that the VM goes through, the newest last
   refusal?: string | null;
   needsRestart: boolean;      // false: the VM isn't touched
 }

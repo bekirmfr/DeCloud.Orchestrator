@@ -82,6 +82,7 @@ const HELP = {
     varResolverKey: "Advanced: bind to a platform resolver with a different name. Defaults to the variable name.",
     artifacts: "Files attached to the template. External (HTTPS + SHA256) or inline (small text/config, or an uploaded file). Binaries must be external.",
     upgrade: "Owners decide whether they upgrade, and see the script first. It runs as root in a VM of the version before this one, then the VM restarts and its ports are checked. If the script ends with an error or a port doesn't get ready, the VM gets its old disk back. Artifact variables such as ${ARTIFACT_URL:name} work as in cloud-init.",
+    upgradesFromAnyVersion: "Without the tick, a VM that is several versions behind goes through each version in between. With it, the VM skips them. Use it if one of the older scripts turned out to be broken.",
     visibility: "Public appears in the marketplace; Private is visible only to you.",
     pricingModel: "Free, or a one-time fee charged each time someone deploys it. A customer can also export an image of their VM and run it elsewhere without another fee.",
     templatePrice: "Credits charged per deploy, used when pricing is Per deploy. One credit is 1 USD; your share is paid out in USDC.",
@@ -283,6 +284,7 @@ export function CreateTemplatePage() {
                         <textarea aria-label="Upgrade script" style={{ width: "100%", minHeight: 160, fontFamily: "var(--font-mono)" }} value={form.upgradeScript}
                             placeholder={"#!/bin/bash\nset -euo pipefail\napt-get update\napt-get install -y my-app=2.0"} onChange={(e) => set("upgradeScript", e.target.value)} />
                     )}
+                    {form.upgradeWay !== "none" && chk("This works from every older version", "upgradesFromAnyVersion", HELP.upgradesFromAnyVersion)}
                 </div>
             )}
 

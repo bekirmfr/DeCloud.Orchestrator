@@ -66,7 +66,11 @@ public sealed class VmUpgradeService(
         vm.TemplateId is { } templateId && vm.TemplateVersionNumber > 0 && vm.Role == VmRole.General &&
         // One that was taken off the market is not for running VMs either.
         await dataStore.GetTemplateByIdAsync(templateId) is { Status: TemplateStatus.Published }
-            ? await dataStore.GetTemplateVersionsAfterAsync(templateId, vm.TemplateVersionNumber) : [];
+            ? Way(await dataStore.GetTemplateVersionsAfterAsync(templateId, vm.TemplateVersionNumber)) : [];
+
+    /// <summary>What is left to go through: nothing before a version that can be reached from any older one.</summary>
+    private static List<TemplateVersion> Way(List<TemplateVersion> versions) =>
+        versions[Math.Max(0, versions.FindLastIndex(v => v.Template is { UpgradesFromAnyVersion: true, UpgradeScript: not null }))..];
 
     private static VmUpgradeVersion Describe(TemplateVersion v) => new(v.Number, v.Template.Version, v.PublishedAt, v.Template.UpgradeScript);
 
@@ -138,8 +142,8 @@ public sealed class VmUpgradeService(
     public async Task<VmUpgradeJob?> JobAsync(VirtualMachine vm)
     {
         if (vm.Upgrade is not { IsOnNode: true } upgrade || await dataStore.GetNodeAsync(vm.NodeId) is not { } node) return null;
-        var versions = (await dataStore.GetTemplateVersionsAfterAsync(vm.TemplateId!, vm.TemplateVersionNumber))
-            .Where(v => v.Number <= upgrade.ToNumber).ToList();
+        var versions = Way((await dataStore.GetTemplateVersionsAfterAsync(vm.TemplateId!, vm.TemplateVersionNumber))
+            .Where(v => v.Number <= upgrade.ToNumber).ToList());
         if (versions.Count == 0) return null;
         var architecture = VmImage.NormaliseArchTag(node.HardwareInventory?.Cpu?.Architecture) ?? "amd64";
         return new VmUpgradeJob(

@@ -127,7 +127,7 @@ export function TemplateInspectSections({ template: t }: { template: VmTemplate 
                 </div>
             ))}
 
-            {(t.parentTemplateId || t.upgradeScript != null) && sec("VMs that already run", (
+            {(t.parentTemplateId || t.upgradeScript != null) && sec(`VMs that already run${t.upgradesFromAnyVersion ? ", of every older version" : ""}`, (
                 t.upgradeScript?.trim() ? <pre style={preStyle}>{t.upgradeScript}</pre>
                     : <span style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>
                         {t.upgradeScript == null ? "They stay on their version." : "Nothing has to change in them. They only get the new version number."}

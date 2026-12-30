@@ -99,6 +99,12 @@ public sealed class UpgradeTests(Stack stack)
         Assert.Equal(HttpStatusCode.Conflict, (await UpgradeAsync(api, second, 4)).StatusCode);
         Assert.Empty((await owner.NoticesAboutAsync("Version 1.3.0")));
 
+        // One that works from any older version leads past the broken one and the gap.
+        await NewVersionAsync(author, templateId, "1.4.0", "echo from anywhere", command: "true", fromAny: true);
+        Assert.Equal(["1.4.0"], (await OfferAsync(api, first)).GetProperty("versions").EnumerateArray().Select(v => v.GetProperty("version").GetString()));
+        await Tenant.ReadAsync(await UpgradeAsync(api, first, 5), "upgrade");
+        Assert.Equal("1.4.0", (await EndAsync(owner, first)).GetProperty("templateVersion").GetString());
+
         foreach (var vmId in new[] { first, second })
             await Tenant.ReadAsync(await api.DeleteAsync($"/api/vms/{vmId}?snapshots=true"), "delete the VM");
 
@@ -147,7 +153,8 @@ public sealed class UpgradeTests(Stack stack)
 
     /// <summary>Published and seen by the server's loop, so that owners were told.</summary>
     private async Task NewVersionAsync(
-        Tenant author, string templateId, string version, string? script, int? port = null, string? command = null, decimal? price = null)
+        Tenant author, string templateId, string version, string? script, int? port = null, string? command = null, decimal? price = null,
+        bool fromAny = false)
     {
         using var api = author.Api();
         var revised = await Tenant.ReadAsync(await api.PostAsync($"/api/marketplace/templates/{templateId}/revise", null), "revise");
@@ -156,6 +163,7 @@ public sealed class UpgradeTests(Stack stack)
         var id = (string)draft["id"]!;
         draft["version"] = version;
         draft["upgradeScript"] = script;
+        draft["upgradesFromAnyVersion"] = fromAny;
         if (price != null) draft["templatePrice"] = price;
         if (port != null) draft["exposedPorts"]![0]!["port"] = port;
         if (command != null)

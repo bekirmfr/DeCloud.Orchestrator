@@ -69,7 +69,7 @@ export interface TemplateForm {
   containerImage: string; cloudInitTemplate: string;
   defaultAccessUrl: string; defaultUsername: string; useGeneratedPassword: boolean;
   visibility: number; pricingModel: number; templatePrice: number; estimatedCostPerHour: number;
-  upgradeWay: UpgradeWay; upgradeScript: string;
+  upgradeWay: UpgradeWay; upgradeScript: string; upgradesFromAnyVersion: boolean;
   envVars: EnvRow[]; ports: PortRow[]; variables: VarRow[]; artifacts: ArtifactRow[];
 }
 
@@ -87,7 +87,7 @@ export const emptyForm: TemplateForm = {
   containerImage: "", cloudInitTemplate: "",
   defaultAccessUrl: "", defaultUsername: "", useGeneratedPassword: true,
   visibility: 0, pricingModel: 0, templatePrice: 0, estimatedCostPerHour: 0,
-  upgradeWay: "none", upgradeScript: "",
+  upgradeWay: "none", upgradeScript: "", upgradesFromAnyVersion: false,
   envVars: [], ports: [], variables: [], artifacts: [],
 };
 
@@ -119,7 +119,7 @@ export function fromTemplate(t: VmTemplate): TemplateForm {
     containerImage: t.containerImage ?? "", cloudInitTemplate: t.roleCloudInit ?? t.cloudInitTemplate ?? "",
     defaultAccessUrl: t.defaultAccessUrl ?? "", defaultUsername: t.defaultUsername ?? "", useGeneratedPassword: t.useGeneratedPassword ?? true,
     visibility: enumNum(t.visibility, 0), pricingModel: enumNum(t.pricingModel, 0), templatePrice: t.templatePrice ?? 0, estimatedCostPerHour: t.estimatedCostPerHour ?? 0,
-    upgradeWay: upgradeWay(t.upgradeScript), upgradeScript: t.upgradeScript ?? "",
+    upgradeWay: upgradeWay(t.upgradeScript), upgradeScript: t.upgradeScript ?? "", upgradesFromAnyVersion: t.upgradesFromAnyVersion ?? false,
     envVars: Object.entries(t.defaultEnvironmentVariables ?? {}).map(([key, value]) => ({ key, value })),
     ports: (t.exposedPorts ?? []).map((p) => ({
       port: String(p.port), protocol: p.protocol ?? "http", description: p.description ?? "", isPublic: p.isPublic ?? true,
@@ -224,6 +224,7 @@ export function toPayload(f: TemplateForm): Record<string, unknown> {
     defaultAccessUrl: clean(f.defaultAccessUrl), defaultUsername: clean(f.defaultUsername), useGeneratedPassword: f.useGeneratedPassword,
     visibility: f.visibility, pricingModel: f.pricingModel, templatePrice: f.templatePrice, estimatedCostPerHour: f.estimatedCostPerHour,
     upgradeScript: f.upgradeWay === "none" ? null : f.upgradeWay === "nothing" ? "" : f.upgradeScript,
+    upgradesFromAnyVersion: f.upgradeWay !== "none" && f.upgradesFromAnyVersion,
     variables: f.variables.filter((v) => v.name.trim()).map(varPayload),
     artifacts: f.artifacts.filter((a) => a.name.trim()).map(artifactPayload),
   };

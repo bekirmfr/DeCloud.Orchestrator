@@ -237,6 +237,12 @@ public class VmTemplate
     /// </summary>
     public string? UpgradeScript { get; set; }
 
+    /// <summary>
+    /// The way above works from every older version, not only from the one before. VMs skip the
+    /// scripts in between: that is how an author gets them past one that always fails.
+    /// </summary>
+    public bool UpgradesFromAnyVersion { get; set; }
+
     /// <summary>A script goes into the VM in one call, which can't be longer.</summary>
     public const int LongestUpgradeScript = 32 * 1024;
 

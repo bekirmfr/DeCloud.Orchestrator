@@ -60,7 +60,7 @@ public record VmUpgradeFailure(string ToVersion, string Reason, string? Output, 
 public record VmUpgradeVersion(int Number, string Version, DateTime PublishedAt, string? Script);
 
 /// <param name="FromVersion">What the VM has now.</param>
-/// <param name="Versions">All that are newer, the oldest first. They are gone through in this order.</param>
+/// <param name="Versions">Those that it goes through, in this order. The last one is the newest.</param>
 /// <param name="Refusal">Why it can't be upgraded now, null if it can.</param>
 /// <param name="NeedsRestart">False: only what we know about the VM changes, and it isn't touched.</param>
 public record VmUpgradeOffer(string FromVersion, List<VmUpgradeVersion> Versions, string? Refusal, bool NeedsRestart);
