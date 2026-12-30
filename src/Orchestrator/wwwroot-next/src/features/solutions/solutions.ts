@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Api } from "../../api/client";
 import { describeRejection } from "../deploy/constraintNames";
 import type { Constraint, TemplateSpec } from "../deploy/deploySubmit";
@@ -167,10 +167,13 @@ export function useSolutionCheck(api: Api, design: SolutionDesign | null) {
 }
 
 /** All running VMs, to choose one. */
-export const useRunningVms = (api: Api) => useQuery({
+export const runningVms = (api: Api) => queryOptions({
   queryKey: ["vms", "running"],
-  queryFn: async () => (await api<PagedResult<VmSummary>>("/api/vms?page=1&pageSize=500&status=Running")).items,
+  // Kept as a page: live status changes update everything under "vms" as pages (useUserRealtime).
+  queryFn: () => api<PagedResult<VmSummary>>("/api/vms?page=1&pageSize=500&status=Running"),
+  select: (page) => page.items,
 });
+export const useRunningVms = (api: Api) => useQuery(runningVms(api));
 
 function useReload() {
   const qc = useQueryClient();

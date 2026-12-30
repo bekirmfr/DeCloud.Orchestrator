@@ -2,7 +2,7 @@ import { mbps } from "../nodes/networkSpeed";
 import { useState, type ChangeEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
-import { credits } from "../billing/useBalance";
+import { rate } from "../billing/useBalance";
 import { ConstraintBuilder, MatchCount } from "../deploy/ConstraintBuilder";
 import { isComplete, sameConstraint } from "../deploy/constraintPresets";
 import { countryName, describeRejection } from "../deploy/constraintNames";
@@ -36,7 +36,6 @@ export function MigratePage() {
 }
 
 const GB = 1024 ** 3;
-const rate = (perHour: number) => `${credits(perHour.toFixed(4))}/h`;
 
 function MigrateForm({ id, vm }: { id: string; vm: VmDetail }) {
   const { api } = useAuth();
@@ -145,11 +144,11 @@ function MigrateForm({ id, vm }: { id: string; vm: VmDetail }) {
         <h2>What will happen</h2>
         <ol>{whatHappens(stays, newSize, changed).map((step) => <li key={step}>{step}</li>)}</ol>
         <dl>
-          <dt>Price now</dt><dd>{options.data ? rate(options.data.currentHourlyRate) : "…"}</dd>
-          <dt>Price after</dt><dd>{priceAfter(nodes, chosen)}</dd>
-          <dt>Files and passwords</dt><dd>stay</dd>
-          <dt>Web address</dt><dd>stays</dd>
-          <dt>Custom ports</dt><dd>{stays ? "stay" : "get new numbers"}</dd>
+          <div><dt>Price now</dt><dd>{options.data ? rate(options.data.currentHourlyRate) : "…"}</dd></div>
+          <div><dt>Price after</dt><dd>{priceAfter(nodes, chosen)}</dd></div>
+          <div><dt>Files and passwords</dt><dd>stay</dd></div>
+          <div><dt>Web address</dt><dd>stays</dd></div>
+          <div><dt>Custom ports</dt><dd>{stays ? "stay" : "get new numbers"}</dd></div>
         </dl>
         {(newSize || !stays) && <p>If anything goes wrong, the VM starts again {stays ? "with its old size" : "as it was, where it was"}.</p>}
         {!!chosen?.breaks?.length && (
@@ -184,7 +183,7 @@ function priceAfter(nodes: MigrationNode[], chosen?: MigrationNode): string {
   const low = chosen ?? nodes[0];
   const high = chosen ?? nodes[nodes.length - 1];
   if (!low || !high) return "no node matches";
-  return low.hourlyRate === high.hourlyRate ? rate(low.hourlyRate) : `${low.hourlyRate.toFixed(4)} to ${rate(high.hourlyRate)}`;
+  return rate(low.hourlyRate, high.hourlyRate);
 }
 
 function Choice({ name, checked, onChoose, title, detail, price }: {

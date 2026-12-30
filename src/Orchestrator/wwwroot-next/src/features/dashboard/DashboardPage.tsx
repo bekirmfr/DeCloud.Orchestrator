@@ -6,7 +6,7 @@ import { ActivityCard } from "../vms/ActivityCard";
 import { useRecentActivity } from "../vms/vmActivity";
 import { normalizeStatus, unpaidStopTime, type BadgeTone } from "../vms/vmStatus";
 import { vmBadge, isSwitchingOver } from "../vms/migration";
-import { credits, useBalance, runwayDays, formatRunway, LOW_RUNWAY_DAYS } from "../billing/useBalance";
+import { HOURS_PER_MONTH, rate, useBalance, runwayDays, formatRunway, LOW_RUNWAY_DAYS } from "../billing/useBalance";
 import { useMyNodes, useAllNodes, useMyNodeEarnings } from "../nodes/useNodes";
 import { useMyTemplates, statusNum, useMyTemplateEarnings } from "../templates/useTemplates";
 import { QUALITY_TIERS, enumNum } from "../templates/templateForm";
@@ -115,10 +115,10 @@ export function DashboardPage() {
                         const badge = vmBadge(vm);
                         const gpuOn = enumNum(vm.spec.gpuMode, 0) !== 0;
                         const tier = gpuOn ? "GPU" : (QUALITY_TIERS.find(([n]) => n === enumNum(vm.spec.qualityTier, 0))?.[1] ?? null);
-                        const rate = vm.hourlyRateCrypto;
+                        const perHour = vm.hourlyRateCrypto;
                         return (
                             <div key={vm.id} style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", padding: "14px 18px", borderBottom: "1px solid var(--border-subtle)" }}>
-                                <div style={{ display: "flex", alignItems: "flex-start", gap: 10, minWidth: 0, flex: "1 1 200px" }}>
+                                <div style={{ display: "flex", alignItems: "flex-start", gap: 10, minWidth: 0, flex: mobile ? "1 1 150px" : "1 1 200px" }}>
                                     <StatusDot tone={badge.tone} />
                                     <div style={{ minWidth: 0 }}>
                                         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -141,10 +141,10 @@ export function DashboardPage() {
                                     <span className="mono" style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}><VmSpec cpu={vm.spec.virtualCpuCores} memoryGb={gib(vm.spec.memoryBytes)} /></span>
                                 </div>
                                 {/* On a phone: beside the name, with the size on its own line below. */}
-                                {rate != null && rate > 0 && (
+                                {perHour != null && perHour > 0 && (
                                     <div style={{ textAlign: "right", minWidth: 72 }}>
-                                        <div className="mono" style={{ fontSize: "var(--text-sm)", color: "var(--text-primary)" }}>{rate.toFixed(4)}</div>
-                                        <div style={{ fontSize: "var(--text-xs)", color: "var(--text-tertiary)" }}>credits/hr</div>
+                                        <div className="mono" style={{ fontSize: "var(--text-sm)", color: "var(--text-primary)" }}>≈ {(perHour * HOURS_PER_MONTH).toFixed(2)}/month</div>
+                                        <div style={{ fontSize: "var(--text-xs)", color: "var(--text-tertiary)" }}>≈ {perHour.toFixed(4)} credits/h</div>
                                     </div>
                                 )}
                             </div>
@@ -183,7 +183,7 @@ export function DashboardPage() {
 
                         <Link className="btn-ghost" to="/wallet" style={{ width: "100%", justifyContent: "center" }}>Buy credits</Link>
 
-                        <Tile label="Current usage" value={balance ? `${credits(balance.hourlyBurnRate.toFixed(4))}/hr` : "—"} />
+                        <Tile label="Current usage" value={balance ? rate(balance.hourlyBurnRate) : "—"} />
                     </div>
 
                     {lowRunway && (

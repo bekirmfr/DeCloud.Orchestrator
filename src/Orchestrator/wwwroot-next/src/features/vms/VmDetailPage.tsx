@@ -17,7 +17,7 @@ import { describeRule, useSolutionsOfVm } from "../solutions/solutions";
 import { ConnectionsCard } from "../solutions/ConnectionsCard";
 import { countryName } from "../deploy/constraintNames";
 import { AddressListCredit, CountryCheck } from "../nodes/Place";
-import { credits } from "../billing/useBalance";
+import { rate } from "../billing/useBalance";
 import type { AppError } from "../../api/errors";
 import { useVmRealtime } from "../../realtime/useVmRealtime";
 
@@ -275,7 +275,7 @@ export function VmDetailPage() {
           {vm.templateName && <Row k="Template" v={<><Link to={`/marketplace/${vm.templateId}`}>{vm.templateName}</Link> {vm.templateVersion}</>} />}
           <Row k="Node" v={data.hostNode?.name ?? vm.nodeId} />
           {countryName(data.hostNode?.country) && <Row k="Country" v={<>{countryName(data.hostNode?.country)}{data.hostNode?.countryConfirmed && <CountryCheck />}</>} />}
-          {!!vm.billingInfo?.hourlyRateCrypto && <Row k="Price" v={`${credits(vm.billingInfo.hourlyRateCrypto.toFixed(4))}/h`} />}
+          {!!vm.billingInfo?.hourlyRateCrypto && <Row k="Price" v={rate(vm.billingInfo.hourlyRateCrypto)} />}
           <Row k="Created" v={new Date(vm.createdAt).toLocaleString()} />
           {vm.startedAt && <Row k="Started" v={new Date(vm.startedAt).toLocaleString()} />}
           {vm.stoppedAt && <Row k="Stopped" v={new Date(vm.stoppedAt).toLocaleString()} />}
