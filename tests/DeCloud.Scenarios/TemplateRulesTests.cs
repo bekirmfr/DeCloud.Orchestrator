@@ -82,6 +82,39 @@ public sealed class TemplateRulesTests
         await author.DeleteVmAsync(vmId);
     }
 
+    /// <summary>The amount is what the card is paid by and what its node keeps free.</summary>
+    [Fact]
+    public async Task A_shared_graphics_card_needs_an_amount_of_memory()
+    {
+        var customer = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
+        using var api = customer.Api();
+        foreach (var vram in new long?[] { null, 0, (1L << 30) - 1 })
+        {
+            using var refused = await CreateAsync(vram);
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            Assert.Contains("GPU_MEMORY_REQUIRED", await refused.Content.ReadAsStringAsync());
+        }
+
+        // With an amount it is a matter of nodes. Those that run VMs in this stack have no card.
+        using var noNode = await CreateAsync(1L << 30);
+        var answer = await noNode.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("GPU_MEMORY_REQUIRED", answer);
+        Assert.False(noNode.IsSuccessStatusCode, answer);
+
+        // The count of nodes knows about the card too.
+        async Task<int> EligibleAsync(int gpuMode) => (await Tenant.ReadAsync(await api.PostAsJsonAsync(
+            "/api/vms/scheduling/preview", new { qualityTier = "1", gpuMode, gpuVramBytes = 1L << 30 }), "preview"))
+            .GetProperty("data").GetProperty("eligible").GetInt32();
+        Assert.True(await EligibleAsync(0) > 0);
+        Assert.Equal(0, await EligibleAsync(2));
+
+        Task<HttpResponseMessage> CreateAsync(long? gpuVramBytes) => api.PostAsJsonAsync("/api/vms", new
+        {
+            name = "scenario-gpu",
+            spec = new { virtualCpuCores = 1, memoryBytes = 1L << 30, diskBytes = 10L << 30, qualityTier = 1, gpuMode = 2, gpuVramBytes },
+        });
+    }
+
     private static async Task<HttpResponseMessage> CreateTemplateAsync(
         Tenant author, QualityTier recommended, QualityTier minimum, decimal price = 0m, object[]? constraints = null)
     {

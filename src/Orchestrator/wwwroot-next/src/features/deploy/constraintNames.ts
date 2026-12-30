@@ -156,11 +156,16 @@ export function freshConstraint(vocab: ConstraintVocabulary | undefined, nodes: 
 
 /**
  * Why the server left a node out, for the constraints that it was sent. It names one of
- * them by its place in the list; any other reason is already in words.
+ * them by its place in the list, and a rule that follows from the VM's own choices by its
+ * target; any other reason is already in words.
  */
 export function describeRejection(reason: string, sent: Constraint[]): string {
   const place = /^Constraint #(\d+) failed/.exec(reason)?.[1];
-  if (place === undefined) return reason;
+  if (place === undefined) {
+    if (reason.includes("node.gpu.proxiedAvailable")) return "it has no graphics card to share";
+    if (reason.includes("node.gpu.passthroughAvailable")) return "it has no graphics card to give away whole";
+    return reason;
+  }
   const constraint = sent[Number(place)];
   // The server adds these two itself.
   if (!constraint) return reason.includes("node.platformOwned") ? "earned credits only pay on DeCloud's own nodes" : "another processor type";
