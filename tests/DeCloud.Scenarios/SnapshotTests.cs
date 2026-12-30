@@ -65,7 +65,7 @@ public sealed class SnapshotTests(Stack stack)
         var vm = (await owner.GetVmAsync(vmId)).GetProperty("vm");
         var charges = (await owner.GetUsageAsync(vmId)).Where(u => u.GetProperty("kind").GetString() == "Snapshot").ToList();
         Assert.NotEmpty(charges);
-        Assert.All(charges, c => Assert.True(c.GetProperty("totalCost").GetDecimal() > 0m));
+        Assert.All(charges, c => Assert.True(c.GetProperty("cost").GetDecimal() > 0m));
         var bill = (await owner.GetStatisticsAsync("spending")).Single(r => r.GetProperty("vmId").GetString() == vmId);
         Assert.True(bill.GetProperty("snapshots").GetDecimal() > 0m);
         Assert.Equal(0m, bill.GetProperty("resources").GetProperty("replication").GetDecimal());

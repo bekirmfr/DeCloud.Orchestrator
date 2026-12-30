@@ -14,13 +14,17 @@ on:
       recipe:
         description: What to check (dev/README.md)
         type: choice
-        options: [all, isolation, network, lost-node, migration, export, copy-encryption, system-vm-update, security, ssh-keys, lines]
+        options: [all, isolation, network, lost-node, migration, export, snapshots, copy-encryption, system-vm-update, security, ssh-keys, lines]
       nodeagent_ref:
         description: NodeAgent branch, tag or commit (empty = default branch)
         type: string
         default: ''
       shared_ref:
         description: Shared branch, tag or commit (empty = default branch)
+        type: string
+        default: ''
+      builds_ref:
+        description: Builds branch, tag or commit whose block store the nodes run (empty = the released program)
         type: string
         default: ''
   push:
@@ -36,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        recipe: ${{ fromJSON((inputs.recipe || 'all') == 'all' && '["isolation", "network", "lost-node", "migration", "export", "copy-encryption", "system-vm-update", "security", "ssh-keys", "lines"]' || format('["{0}"]', inputs.recipe)) }}
+        recipe: ${{ fromJSON((inputs.recipe || 'all') == 'all' && '["isolation", "network", "lost-node", "migration", "export", "snapshots", "copy-encryption", "system-vm-update", "security", "ssh-keys", "lines"]' || format('["{0}"]', inputs.recipe)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
@@ -55,6 +59,14 @@ jobs:
           repository: bekirmfr/DeCloud.Shared
           ref: ${{ inputs.shared_ref }}
           path: Decloud.Shared
+          persist-credentials: false
+
+      - if: inputs.builds_ref != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bekirmfr/DeCloud.Builds
+          ref: ${{ inputs.builds_ref }}
+          path: DeCloud.Builds
           persist-credentials: false
 
       # Standard Linux runners have KVM, but /dev/kvm is root-only until a

@@ -12,8 +12,8 @@
 #
 #   dev/decloud-dev up        first, the usual stack
 #   dev/lab/lab.sh up <recipe>   then this: isolation, network, lost-node,
-#                             migration, export, system-vm-update, security,
-#                             ssh-keys or lines;
+#                             migration, export, snapshots, system-vm-update,
+#                             security, ssh-keys or lines;
 #                             needs /dev/kvm and WireGuard in the kernel
 #   dev/lab/lab.sh logs       nodes, VMs, tunnels
 #   dev/lab/lab.sh down       remove the lab (then dev/decloud-dev down)
@@ -319,7 +319,7 @@ blockstore_vm() {
 
 # --- The recipes. Each starts from a fresh, ready lab (cmd_up) and may leave it
 # broken: a recipe is free to lose a node for good.
-RECIPES=(isolation network lost-node migration export copy-encryption system-vm-update security ssh-keys lines)
+RECIPES=(isolation network lost-node migration export snapshots copy-encryption system-vm-update security ssh-keys lines)
 
 # customer_vm <name> <copies> [<node id>]: a VM on that node or node B, running; its id in VM.
 customer_vm() {
@@ -838,6 +838,86 @@ recipe_export() {
     if docker exec "$NODE_B" test -e "/var/lib/decloud/vms/$vm/export.qcow2"; then die "the image of the deleted VM $vm is still there"; fi
 
     say "$(head -n 1 <<<"$files") files are the same in both images"
+}
+
+# --- Snapshots: a disk of a moment, kept by the block store of another node.
+snapshot() { api GET "/api/vms/$1/snapshots" | jq -e --arg id "$2" ".snapshots[] | select(.id == \$id) | $3"; } # snapshot <vm id> <id> <jq on it>
+snapshot_ready() {
+    [ "$(snapshot "$1" "$2" .state)" != '"Failed"' ] || die "the snapshot of VM $1 failed: $(snapshot "$1" "$2" .error)"
+    [ "$(snapshot "$1" "$2" .state)" = '"Ready"' ]
+}
+take_snapshot() { # take_snapshot <vm id> <name>: its id in SNAPSHOT
+    SNAPSHOT="$(api POST "/api/vms/$1/snapshots" "$(jq -n --arg n "$2" '{name:$n, copies:1}')" | jq -r .)"
+    [ -n "$SNAPSHOT" ] || die "the snapshot of VM $1 was refused"
+    wait_for 3600 "the snapshot $2 to be ready" snapshot_ready "$1" "$SNAPSHOT"
+    say "Snapshot $2: $(api GET "/api/vms/$1/snapshots" | jq -c --arg id "$SNAPSHOT" '.snapshots[] | select(.id == $id) | {blocks, copiesNow, perHour, mostPerHour}')"
+}
+went_back() {
+    local vm; vm="$(api GET "/api/vms/$1")"
+    jq -e '.vm.move == null' <<<"$vm" >/dev/null || return 1
+    jq -e 'any(.vm.messages[]; .text | startswith("The VM went back to the snapshot"))' <<<"$vm" >/dev/null \
+        || die "VM $1 did not go back: $(jq -r '.vm.messages[-1].text' <<<"$vm")"
+}
+# vm_from <vm id> <snapshot id> <name>: its id in VM, its node container in ON, once it has booted.
+vm_from() {
+    VM="$(api POST "/api/vms/$1/snapshots/$2/vm" "$(jq -n --arg n "$3" '{name:$n}')" | jq -r .)"
+    [ -n "$VM" ] || die "no VM was made from the snapshot"
+    wait_for 2400 "VM $VM to run" vm_is "$VM" 3
+    ON="$NODE_A"; [ "$(vm_node "$VM")" = "$A_ID" ] || ON="$NODE_B"
+    wait_for 600 "VM $VM to boot" vm_answers "$ON" "$VM"
+    wait_for 300 "the orchestrator to know the address of VM $VM" vm_has_address "$VM"
+}
+# Two VMs with one disk must not be one machine to the network.
+who_is() { in_vm "$1" "$2" 'cat /etc/machine-id; hostname -I | cut -d" " -f1; cat /etc/ssh/ssh_host_ed25519_key.pub | cut -d" " -f2'; }
+
+recipe_snapshots() {
+    say "Snapshots: a VM without copies on node B, behind the NAT box"
+    new_tenant
+    local vm files boot first second twin; customer_vm lab-snapshot-vm 0; vm="$VM"
+    wait_for 900 "VM $vm to finish its first boot" vm_settled "$NODE_B" "$vm"
+    files="$(in_vm "$NODE_B" "$vm" "$NOTE_FILES")" || die "noting the files of VM $vm failed"
+    [ "$(head -n 1 <<<"$files")" -gt 1000 ] || die "too few files to compare in VM $vm: $files"
+    boot="$(boot_id "$NODE_B" "$vm")"
+
+    say "Snapshots: one is taken while the VM runs and writes"
+    in_vm "$NODE_B" "$vm" 'nohup sh -c "while sleep 0.2; do date +%s%N >>/root/ticks; done" >/dev/null 2>&1 &' || die "VM $vm does not write"
+    take_snapshot "$vm" whole; first="$SNAPSHOT"
+    [ "$(boot_id "$NODE_B" "$vm")" = "$boot" ] || die "the snapshot restarted VM $vm"
+    in_vm "$NODE_B" "$vm" 'awk "NR>1 && \$1-p > 5e9 {exit 1} {p=\$1} END {if (NR<20) exit 1}" /root/ticks' \
+        || die "VM $vm stood still during the snapshot"
+
+    say "Snapshots: files are deleted, and a second one costs only what changed"
+    in_vm "$NODE_B" "$vm" 'rm -rf /usr/share /root/lab.bin; echo late >/root/late; sync' || die "deleting files in VM $vm failed"
+    if in_vm "$NODE_B" "$vm" "$SAME_FILES" >/dev/null; then die "nothing was deleted, so going back would prove nothing"; fi
+    sign_in; take_snapshot "$vm" damaged; second="$SNAPSHOT"
+    snapshot "$vm" "$second" '.perHour > 0 and .perHour < .mostPerHour / 2' >/dev/null || die "the second snapshot costs more than what changed"
+
+    sign_in; say "Snapshots: the VM goes back to the first"
+    api POST "/api/vms/$vm/snapshots/$first/go-back" >/dev/null || die "going back was refused"
+    wait_for 2400 "VM $vm to go back" went_back "$vm"
+    wait_for 600 "VM $vm to boot with its old disk" vm_answers "$NODE_B" "$vm"
+    [ "$(in_vm "$NODE_B" "$vm" "$SAME_FILES")" = "$files" ] || die "files of VM $vm are not back"
+    if in_vm "$NODE_B" "$vm" 'test -e /root/late'; then die "VM $vm still has what was written after the snapshot"; fi
+
+    sign_in; say "Snapshots: a new VM from the first, next to the one it was taken of"
+    vm_from "$vm" "$first" lab-snapshot-twin; twin="$VM"; local twin_on="$ON"
+    [ "$(in_vm "$ON" "$twin" "$SAME_FILES")" = "$files" ] || die "files of the new VM $twin differ"
+    [ "$(in_vm "$NODE_B" "$vm" "$SAME_FILES")" = "$files" ] || die "the first VM changed with the new one"
+
+    sign_in; say "Snapshots: the first VM is deleted, its snapshots stay, and another VM is made from one"
+    delete_vm "$vm"
+    api GET /api/vms/deleted-with-snapshots | jq -e --arg id "$vm" 'any(.[]; .id == $id and .snapshots == 2)' >/dev/null || die "the snapshots of the deleted VM are not listed"
+    vm_from "$vm" "$first" lab-snapshot-again
+    [ "$(in_vm "$ON" "$VM" "$SAME_FILES")" = "$files" ] || die "files of VM $VM, made after the first was deleted, differ"
+    local one two; one="$(who_is "$twin_on" "$twin")"; two="$(who_is "$ON" "$VM")"
+    say "Two VMs from one snapshot, on $twin_on and $ON:"; paste <(echo "$one") <(echo "$two")
+    [ "$(sed -n 1p <<<"$one")" != "$(sed -n 1p <<<"$two")" ] || die "both VMs have the same machine id"
+    [ "$twin_on" != "$ON" ] || [ "$(sed -n 2p <<<"$one")" != "$(sed -n 2p <<<"$two")" ] || die "both VMs have the same address"
+
+    sign_in; say "Snapshots: they are deleted"
+    api DELETE "/api/vms/$vm/snapshots/$first" >/dev/null || die "the first snapshot was not deleted"
+    api DELETE "/api/vms/$vm/snapshots/$second" >/dev/null || die "the second snapshot was not deleted"
+    say "$(head -n 1 <<<"$files") files are the same"
 }
 
 # --- Encrypted copies. The wallet's side is the website's own code, in open-copies.mts.
@@ -1417,6 +1497,27 @@ recipe_ssh_keys() {
     [ -z "${KEY_FAILURES:-}" ] || die "these VMs took a password from the internet:$KEY_FAILURES"
 }
 
+# With DeCloud.Builds next to this repository, the nodes' block stores run the program from its
+# source instead of the released one, so that a change can be tested before it is released. The
+# nodes find it in their cache under its hash, which the template in the database now names.
+templates_seeded() { docker logs "$ORCH" 2>&1 | grep -c 'System VM templates seeded' >/dev/null; }
+own_store_program() {
+    local source="$ROOT/DeCloud.Builds/system-vms/blockstore/src" hash
+    [ -d "$source" ] || { say "Block stores: the released program"; return 0; }
+    say "Block stores: the program from DeCloud.Builds $(git -C "$source" rev-parse --short HEAD)"
+    (cd "$source" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.Version=lab" -o "$RUN_DIR/store-program" .) \
+        || die "the block store's program was not built"
+    hash="$(sha256sum "$RUN_DIR/store-program" | cut -d' ' -f1)"
+    STORE_PROGRAM="$RUN_DIR/$hash"; mv "$RUN_DIR/store-program" "$STORE_PROGRAM"; chmod 644 "$STORE_PROGRAM"
+    # A start of the orchestrator puts the released one back into the database; so after that.
+    wait_for 120 "the orchestrator to write its templates" templates_seeded
+    docker exec "$MONGO" mongosh --quiet decloud_dev --eval "
+        const done = db.vmTemplates.updateOne({Slug: 'system-blockstore'},
+            {\$set: {'Artifacts.\$[a].Sha256': '$hash', 'Artifacts.\$[a].SizeBytes': Long('$(stat -c %s "$STORE_PROGRAM")')}, \$inc: {Revision: 1}},
+            {arrayFilters: [{'a.Name': 'blockstore-node', 'a.Architecture': 'amd64'}]});
+        if (done.modifiedCount !== 1) quit(1);" >/dev/null || die "the template of the block store was not changed"
+}
+
 cmd_up() {
     local recipe="${1:-}"
     [ -n "$recipe" ] && [[ " ${RECIPES[*]} " == *" $recipe "* ]] || die "name one recipe: ${RECIPES[*]}"
@@ -1441,6 +1542,8 @@ cmd_up() {
     lab_compose up -d --build --wait --no-deps caddy orchestrator
     docker exec "$ORCH" /lab/orchestrator-wg.sh
 
+    own_store_program
+
     say "NAT box at $NAT_PUBLIC_IP, in front of the carrier network"
     docker run -d --name "$NAT" --hostname nat-box --cap-add NET_ADMIN \
         --sysctl net.ipv4.ip_forward=1 \
@@ -1460,6 +1563,11 @@ cmd_up() {
     say "Node B at 100.64.1.21, behind the NAT box"
     start_node "$NODE_B" lab-node-b "$NET_CARRIER" 100.64.1.21 "$NAT_PUBLIC_IP"
     docker exec "$NODE_B" ip route replace default via "$NAT_CARRIER_IP"
+
+    [ -z "${STORE_PROGRAM:-}" ] || for c in "$NODE_A" "$NODE_B"; do
+        docker exec "$c" mkdir -p -m 700 /var/lib/decloud/vms/artifact-cache
+        docker cp -q "$STORE_PROGRAM" "$c:/var/lib/decloud/vms/artifact-cache/$(basename "$STORE_PROGRAM")"
+    done
 
     say "Starting both agents"
     start_agent "$NODE_A" lab-node-a
