@@ -17,7 +17,7 @@ import { joinPath, pickedFromDrop, pickedFromInput, planUpload, type Picked, typ
 // On a phone, size and date fold under the name, and one tap opens a folder or a
 // file's menu, because double-click and right-click don't exist there.
 // Transport: WebSocket through the orchestrator proxy —
-// /api/sftp-proxy/{vmId}?user=&password=&token= (password path, proven), see
+// /api/sftp-proxy/{vmId} (password path, proven), see
 // fileConnection.ts and fileSession.ts.
 
 const MAX_UPLOAD = 500 * 1024 * 1024; // the node's limit
@@ -36,7 +36,7 @@ const parentOf = (p: string) => { const t = p.replace(/\/+$/, ""); const i = t.l
 export function FileBrowserPage() {
   const { id = "" } = useParams();
   const mobile = useMediaQuery(MOBILE_QUERY);
-  const { getFreshToken } = useAuth();
+  const { api } = useAuth();
   const [login, setLogin] = useState<Login | null>(null);
   const [live, setLive] = useState(false);
   const [lost, setLost] = useState<string | null>(null);     // why the connection ended
@@ -95,7 +95,7 @@ export function FileBrowserPage() {
     if (!live || !login) return;
     let connected = false;
     setStatus("connecting…");
-    const connection = openFileConnection(id, login, getFreshToken, (why) => {
+    const connection = openFileConnection(api, id, login, (why) => {
       sessionRef.current = null;
       setStatus("disconnected");
       setLost(why);
@@ -111,7 +111,7 @@ export function FileBrowserPage() {
     return () => { sessionRef.current = null; connection.close(); };
     // `list` only reads refs; adding it would reconnect on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [live, id, login, getFreshToken]);
+  }, [live, id, login, api]);
 
   // The queue outlives a lost browsing connection, but not the page.
   useEffect(() => {
@@ -122,7 +122,7 @@ export function FileBrowserPage() {
       latest = all;
       timer ??= window.setTimeout(() => { timer = undefined; setTransfers(latest); }, 200);
     };
-    const queue = new TransferQueue(() => openFileConnection(id, loginRef.current!, getFreshToken), show,
+    const queue = new TransferQueue(() => openFileConnection(api, id, loginRef.current!), show,
       (t) => {
         if (t.type !== "upload") return;
         refreshSoon();
@@ -131,7 +131,7 @@ export function FileBrowserPage() {
       });
     queueRef.current = queue;
     return () => { queue.cancelAll(); window.clearTimeout(timer); window.clearTimeout(refreshTimer.current); window.clearTimeout(laterTimer.current); };
-  }, [id, getFreshToken]);
+  }, [id, api]);
 
   const running = transfers.some(isOpen);
   useEffect(() => {

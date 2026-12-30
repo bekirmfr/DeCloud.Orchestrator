@@ -55,11 +55,14 @@ export function advice(c: VmCheck): string | null {
     : null;
 }
 
+/** A new line. It works once, for 15 minutes. */
+export async function newLine(api: Api, id: string): Promise<string> {
+  const { code } = await api<{ code: string }>(`/api/vms/${id}/check`, { method: "POST" });
+  return checkCommand(window.location.origin, code, id);
+}
+
 export const useNewCheck = (api: Api, id: string) =>
   // Called with the time of the last result, to recognise the new one.
   useMutation<{ command: string }, Error, string | null>({
-    mutationFn: async () => {
-      const { code } = await api<{ code: string }>(`/api/vms/${id}/check`, { method: "POST" });
-      return { command: checkCommand(window.location.origin, code, id) };
-    },
+    mutationFn: async () => ({ command: await newLine(api, id) }),
   });

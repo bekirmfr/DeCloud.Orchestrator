@@ -6,23 +6,19 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { useAuth } from "../../auth/AuthProvider";
 import { ConnectForm, Disconnected, type Login } from "./ConnectForm";
 import { WRONG_LOGIN } from "./fileConnection";
-import { proxyUrl } from "./proxyUrl";
+import { openProxy, REFUSED } from "./proxyUrl";
 import "@xterm/xterm/css/xterm.css";
 
 // Phase 3 tail · full-page in-app terminal (opened in a new tab from the VM
 // page). PASSWORD path through the orchestrator proxy — the SAME proven flow as
-// the legacy terminal.html: /api/terminal-proxy/{vmId}?user=&password=&token=,
-// with no /access call and no ephemeral key. The JWT rides in the `token` query
-// param (a WebSocket can't send an auth header). Keystrokes are raw frames,
+// the legacy terminal.html: /api/terminal-proxy/{vmId}, with no /access
+// call and no ephemeral key. The login goes ahead, see openProxy. Keystrokes are raw frames,
 // resize is a {type:"resize",cols,rows} JSON frame. Output is raw bytes, cut
 // anywhere: the terminal joins characters that were split over two frames.
 
-// What the node (SshProxyController) writes after "Connecting to …" when the login is refused.
-const REFUSED = "\x1b[31mAuthentication failed";
-
 export function TerminalPage() {
   const { id = "" } = useParams();
-  const { getFreshToken } = useAuth();
+  const { api } = useAuth();
   const [login, setLogin] = useState<Login | null>(null);
   const [live, setLive] = useState(false);
   const [status, setStatus] = useState("");
@@ -55,10 +51,9 @@ export function TerminalPage() {
     const ended = (reason: string) => { if (!left) { setStatus("disconnected"); setLost(reason); } };
 
     setStatus("connecting…");
-    void getFreshToken().catch(() => null).then((token) => {
-      if (left) return;
-      if (!token) { ended("Your sign-in couldn't be checked. Sign in and try again."); return; }
-      ws = new WebSocket(proxyUrl("terminal-proxy", id, login, token));
+    void openProxy(api, "terminal-proxy", id, login).then((socket) => {
+      if (left) { socket.close(); return; }
+      ws = socket;
       ws.binaryType = "arraybuffer";
       ws.onopen = () => { opened = true; setStatus("connected"); fit.fit(); sendResize(); term.focus(); };
       ws.onmessage = (e) => {
@@ -78,7 +73,7 @@ export function TerminalPage() {
         // The node writes any other reason into the terminal.
         ended(opened ? "The connection to the VM has ended." : "Couldn't connect to the VM. Check that it is running.");
       };
-    });
+    }, (e: Error) => ended(e.message));
 
     const dataSub = term.onData(send);
     const onWinResize = () => { fit.fit(); sendResize(); };
@@ -91,7 +86,7 @@ export function TerminalPage() {
       ws?.close();
       term.dispose();
     };
-  }, [live, id, login, getFreshToken]);
+  }, [live, id, login, api]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100dvh", padding: "var(--space-3)", gap: "var(--space-2)", boxSizing: "border-box" }}>

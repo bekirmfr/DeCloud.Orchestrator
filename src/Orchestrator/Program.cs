@@ -288,6 +288,7 @@ builder.Services.AddSingleton<IObligationEligibility, ObligationEligibility>();
 builder.Services.AddSingleton<NetworkSpeedTest>();
 builder.Services.AddSingleton<ProcessorTest>();
 builder.Services.AddSingleton<VmChecks>();
+builder.Services.AddSingleton<VmLogins>();
 builder.Services.AddSingleton<ObligationStateGenerator>();
 
 // =====================================================
@@ -481,15 +482,6 @@ builder.Services.AddAuthentication(options =>
             if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hub"))
             {
                 context.Token = accessToken;
-            }
-
-            // WebSocket proxy connections (terminal/sftp) use token query param
-            // Browser WebSocket API cannot set Authorization headers, so token must come via query string
-            var wsToken = context.Request.Query["token"];
-            if (!string.IsNullOrEmpty(wsToken) &&
-                (path.StartsWithSegments("/api/terminal-proxy") || path.StartsWithSegments("/api/sftp-proxy")))
-            {
-                context.Token = wsToken;
             }
 
             return Task.CompletedTask;
@@ -995,8 +987,6 @@ app.UseAuthorization();
 
 app.UseRateLimiter();
 
-// WebSocket terminal/sftp proxy runs AFTER auth so context.User is populated
-// The JWT bearer middleware reads the 'token' query param for these paths (configured in OnMessageReceived)
 app.UseWebSocketProxy();
 
 app.MapControllers();

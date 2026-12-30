@@ -1,6 +1,7 @@
+import type { Api } from "../../api/client";
 import type { Login } from "./ConnectForm";
 import { FileSession, type Reply } from "./fileSession";
-import { proxyUrl } from "./proxyUrl";
+import { openProxy } from "./proxyUrl";
 
 export const WRONG_LOGIN = "Wrong username or password.";
 
@@ -14,7 +15,7 @@ export interface FileConnection {
 
 /** `onEnd` is called when the connection ends by itself, before or after it was ready. */
 export function openFileConnection(
-  vmId: string, login: Login, getToken: () => Promise<string | null>, onEnd: (reason: string) => void = () => {},
+  api: Api, vmId: string, login: Login, onEnd: (reason: string) => void = () => {},
 ): FileConnection {
   let ws: WebSocket | null = null;
   let connected = false;
@@ -36,10 +37,9 @@ export function openFileConnection(
   };
   const ended = (why: string) => { if (!over) { end(why); onEnd(why); } };
 
-  void getToken().catch(() => null).then((token) => {
-    if (over) return;
-    if (!token) { ended("Your sign-in couldn't be checked. Sign in and try again."); return; }
-    ws = new WebSocket(proxyUrl("sftp-proxy", vmId, login, token));
+  void openProxy(api, "sftp-proxy", vmId, login).then((socket) => {
+    if (over) { socket.close(); return; }
+    ws = socket;
     ws.onmessage = (e) => {
       let r: Reply;
       try { r = JSON.parse(e.data as string) as Reply; } catch { return; }
@@ -50,7 +50,7 @@ export function openFileConnection(
       else session.receive(r);
     };
     ws.onclose = () => ended(reason || (connected ? "The connection to the VM was lost." : "Couldn't connect to the VM. Check that it is running."));
-  });
+  }, (e: Error) => ended(e.message));
 
   return { ready, close: () => end("Closed.") };
 }
