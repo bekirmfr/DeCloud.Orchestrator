@@ -2,6 +2,7 @@ using DeCloud.Shared.Contracts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Orchestrator.Persistence;
 using Orchestrator.Services;
 
 namespace Orchestrator.Controllers;
@@ -10,7 +11,7 @@ namespace Orchestrator.Controllers;
 [ApiController]
 [Route("api/nodes/me/processor-test")]
 [Authorize(Roles = "node")]
-public class ProcessorTestController(ProcessorTest tests) : ControllerBase
+public class ProcessorTestController(ProcessorTest tests, DataStore dataStore) : ControllerBase
 {
     private string? NodeId => User.FindFirst("node_id")?.Value;
 
@@ -24,11 +25,17 @@ public class ProcessorTestController(ProcessorTest tests) : ControllerBase
         return tests.Start(nodeId, request.Cores);
     }
 
-    /// <summary>The round is done.</summary>
+    /// <summary>The round is done. The result is stored with the node.</summary>
     [HttpPost("{testId}/next")]
     public async Task<ActionResult<ProcessorTestStep>> Next(string testId, [FromBody] ProcessorTestAnswer answer, CancellationToken ct)
     {
-        if (NodeId is not { } nodeId || tests.Find(nodeId, testId) is not { } run) return NotFound();
-        return await tests.NextAsync(run, answer.States, ct) is { } step ? step : BadRequest();
+        if (NodeId is not { } nodeId || tests.Find(nodeId) is not { } run || run.Id != testId) return NotFound();
+        if (await tests.NextAsync(run, answer.States, ct) is not { } step) return BadRequest();
+        if (step.Result != null && await dataStore.GetNodeAsync(nodeId) is { } node)
+        {
+            node.ProcessorSpeed = step.Result;
+            await dataStore.SaveNodeAsync(node);
+        }
+        return step;
     }
 }

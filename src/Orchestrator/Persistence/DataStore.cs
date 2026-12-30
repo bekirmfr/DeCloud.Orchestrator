@@ -660,6 +660,12 @@ public class DataStore
     public async Task<int> CountVmsWithoutTermsAsync(Node node) =>
         node.Terms == null ? 0 : (await GetVmsByNodeAsync(node.Id)).Count(vm => NodeTerms.MissingFor(vm, node));
 
+    /// <summary>VMs that got less than was rented on their node when their owners checked, by node.</summary>
+    public async Task<Dictionary<string, int>> CountLowChecksAsync() =>
+        (await VmsCollection!.Find(vm => vm.LastCheck != null && vm.Status != VmStatus.Deleted).ToListAsync())
+            .Where(vm => vm.LastCheck is { IsLow: true } check && check.NodeId == vm.NodeId)
+            .GroupBy(vm => vm.NodeId).ToDictionary(vms => vms.Key, vms => vms.Count());
+
     /// <summary>Running VMs whose node breaks their placement rules and that aren't moving yet.</summary>
     public async Task<List<string>> GetNonCompliantVmIdsAsync() =>
         await VmsCollection!.Find(vm => vm.NonCompliantSince > DateTime.MinValue && vm.Status == VmStatus.Running &&
@@ -727,6 +733,13 @@ public class DataStore
     /// <summary>Its owner's solutions that have this VM.</summary>
     public async Task<List<Solution>> GetSolutionsWithVmAsync(string ownerId, string vmId) =>
         (await GetSolutionsAsync(ownerId)).Where(s => s.Parts.Any(p => p.VmId == vmId)).ToList();
+
+    /// <summary>All applied private connections, of all owners.</summary>
+    public async Task<List<(string OwnerId, AppliedLine Line)>> GetLinesInForceAsync() =>
+        _useMongoDB
+            ? (await SolutionsCollection!.Find(Builders<Solution>.Filter.Exists("LinesInForce.0")).ToListAsync())
+                .SelectMany(s => s.LinesInForce.Select(line => (s.OwnerId, line))).Distinct().ToList()
+            : [];
 
     /// <summary>The VM is now as a solution wanted it, so nothing of that is left to be done there.</summary>
     public async Task ClearMetChangesAsync(VirtualMachine vm)
@@ -946,8 +959,11 @@ public class DataStore
     /// </summary>
     public async Task SaveVmAsync(VirtualMachine vm)
     {
-        // Determine if VM is "hot" (active)
-        var isActive = vm.Status == VmStatus.Running ||
+        // Determine if VM is "hot" (active). So is one that is off because it is being moved or
+        // changed: of a VM in memory there is only one object. Read from the database, a heartbeat
+        // and VmMover each had their own copy, and the older one undid what the newer one said.
+        var isActive = vm.Move != null && vm.Status != VmStatus.Deleted ||
+                      vm.Status == VmStatus.Running ||
                       vm.Status == VmStatus.Scheduling ||
                       vm.Status == VmStatus.Provisioning ||
                       vm.Status == VmStatus.Stopping;
@@ -959,7 +975,7 @@ public class DataStore
         }
         else
         {
-            // Cold VM (Stopped/Deleted) - remove from memory
+            // Cold VM (Stopped/Error/Deleted) - remove from memory
             ActiveVMs.TryRemove(vm.Id, out _);
         }
 

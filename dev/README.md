@@ -125,6 +125,7 @@ machine (needs `/dev/kvm`): `dev/decloud-dev up`, then `dev/lab/lab.sh up <recip
 | `ssh-keys` | a VM with "SSH key only" on every system we offer: from the internet the owner's key opens it and the password doesn't, from its own node the password still does; behind a relay and on a public node, after a restart and after a move |
 | `export` | the image of a running and of a stopped VM, downloaded with a break, starts on plain QEMU with every file the same and a network; the VM keeps running and loses nothing it wrote meanwhile |
 | `system-vm-update` | system VMs change version only while their node is logged out; a store and a relay in a bad version give way to the old one, with every block; a customer's port behind the relay comes back; a customer's VM can't get the keys meanwhile |
+| `lines` | private connections: a VM of each system we offer reaches a database VM, on the same node and through the relay, only on its port and with a login of its own; again after a restart and after the database VM moved; nothing is left once they are removed |
 
 ## Safety
 

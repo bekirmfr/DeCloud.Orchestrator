@@ -12,7 +12,9 @@ import { MoreNodesForVm, NewTermsOfNode } from "./VmTerms";
 import { isAccepted } from "../nodes/nodeTerms";
 import { SshAccess } from "../direct-access/SshAccess";
 import { ExportCard } from "./ExportCard";
+import { CheckCard } from "./CheckCard";
 import { describeRule, useSolutionsOfVm } from "../solutions/solutions";
+import { ConnectionsCard } from "../solutions/ConnectionsCard";
 import { countryName } from "../deploy/constraintNames";
 import { AddressListCredit, CountryCheck } from "../nodes/Place";
 import { rate } from "../billing/useBalance";
@@ -287,13 +289,19 @@ export function VmDetailPage() {
               const rules = solution.rules.filter((r) => r.parts.includes(name)).map(describeRule);
               return (
                 <Row key={solution.id} k={<Link to={`/solutions/${solution.id}`}>{solution.name}</Link>}
-                  v={<span style={{ color: health.healthy ? undefined : "var(--warning)" }}>{health.healthy ? rules.join("; ") || "no rules" : "needs a look"}</span>} />
+                  v={<span style={{ color: health.healthy ? undefined : "var(--warning)" }}>{health.healthy ? rules.join("; ") || "all good" : "needs a look"}</span>} />
               );
             })}
           </Card>
         )}
 
+        <Card title="Private connections">
+          <ConnectionsCard vm={vm} solutions={solutions ?? []} />
+        </Card>
+
         <CopiesCard vm={vm} />
+
+        <CheckCard vm={vm} />
 
         <ExportCard vm={vm} />
 

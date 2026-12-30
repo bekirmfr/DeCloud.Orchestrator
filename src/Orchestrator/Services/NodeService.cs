@@ -48,6 +48,8 @@ public class NodeService : INodeService
     private readonly NodeAgentKeys _agentKeys;
     private readonly NodeAgentTls _agentTls;
 
+    private readonly VmLineService _lines;
+
     public NodeService(
         DataStore dataStore,
         ISchedulingConfigService configService,
@@ -66,8 +68,10 @@ public class NodeService : INodeService
         IVmNotificationService notifications,
         ObligationStateGenerator stateGenerator,
         NodeAgentKeys agentKeys,
-        NodeAgentTls agentTls)
+        NodeAgentTls agentTls,
+        VmLineService lines)
     {
+        _lines = lines;
         _agentKeys = agentKeys;
         _agentTls = agentTls;
         _dataStore = dataStore;
@@ -1296,6 +1300,7 @@ public class NodeService : INodeService
         }
         node.SystemVmUpdatesWaiting = heartbeat.SystemVmUpdatesWaiting ?? [];
         node.CanChangeVmSize = heartbeat.CanChangeVmSize;
+        node.CanConnectVms = heartbeat.CanConnectVms;
 
         // The agent's HTTPS port and certificate. The heartbeat is signed in with
         // the node's token, so this is the node's own word; pin what it says.
@@ -1656,7 +1661,8 @@ public class NodeService : INodeService
         node.IsSchedulingReady,
         heldVmIds.Count > 0 ? heldVmIds : null,
         _agentKeys.For(node),
-        movingVmIds);
+        movingVmIds,
+        _lines.ForNode(vmsHere));
     }
 
     /// <summary>
@@ -2993,6 +2999,8 @@ public class NodeService : INodeService
                     change.HasNewSize = true;
                     await _dataStore.SaveVmAsync(vm);
                 }
+
+                if (reported.Lines is { } lines && await _lines.NoteAsync(vm, lines)) await _dataStore.SaveVmAsync(vm);
 
                 if (vm.Move is { } move && move.LastVersion != reported.StoppedVersion)
                 {

@@ -554,7 +554,7 @@ public class VmLifecycleManager : IVmLifecycleManager
         // (Caddy reverse proxy handles both HTTP and WebSocket upgrades on the same port)
         var ingressProtocols = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "http", "https", "ws", "wss" };
         var portsToAllocate = template.ExposedPorts
-            .Where(p => p.IsPublic)
+            .Where(p => p.IsPublic && vm.PublicPorts?.Contains(p.Port) != false)
             .Where(p => !ingressProtocols.Contains(p.Protocol ?? ""))
             .Where(p => vm.DirectAccess?.PortMappings?.Any(m => m.VmPort == p.Port) != true)
             .ToList();

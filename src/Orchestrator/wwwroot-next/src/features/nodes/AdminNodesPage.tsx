@@ -34,6 +34,11 @@ function Row({ n, onRemove, busy }: { n: OrchNode; onRemove: () => void; busy: b
           <span>VMs {n.totalVmsHosted ?? "—"}</span>
           {n.publicIp && <span style={{ fontFamily: "var(--font-mono)" }}>{n.publicIp}</span>}
           <span>Heartbeat {ago(n.lastHeartbeat)}</span>
+          {!!n.lowVmChecks && (
+            <span style={{ color: "var(--warning)" }} title="Customers checked their VMs there and found less than they rent. Measure this node again (sudo decloud evaluate).">
+              Low VM checks {n.lowVmChecks}
+            </span>
+          )}
         </div>
       </div>
       <div style={{ display: "flex", gap: 8, whiteSpace: "nowrap" }}>

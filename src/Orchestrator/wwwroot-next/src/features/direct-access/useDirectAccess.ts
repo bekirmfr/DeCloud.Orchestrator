@@ -42,6 +42,14 @@ export function sshCommand(info: DirectAccessInfo): string | null {
   return ssh && info.host ? `ssh -p ${ssh.publicPort} root@${info.host}` : null;
 }
 
+// By now the server gave new VMs the long passwords: a VM made at this moment has one.
+const LONG_PASSWORDS_SINCE = Date.parse("2026-12-29T23:23:00Z");
+
+/** Whether a VM may still have one of the short passwords that a program can guess, open to the internet by SSH. */
+export function mayHaveShortPassword(createdAt: string, keyOnly: boolean): boolean {
+  return !keyOnly && Date.parse(createdAt) < LONG_PASSWORDS_SINCE;
+}
+
 const key = (id: string) => ["vm-direct-access", id] as const;
 
 /**
