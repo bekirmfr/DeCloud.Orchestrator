@@ -65,6 +65,19 @@ check_can_run() {
         || die "$1 can't read what $now has saved, so it would not start. Nothing was changed."
 }
 
+# Tries a database address with a version on the disk: can it be reached, and written to? Prints
+# the number of nodes in it, or what is wrong. The address is in no process list.
+try_database() {   # version, address
+    local found
+    if found="$(cd "$(folder "$1")" && ConnectionStrings__MongoDB="$2" timeout 90 dotnet Orchestrator.dll --check-database 2>&1)"; then
+        sed -n 's/^nodes: //p' <<< "$found"
+    else
+        found="$(grep -o "The database can't be used.*" <<< "$found" | head -1)" || true
+        echo "  ${found:-$1 did not run, or had no answer after 90 seconds.}" >&2
+        return 1
+    fi
+}
+
 port() {
     local urls
     urls="$(jq -r '.Urls // empty' "$CURRENT/appsettings.Production.json" 2>/dev/null || true)"
@@ -485,11 +498,8 @@ TEXT
     address="$start$(jq -rn --arg v "$user" '$v|@uri'):$(jq -rn --arg v "$password" '$v|@uri')@$rest"
 
     echo "Trying it, while the server still uses the old one ..."
-    if ! found="$(cd "$CURRENT" && ConnectionStrings__MongoDB="$address" timeout 90 dotnet Orchestrator.dll --check-database 2>&1)"; then
-        grep -o "The database can't be used.*" <<< "$found" | head -1 | sed 's/^/  /' || true
-        die "The database does not accept it, or the new user may not write. Nothing was changed."
-    fi
-    found="$(sed -n 's/^nodes: //p' <<< "$found")"
+    found="$(try_database "$(current)" "$address")" \
+        || die "The database does not accept it, or the new user may not write. Nothing was changed."
     known="$(get /api/system/stats | jq -r '.data.totalNodes // 0' || echo 0)"
     [ "${found:-0}" -ge "$known" ] || die "The new user sees $found nodes and the server knows $known. Is that the same database? Nothing was changed."
     good "It works."
@@ -537,7 +547,7 @@ TEXT
     echo
     # The Orchestrator hands the token to Caddy after its start.
     local give_up=$((SECONDS + 60))
-    while [ -n "$old" ] && curl -fsS --max-time 5 http://localhost:2019/config/ 2>/dev/null | grep -qF -- "$old"; do
+    while [ -n "$old" ] && curl -fsS --max-time 5 http://localhost:2019/config/ 2>/dev/null | grep -F -- "$old" > /dev/null; do
         [ "$SECONDS" -lt "$give_up" ] \
             || die "The server uses the new token, but Caddy still has the old one. Don't delete the old one yet. See: decloud logs"
         sleep 3
@@ -685,9 +695,12 @@ Options
 What happens
   1. Downloads the release and checks its signature. If the signature is
      wrong, it stops here and nothing changes.
-  2. Restarts the Orchestrator. The website is away for a moment.
+  2. Checks that the new version can use the database. If it can't, for
+     example because of a network problem, it stops here and the running
+     version keeps running.
+  3. Restarts the Orchestrator. The website is away for a moment.
      Running VMs keep running.
-  3. Waits up to 2 minutes until it is healthy. If it is not, the version
+  4. Waits up to 2 minutes until it is healthy. If it is not, the version
      from before is started again, with the settings it had.
 
 Examples
@@ -988,6 +1001,7 @@ case "$command" in -h|--help) command=help ;; -v|--version) command=version ;; e
 
 case "$command" in   # only for install.sh
     _can-run) check_can_run "$1"; exit ;;
+    _try-database) try_database "$1" "$DATABASE" > /dev/null; exit ;;
     _activate) need_root; lock; activate "$@"; exit ;;
 esac
 [[ " $COMMANDS " == *" $command "* ]] || unknown "$command"

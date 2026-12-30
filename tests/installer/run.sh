@@ -86,7 +86,8 @@ make_release() {   # version, command that changes the copy (runs in its app fol
 make_release v1.0.0
 make_release v1.1.0
 make_release v1.2.0 'rm data-version; echo 2 > data-version'          # rewrites the data
-make_release v1.3.0 'rm Orchestrator.dll; echo broken > Orchestrator.dll; rm data-version; echo 2 > data-version'
+make_release v1.3.0 'jq ".Kestrel.Endpoints.Broken.Url = \"nonsense\"" appsettings.json > new; mv new appsettings.json; rm data-version; echo 2 > data-version'
+make_release v1.3.1 'rm Orchestrator.dll data-version; echo broken > Orchestrator.dll; echo 2 > data-version'
 make_release v1.4.0-rc1 'rm data-version; echo 2 > data-version'
 make_release v1.5.0; sed -i 's/v1.5.0/v1.4.9/' "$work/www/releases/download/v1.5.0/manifest.json.sig"   # signed as another version
 make_release v1.6.0; echo x >> "$work/www/releases/download/v1.6.0/decloud-orchestrator-v1.6.0.tar.gz"  # changed after signing
@@ -179,10 +180,18 @@ step "Goes back, and forward again"
 works on decloud revert; runs v1.0.0
 works on decloud revert v1.1.0; runs v1.1.0
 
+step "An address where no database answers: the running version is not touched"
+started() { on systemctl show decloud-orchestrator -p ExecMainStartTimestampMonotonic; }
+since="$(started)"
+refused on decloud install --mongodb nonsense
+says "is not a valid address"; says "The server runs as before"
+[ "$(started)" = "$since" ] || fail "the Orchestrator should not have been restarted"
+runs v1.1.0
+
 step "A wrong setting: the old ones come back"
 sh_on "cp /etc/decloud/orchestrator.env /root/before.env
     cp /etc/decloud/install.env /root/before-install.env
-    sed -i 's/^MONGODB_URI=.*/MONGODB_URI=\"nonsense\"/' /etc/decloud/install.env"
+    echo API_PORT=8000 >> /etc/decloud/install.env"   # the test's own web server has that one
 refused on decloud install; says "Going back worked"
 runs v1.1.0
 sh_on "cmp /root/before.env /etc/decloud/orchestrator.env" || fail "the settings from before should be back"
@@ -200,6 +209,10 @@ runs v1.2.0
 step "A broken release goes back by itself"
 newest v1.3.0
 refused on decloud update; says "Going back worked"
+runs v1.2.0
+since="$(started)"
+refused on decloud update --version v1.3.1; says "v1.3.1 did not run"
+[ "$(started)" = "$since" ] || fail "the Orchestrator should not have been restarted"
 runs v1.2.0
 
 step "A test release comes only by name, and three versions stay"
@@ -235,7 +248,10 @@ sh_on "grep -q '^ConnectionStrings__MongoDB=mongodb://second:' /etc/decloud/orch
 docker exec "$name-mongo" mongosh --quiet -u first -p 'secretpart:/@%1' admin --eval "db.dropUser('reader')" > /dev/null
 
 step "Without its database the Orchestrator does not run with an empty one"
+since="$(started)"
 docker stop "$name-mongo" > /dev/null
+refused on decloud update --version v1.4.0-rc1; says "The server runs as before"
+[ "$(started)" = "$since" ] || fail "the Orchestrator should not have been restarted"
 refused on decloud restart
 refused sh_on "curl -s http://localhost:5050/health | grep ."
 docker start "$name-mongo" > /dev/null; sleep 3   # with an empty disk: it was in memory
