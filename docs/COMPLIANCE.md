@@ -419,19 +419,12 @@ delivered inside encrypted archives or non-standard formats will not be detected
 **Filesystem type dependency.** Initial implementation targets EXT4 overlays.
 NTFS and BTRFS overlays require additional inode-to-offset mapping logic.
 
-**Encryption at rest — not built; forward-compatible by construction.** Blocks
-are replicated as raw bytes today; there is no DEK step in the pipeline above.
-The ordering already protects the future: the scan runs on the **plaintext**
-frozen disk before anything leaves the node, so an encryption step slots in
-between scan and push without reopening this pillar. One genuine fork must be
-settled first (plan Cross-Phase Notes): if the content-address is
-`hash(plaintext)`, a fetching node cannot verify ciphertext against the CID
-without the key (breaking bitswap's integrity check); if it is
-`hash(ciphertext)`, the same file gets different addresses under different keys
-(losing cross-VM dedup, and re-keying re-addresses every block). Either way the
-consequence for scanning is the same and is already true: **only the hosting node
-can scan** — replica holders see bytes they cannot interpret, which is precisely
-why detection lives at the node's filesystem layer.
+**Encryption of the copies.** Blocks are encrypted on the hosting node before they
+leave it (`CopyCipher`, NodeAgent), with a key per VM. The scan runs on the **plaintext**
+frozen disk before that, so it isn't affected. A block's address is the hash of its
+encrypted form, so stores can still check what they fetch; equal blocks of different VMs
+are therefore no longer stored once. As before, **only the hosting node can scan**: the
+nodes that keep the copies can't read them.
 
 ---
 

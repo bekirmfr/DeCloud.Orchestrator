@@ -1361,6 +1361,20 @@ create_env_file() {
         payout_contract=$(sed -n 's/^Payment__PayoutContractAddress=//p' "$ENV_FILE" | tail -1)
     fi
 
+    # The copies of all VMs are locked for this key, so it must survive every update. A new
+    # server gets one here. It is not shown: this output is often shared.
+    COPY_PRIVATE_KEY=$(sed -n 's/^CopyKeys__PrivateKey=//p' "$ENV_FILE" 2>/dev/null | tail -1) || true # there is no file yet
+    if [ -z "$COPY_PRIVATE_KEY" ]; then
+        COPY_PRIVATE_KEY=$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 \
+            | openssl pkcs8 -topk8 -nocrypt -outform DER | base64 -w0)
+        if [ -z "$COPY_PRIVATE_KEY" ]; then
+            log_error "The key for the copies of VMs could not be made"
+            exit 1
+        fi
+        COPY_KEY_IS_NEW=true
+        log_success "Made the key that opens the encrypted copies of VMs"
+    fi
+
     # Create environment file with restrictive permissions
     cat > "$ENV_FILE" << EOF
 # =====================================================
@@ -1382,6 +1396,10 @@ ConnectionStrings__MongoDB=$MONGODB_URI
 # SECURITY
 # =====================================================
 Jwt__Key=$JWT_SECRET_KEY
+
+# Opens the encrypted copies of all VMs. Without it, only the wallets of
+# their owners can. Keep a spare copy away from this server.
+CopyKeys__PrivateKey=$COPY_PRIVATE_KEY
 
 # =====================================================
 # ORCHESTRATOR PUBLIC URL
@@ -1825,6 +1843,12 @@ print_summary() {
     echo "    ${YELLOW}⚠ IMPORTANT: Never commit $ENV_FILE to git${NC}"
     echo "    ${YELLOW}⚠ Backup $ENV_FILE securely (encrypted)${NC}"
     echo "    ${YELLOW}⚠ Rotate private keys periodically${NC}"
+    if [ "${COPY_KEY_IS_NEW:-false}" = true ]; then
+        echo ""
+        echo "    ${YELLOW}⚠ NEW KEY: it opens the encrypted copies of all VMs. Keep a spare copy in a${NC}"
+        echo "    ${YELLOW}  safe place away from this server, and share it with nobody. To see it:${NC}"
+        echo "      sudo grep CopyKeys__PrivateKey $ENV_FILE"
+    fi
     echo ""
     
     echo "  ─────────────────────────────────────────────────────────────"

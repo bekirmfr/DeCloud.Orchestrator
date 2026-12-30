@@ -5,6 +5,8 @@ import { revealPassword } from "./walletPassword";
 import { useVm, useVmAction, useDeleteVm, useVmMetrics, type VmDetail, type VmMetrics } from "./useVms";
 import { allowedActions, normalizeStatus, unpaidStopTime, wasStoppedUnpaid, type BadgeTone, type VmAction } from "./vmStatus";
 import { copySummary } from "./vmCopies";
+import { CopyReadersNote, OpenCopies } from "./CopyLockCard";
+import "./migration.css";
 import { webAddresses } from "./webAddresses";
 import { ActivityCard } from "./ActivityCard";
 import { canMigrate, isSwitchingOver, vmBadge } from "./migration";
@@ -146,6 +148,7 @@ function CopiesCard({ vm }: { vm: VmDetail }) {
           )}
         </>
       )}
+      {fullCopyAt && <CopyReadersNote readers={vm.copyReaders} />}
     </Card>
   );
 }
@@ -260,6 +263,8 @@ export function VmDetailPage() {
           <NewTermsOfNode api={api} vmId={id} terms={hostTerms} moveAt={vm.moveForTermsAt} canMove={canMigrate(vm)} />}
 
       {vm.move && <MigrationCard id={id} move={vm.move} />}
+
+      <OpenCopies vm={vm} />
 
       {/* Connectivity: the entry points to the direct-access and custom-domain
           modal-routes (Outlet below). These are relative links → /vms/:id/ports

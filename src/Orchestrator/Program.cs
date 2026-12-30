@@ -195,6 +195,7 @@ builder.Services.AddSingleton<INodeService, NodeService>();
 builder.Services.AddSingleton<NodeAgentKeys>();
 builder.Services.AddSingleton<NodeAgentTls>();
 builder.Services.AddSingleton<VmExportLinks>();
+builder.Services.AddSingleton<CopyKeyService>();
 builder.Services.AddSingleton<IVmNameService, VmNameService>();
 builder.Services.AddSingleton<IVmService, VmService>();
 builder.Services.AddHostedService<TenantVmReconciler>();
@@ -576,6 +577,7 @@ builder.Services.AddHealthChecks()
     });
 
 var app = builder.Build();
+app.Services.GetRequiredService<CopyKeyService>(); // a key that can't be read must not go unnoticed until a node asks
 
 // What our own pages may load. Scripts only from this server: no inline script, no eval, so a
 // script smuggled into a page does not run. The other hosts are what the wallet window (Reown

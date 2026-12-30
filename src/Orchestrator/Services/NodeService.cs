@@ -1301,6 +1301,7 @@ public class NodeService : INodeService
         node.SystemVmUpdatesWaiting = heartbeat.SystemVmUpdatesWaiting ?? [];
         node.CanChangeVmSize = heartbeat.CanChangeVmSize;
         node.CanConnectVms = heartbeat.CanConnectVms;
+        node.CanOpenCopies = heartbeat.CanOpenCopies;
 
         // The agent's HTTPS port and certificate. The heartbeat is signed in with
         // the node's token, so this is the node's own word; pin what it says.

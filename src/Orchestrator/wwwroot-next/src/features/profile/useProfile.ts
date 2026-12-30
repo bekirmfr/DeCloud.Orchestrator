@@ -15,6 +15,7 @@ export interface UserProfile {
   sshKeys?: SshKeySummary[];
   totalVms?: number;
   runningVms?: number;
+  walletOpensCopies?: boolean; // the owner gave nodes a lock for encrypted copies
 }
 
 const STATUS: Record<string, string> = { "0": "Active", "1": "Suspended" };

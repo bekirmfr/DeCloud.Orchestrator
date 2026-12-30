@@ -8,7 +8,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { gcm } from "@noble/ciphers/aes.js";
 
 // MUST stay byte-identical to the legacy string, or existing ciphertexts break.
-const ENCRYPTION_MESSAGE = "DeCloud VM Password Encryption Key v1";
+export const ENCRYPTION_MESSAGE = "DeCloud VM Password Encryption Key v1";
 
 export interface WalletCrypto {
   init(signMessage: (message: string) => Promise<string>): Promise<void>;

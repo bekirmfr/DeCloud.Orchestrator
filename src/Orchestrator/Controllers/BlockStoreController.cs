@@ -423,7 +423,8 @@ public class BlockStoreController : ControllerBase
             request.ManifestType,
             request.TotalBytes,
             request.ReplicationFactor,
-            request.ChunkMap);
+            request.ChunkMap,
+            request.Readers);
 
         // Update VM lazysync status: Seeding during initial push, Replicating once
         // the first full manifest is registered and awaiting DHT confirmation.

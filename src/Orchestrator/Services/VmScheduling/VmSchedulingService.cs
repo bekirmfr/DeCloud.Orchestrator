@@ -489,6 +489,11 @@ public class VmSchedulingService : IVmSchedulingService
         // requirement is derived from spec.ReplicationFactor
         // (node.hasActiveBlockStore eq true) and evaluated in FILTER 10.
 
+        // The disk of a VM with copies may have to be built from encrypted ones there. Checked
+        // here and not as a derived constraint: a VM that already runs on such a node may stay.
+        if (spec.ReplicationFactor > 0 && !node.CanOpenCopies)
+            return "The node's program is too old for VMs with copies. Its operator has to update it";
+
         // =====================================================
         // FILTER 9: KVM Required for User VMs
         //

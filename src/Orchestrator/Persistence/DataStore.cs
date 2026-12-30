@@ -856,6 +856,8 @@ public class DataStore
         .Set(x => x.CurrentChunkMap, m.CurrentChunkMap)
         .Set(x => x.BlockCount, m.BlockCount)
         .Set(x => x.TotalBytes, m.TotalBytes)
+        .Set(x => x.Readers, m.Readers)
+        .Set(x => x.ReadersSince, m.ReadersSince)
         .Set(x => x.RegisteredAt, m.RegisteredAt));
 
     /// <summary>Save only which version of a manifest is confirmed.</summary>

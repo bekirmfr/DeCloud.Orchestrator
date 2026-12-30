@@ -327,6 +327,7 @@ public class LazysyncManager : BackgroundService
             vm.ReplicaShares = shares;
             vm.CurrentManifestBlockSizeKb = manifest.BlockSizeKb;
             vm.LastLazysyncAt = DateTime.UtcNow;
+            if (manifest.ConfirmedVersion >= manifest.ReadersSince) vm.CopyReaders = manifest.Readers;
             vm.LazysyncStatus = LazysyncStatus.Protected;
             vm.CopyProgress = null;
             await dataStore.SaveVmAsync(vm);
