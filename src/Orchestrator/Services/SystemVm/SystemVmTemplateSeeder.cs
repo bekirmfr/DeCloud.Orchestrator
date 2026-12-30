@@ -44,7 +44,7 @@ public sealed partial class SystemVmTemplateSeeder
     /// Everything else — SHA256, size, URL — is resolved from the
     /// cosign-verified manifest at seed time.
     /// </summary>
-    private const string BinaryReleaseTag = "binaries/v1.5.3";
+    private const string BinaryReleaseTag = "binaries/v1.5.5";
 
     // ── Inline artifact constants (data: URIs) ───────────────────────────
     // Supplied by the partial class in Services/TemplateConstants/

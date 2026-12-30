@@ -887,7 +887,7 @@ public class NodeService : INodeService
         // Empty dictionaries = "node has nothing cached, send everything"
         var emptyVersions = new Dictionary<string, int>();
 
-        var obligationStates = GenerateAndAttachObligationStates(node, emptyVersions);
+        var obligationStates = await GenerateAndAttachObligationStatesAsync(node, emptyVersions);
         var systemTemplates = await GenerateSystemTemplatePayloads(node, emptyVersions);
 
         return (obligationStates, systemTemplates);
@@ -905,7 +905,7 @@ public class NodeService : INodeService
     /// Returns a dictionary of payloads to include in the registration response —
     /// only roles where the orchestrator has a version the node hasn't seen yet.
     /// </summary>
-    private Dictionary<string, ObligationStatePayload> GenerateAndAttachObligationStates(
+    private async Task<Dictionary<string, ObligationStatePayload>> GenerateAndAttachObligationStatesAsync(
         Node node,
         Dictionary<string, int> nodeReportedVersions)
     {
@@ -927,7 +927,7 @@ public class NodeService : INodeService
             {
                 try
                 {
-                    var state = _stateGenerator.GenerateState(obligation.Role, node);
+                    var state = await _stateGenerator.GenerateStateAsync(obligation.Role, node);
                     var stateJson = System.Text.Json.JsonSerializer.Serialize(
                         state,
                         state.GetType(),
@@ -989,7 +989,7 @@ public class NodeService : INodeService
     /// <summary>
     /// Build system template payloads for the registration response.
     /// Only includes roles where the orchestrator has a higher revision than
-    /// what the node reported. Parallel to GenerateAndAttachObligationStates.
+    /// what the node reported. Parallel to GenerateAndAttachObligationStatesAsync.
     /// </summary>
     private async Task<Dictionary<string, SystemVmTemplatePayload>> GenerateSystemTemplatePayloads(
         Node node,

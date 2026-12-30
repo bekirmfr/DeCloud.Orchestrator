@@ -145,7 +145,7 @@ public class SystemVmObligationService : BackgroundService
             {
                 try
                 {
-                    var state = _stateGenerator.GenerateState(role, node);
+                    var state = await _stateGenerator.GenerateStateAsync(role, node);
                     adopted.StateJson = System.Text.Json.JsonSerializer.Serialize(
                         state, state.GetType(),
                         DeCloud.Shared.Json.JsonOptions.Wire);

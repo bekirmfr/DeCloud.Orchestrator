@@ -54,6 +54,7 @@ public class RelayNodeService : IRelayNodeService
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IObligationEligibility _eligibility;
     private readonly ILogger<RelayNodeService> _logger;
+    private readonly SemaphoreSlim _assignment = new(1, 1);
 
     public RelayNodeService(
         DataStore dataStore,
@@ -103,12 +104,14 @@ public class RelayNodeService : IRelayNodeService
         Node cgnatNode,
         CancellationToken ct = default)
     {
+        var taken = await TakenAddressesAsync(cgnatNode);
         var relayNodes = _dataStore.GetActiveNodes()
             .Where(n => 
                 n.Status == NodeStatus.Online &&
                 n.RelayInfo != null &&
                 n.RelayInfo.Status == RelayStatus.Active &&
-                n.RelayInfo.CurrentLoad < n.RelaySeats)
+                n.RelayInfo.CurrentLoad < n.RelaySeats &&
+                FreeAddress(n, taken) != null)
             .ToList();
 
         if (!relayNodes.Any())
@@ -177,39 +180,61 @@ public class RelayNodeService : IRelayNodeService
             return false;
         }
 
-        // A node that already is on this relay keeps its seat, also when the line got slower.
-        if (relayNode.RelayInfo.CurrentLoad >= relayNode.RelaySeats &&
-            !relayNode.RelayInfo.ConnectedNodeIds.Contains(cgnatNode.Id))
-        {
-            _logger.LogError("Relay {RelayId} at full capacity", relayNode.Id);
-            return false;
-        }
-
         try
         {
-            // Allocate tunnel IP for CGNAT node (scans used IPs to avoid collision)
-            var tunnelIp = await AllocateTunnelIpAsync(relayNode);
-
-            // Generate WireGuard configuration
-            var wgConfig = await GenerateWireGuardConfigAsync(cgnatNode, relayNode, tunnelIp, ct);
-
-            // Initialize CGNAT info
-            var baseDomain = _ingressService.BaseDomain ?? "vms.decloud.app";
-            cgnatNode.CgnatInfo = new CgnatNodeInfo
+            // One node at a time: a seat and an address are free until they are saved.
+            string tunnelIp;
+            await _assignment.WaitAsync(ct);
+            try
             {
-                AssignedRelayNodeId = relayNode.Id,
-                TunnelIp = tunnelIp,
-                WireGuardConfig = wgConfig,
-                PublicEndpoint = $"https://relay-{relayNode.Locality.Region}-{relayNode.Id[..8]}.{baseDomain}",
-                TunnelStatus = TunnelStatus.Connecting,
-                LastHandshake = null,
-                // The CGNAT node's NodeAgent has no local relay obligation, so it
-                // cannot read the relay's fail-closed add-peer token. Deliver it here
-                // (same token the orchestrator uses for the host add-peer), so the
-                // node can authenticate its own system-VM peer registrations.
-                RelayApiToken = relayNode.SystemVmObligations
-                    .FirstOrDefault(o => o.Role == SystemVmRole.Relay)?.AuthToken
-            };
+                // A node that already is on this relay keeps its seat, also when the line got slower.
+                if (relayNode.RelayInfo.CurrentLoad >= relayNode.RelaySeats &&
+                    !relayNode.RelayInfo.ConnectedNodeIds.Contains(cgnatNode.Id))
+                {
+                    _logger.LogError("Relay {RelayId} at full capacity", relayNode.Id);
+                    return false;
+                }
+
+                if (FreeAddress(relayNode, await TakenAddressesAsync(cgnatNode)) is not { } address)
+                {
+                    _logger.LogError("Relay {RelayId} has no free address", relayNode.Id);
+                    return false;
+                }
+                tunnelIp = address;
+
+                // Generate WireGuard configuration
+                var wgConfig = await GenerateWireGuardConfigAsync(cgnatNode, relayNode, tunnelIp, ct);
+
+                // Initialize CGNAT info
+                var baseDomain = _ingressService.BaseDomain ?? "vms.decloud.app";
+                cgnatNode.CgnatInfo = new CgnatNodeInfo
+                {
+                    AssignedRelayNodeId = relayNode.Id,
+                    TunnelIp = tunnelIp,
+                    WireGuardConfig = wgConfig,
+                    PublicEndpoint = $"https://relay-{relayNode.Locality.Region}-{relayNode.Id[..8]}.{baseDomain}",
+                    TunnelStatus = TunnelStatus.Connecting,
+                    LastHandshake = null,
+                    // The CGNAT node's NodeAgent has no local relay obligation, so it
+                    // cannot read the relay's fail-closed add-peer token. Deliver it here
+                    // (same token the orchestrator uses for the host add-peer), so the
+                    // node can authenticate its own system-VM peer registrations.
+                    RelayApiToken = relayNode.SystemVmObligations
+                        .FirstOrDefault(o => o.Role == SystemVmRole.Relay)?.AuthToken
+                };
+
+                // Update relay load
+                relayNode.RelayInfo.ConnectedNodeIds.Add(cgnatNode.Id);
+                relayNode.RelayInfo.CurrentLoad = relayNode.RelayInfo.ConnectedNodeIds.Count;
+
+                // Save both nodes
+                await _dataStore.SaveNodeAsync(cgnatNode);
+                await _dataStore.SaveNodeAsync(relayNode);
+            }
+            finally
+            {
+                _assignment.Release();
+            }
 
             // Register CGNAT node with relay VM's WireGuard server
             var registered = await RegisterCgnatNodeWithRelayAsync(cgnatNode, relayNode, tunnelIp, ct);
@@ -220,17 +245,6 @@ public class RelayNodeService : IRelayNodeService
                     "node will receive config but relay may not accept connection",
                     cgnatNode.Id);
             }
-
-            // Update relay load
-            if (!relayNode.RelayInfo.ConnectedNodeIds.Contains(cgnatNode.Id))
-            {
-                relayNode.RelayInfo.ConnectedNodeIds.Add(cgnatNode.Id);
-                relayNode.RelayInfo.CurrentLoad = relayNode.RelayInfo.ConnectedNodeIds.Count;
-            }
-
-            // Save both nodes
-            await _dataStore.SaveNodeAsync(cgnatNode);
-            await _dataStore.SaveNodeAsync(relayNode);
 
             _logger.LogInformation(
                 "Assigned CGNAT node {CgnatId} to relay {RelayId} " +
@@ -281,67 +295,22 @@ public class RelayNodeService : IRelayNodeService
     }
 
     /// <summary>
-    /// Allocate tunnel IP for CGNAT node within relay's subnet.
-    /// Scans ConnectedNodeIds to find actually-used octets, avoiding collisions
-    /// when nodes disconnect and rejoin (load-counter approach would reuse IPs).
-    /// Format: 10.20.{relaySubnet}.{2-197}
-    /// .198-.199 reserved for DHT VMs, .254 for relay gateway.
+    /// The addresses that all other nodes hold, online or not. A node keeps its address until it
+    /// moves to another relay or is removed: after an outage it comes back with it.
     /// </summary>
-    private async Task<string> AllocateTunnelIpAsync(Node relayNode)
-    {
-        if (relayNode.RelayInfo == null)
-        {
-            throw new InvalidOperationException("Relay node has no RelayInfo");
-        }
+    private async Task<HashSet<string>> TakenAddressesAsync(Node node) =>
+        (await _dataStore.GetAllNodesAsync())
+            .Where(n => n.Id != node.Id && !string.IsNullOrEmpty(n.CgnatInfo?.TunnelIp))
+            .Select(n => n.CgnatInfo!.TunnelIp)
+            .ToHashSet();
 
-        var relaySubnet = relayNode.RelayInfo.RelaySubnet;
-        if (relaySubnet == 0)
-        {
-            _logger.LogWarning(
-                "Relay {RelayId} has no subnet assigned, using subnet 0",
-                relayNode.Id);
-        }
-
-        // Collect octets already in use by scanning connected nodes' tunnel IPs
-        var usedOctets = new HashSet<int>();
-        var prefix = $"10.20.{relaySubnet}.";
-
-        foreach (var connectedNodeId in relayNode.RelayInfo.ConnectedNodeIds)
-        {
-            var connectedNode = await _dataStore.GetNodeAsync(connectedNodeId);
-            var ip = connectedNode?.CgnatInfo?.TunnelIp;
-            if (ip != null && ip.StartsWith(prefix))
-            {
-                var lastOctet = ip[prefix.Length..];
-                if (int.TryParse(lastOctet, out var octet))
-                    usedOctets.Add(octet);
-            }
-        }
-
-        // IPs in relay's subnet:
-        // .1 = reserved
-        // .2 - .197 = available for CGNAT nodes (196 IPs)
-        // .198-.199 = reserved for DHT VMs (regional fallback / co-located)
-        // .200-.253 = reserved for DHT VMs on CGNAT hosts (200 + hostOctet)
-        // .254 = relay VM gateway
-        for (int octet = 2; octet <= 197; octet++)
-        {
-            if (!usedOctets.Contains(octet))
-            {
-                var tunnelIp = $"10.20.{relaySubnet}.{octet}";
-
-                _logger.LogDebug(
-                    "Allocated tunnel IP {TunnelIp} for CGNAT node on relay {RelayId} (subnet {Subnet}, used {Used}/{Max})",
-                    tunnelIp, relayNode.Id, relaySubnet, usedOctets.Count, 196);
-
-                return tunnelIp;
-            }
-        }
-
-        throw new InvalidOperationException(
-            $"Relay {relayNode.Id} (subnet 10.20.{relaySubnet}.0/24) has reached capacity " +
-            $"(196 CGNAT nodes per relay, currently: {usedOctets.Count} in use)");
-    }
+    /// <summary>The lowest free address for a node on this relay (<see cref="RelaySubnetLayout"/>), or null.</summary>
+    private static string? FreeAddress(Node relayNode, HashSet<string> taken) =>
+        relayNode.RelayInfo is { } relay && RelaySubnetLayout.IsSubnet(relay.RelaySubnet)
+            ? Enumerable.Range(1, RelaySubnetLayout.MaxNodes)
+                .Select(n => $"10.20.{relay.RelaySubnet}.{n}")
+                .FirstOrDefault(ip => !taken.Contains(ip))
+            : null;
 
     /// <summary>The node's side of the tunnel: everything in its setup before the relay's [Peer] part.</summary>
     internal static string TunnelInterface(string privateKey, string address)
