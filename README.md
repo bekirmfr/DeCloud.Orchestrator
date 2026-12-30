@@ -164,6 +164,7 @@ Afterwards the `decloud` command runs the server:
 decloud update --check   # what is new?
 sudo decloud update      # install the newest release
 sudo decloud revert      # back to the version before
+sudo decloud secrets     # replace passwords, keys and tokens that others know
 decloud status           # what works and what does not
 decloud help             # all commands, with examples
 ```

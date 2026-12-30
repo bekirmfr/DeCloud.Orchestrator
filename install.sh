@@ -70,6 +70,7 @@ MONGODB_URI=""
 BLOCKCHAIN_CHAIN_ID=""              # 80002=Polygon Amoy (testnet), 137=Polygon (mainnet)
 BLOCKCHAIN_RPC_URL=""               # Alchemy/Infura RPC endpoint
 COMPANY_WALLET_ADDRESS=""           # Where customers send USDC to buy credits (default: the orchestrator wallet)
+FORMER_COMPANY_WALLETS=""           # From 'decloud secrets replace wallet'
 USDC_TOKEN_ADDRESS=""               # USDC token on selected chain
 
 # Orchestrator wallet (SECURITY CRITICAL)
@@ -83,6 +84,7 @@ SETTLEMENT_INTERVAL_HOURS=1         # How often to settle (every hour)
 
 # JWT Secret
 JWT_SECRET_KEY=""                   # Will be auto-generated if not provided
+OLD_JWT_KEY_FOR_NODES=""            # Only while 'decloud secrets replace login' is under way
 
 # Connecting Google and GitHub accounts (optional, only in install.env)
 GOOGLE_CLIENT_ID=""
@@ -1282,6 +1284,7 @@ ConnectionStrings__MongoDB=$MONGODB_URI
 # SECURITY
 # =====================================================
 Jwt__Key=$JWT_SECRET_KEY
+Jwt__OldKeyForNodes=$OLD_JWT_KEY_FOR_NODES
 
 # Opens the encrypted copies of all VMs. Without it, only the wallets of
 # their owners can. Keep a spare copy away from this server.
@@ -1322,6 +1325,7 @@ CentralIngress__DnsApiToken=$CLOUDFLARE_TOKEN
 Payment__ChainId=$BLOCKCHAIN_CHAIN_ID
 Payment__RpcUrl=$BLOCKCHAIN_RPC_URL
 Payment__CompanyWalletAddress=$COMPANY_WALLET_ADDRESS
+Payment__FormerCompanyWallets=$FORMER_COMPANY_WALLETS
 Payment__UsdcTokenAddress=$USDC_TOKEN_ADDRESS
 
 # Orchestrator Wallet (for signing settlement transactions)

@@ -164,6 +164,8 @@ services:
       # The copies of VMs are encrypted. With another key, only their owners can open them.
       CopyKeys__PrivateKey: ${COPY_PRIVATE_KEY:?start the stack with dev/decloud-dev up}
       Jwt__Key: ${JWT_KEY:?start the stack with dev/decloud-dev up}
+      # As if the login key had just been replaced (NodeTokenTests).
+      Jwt__OldKeyForNodes: ${OLD_JWT_KEY:?start the stack with dev/decloud-dev up}
       # Wallet sign-in is accepted only for the address the stack is reached at.
       Auth__SiweDomains__0: 127.0.0.1:5050
       Auth__SiweDomains__1: localhost:5050

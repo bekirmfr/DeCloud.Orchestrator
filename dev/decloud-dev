@@ -49,6 +49,7 @@ write_fresh_env() {
     (umask 077; mkdir -p "$RUN_DIR"; cat > "$ENV_FILE" <<EOF
 # Throwaway values for one run of the local stack. Regenerated on every 'up'.
 JWT_KEY=$(openssl rand -hex 32)
+OLD_JWT_KEY=$(openssl rand -hex 32)
 DEPLOYER_PRIVATE_KEY=$(new_key)
 ORCHESTRATOR_PRIVATE_KEY=$(new_key)
 NODE1_PRIVATE_KEY=$(new_key)
@@ -133,6 +134,7 @@ cmd_test() {
     DECLOUD_NODE_KEYS="$(. "$ENV_FILE"; echo "$NODE1_PRIVATE_KEY $NODE2_PRIVATE_KEY")" \
     DECLOUD_ADMIN_KEY="$(. "$ENV_FILE"; echo "$ORCHESTRATOR_PRIVATE_KEY")" \
     DECLOUD_COMPANY_KEY="$(. "$ENV_FILE"; echo "$DEPLOYER_PRIVATE_KEY")" \
+    DECLOUD_OLD_LOGIN_KEY="$(. "$ENV_FILE"; echo "$OLD_JWT_KEY")" \
     DECLOUD_URL="$ORCH_URL" DECLOUD_RPC="http://127.0.0.1:8545" \
         dotnet test "$HERE/../tests/DeCloud.Scenarios" --logger "console;verbosity=normal" "$@"
 }
