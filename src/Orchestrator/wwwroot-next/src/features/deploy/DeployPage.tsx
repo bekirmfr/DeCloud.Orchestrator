@@ -3,11 +3,12 @@ import { useParams, useSearchParams, useNavigate, Link } from "react-router-dom"
 import { useAuth } from "../../auth/AuthProvider";
 import {
     useTemplate, useImages, useBalance, useDeploy, creditNeeded, specFloorErrors, templateFee,
-    allowedQualityTiers, allowedBandwidthTiers, QUALITY_TIERS, BANDWIDTH_TIERS, GPU_MODES,
+    allowedQualityTiers, allowedBandwidthTiers, QUALITY_TIERS, BANDWIDTH_TIERS,
     REPLICATION_FACTORS, REPLICATION_VALUES,
     CUSTOMIZE_HINTS, resolveImageId, useConstraintVocabulary, usePlatformVariables,
     usePriceEstimate, useDebounced,
 } from "./useDeploy";
+import { gpuChoices, DEFAULT_VRAM_GB, GPU_CHOICES, NO_GPU, SHARED_GPU, WHOLE_GPU } from "./gpuChoice";
 import { ConstraintBuilder, MatchingNodes } from "./ConstraintBuilder";
 import { shouldRevealPassword, takesSshKeys, type DeployResult, type TemplateSpec, type Constraint } from "./deploySubmit";
 import { useDeployTerms } from "./useDeployTerms";
@@ -143,12 +144,16 @@ export function DeployPage() {
     const bandwidthOptions = allowedBandwidthTiers(template?.minimumSpec?.bandwidthTier);
     const effTier = tier ?? rec?.qualityTier ?? qualityOptions[qualityOptions.length - 1] ?? 1;
     const effBwTier = bwTier ?? rec?.bandwidthTier ?? template?.defaultBandwidthTier ?? bandwidthOptions[0] ?? 0;
-    const effGpuMode = gpuMode ?? rec?.gpuMode ?? template?.defaultGpuMode ?? 0;
-    const effGpuVramGb = gpuVramGb ?? gbOf(rec?.gpuVramBytes) ?? 4;
-    // Legacy rule: the GPU section appears only when the template needs one.
-    const showGpu = !!template?.requiresGpu || (template?.defaultGpuMode ?? 0) !== 0;
     // Pinned template image wins over the user's pick; "" → omit (server default).
     const effImageId = resolveImageId(rec?.imageId, osImage);
+    const gpuModes = gpuChoices(template, (onlineNodes ?? []).filter((n) => !pinnedNodeId || n.nodeId === pinnedNodeId), effImageId);
+    // A choice that isn't there any more (Alpine was picked after it) doesn't count.
+    const wantedGpuMode = gpuMode ?? (rec?.gpuMode || template?.defaultGpuMode || NO_GPU);
+    const effGpuMode = gpuModes.includes(wantedGpuMode) ? wantedGpuMode : gpuModes[0];
+    const effGpuVramGb = gpuVramGb ?? (gbOf(rec?.gpuVramBytes) || DEFAULT_VRAM_GB);
+    // The server refuses a shared card without an amount, so a template without one is
+    // deployed with the amount shown here.
+    const namesNoVram = effGpuMode === SHARED_GPU && !rec?.gpuVramBytes;
     // Template-imposed constraints (read-only) travel with RecommendedSpec; the
     // user's own are appended. Both must be forwarded in customSpec (customising
     // otherwise drops the template's, same rule as bandwidth/GPU/image).
@@ -166,7 +171,7 @@ export function DeployPage() {
         qualityTier: effTier,
         bandwidthTier: effBwTier,
         gpuMode: effGpuMode,
-        ...(showGpu && effGpuMode !== 0 ? { gpuVramBytes: effGpuVramGb * 1024 ** 3, requiresGpu: true } : {}),
+        ...(effGpuMode !== NO_GPU ? { gpuVramBytes: effGpuVramGb * 1024 ** 3, requiresGpu: true } : {}),
         ...(allConstraints.length ? { constraints: allConstraints } : {}),
     };
 
@@ -222,6 +227,7 @@ export function DeployPage() {
     if (!template) return null;
 
     const floorErrors = customize ? specFloorErrors(customSpec, template.minimumSpec) : [];
+    if (effGpuMode === SHARED_GPU && !(effGpuVramGb >= 1)) floorErrors.push("A shared graphics card needs at least 1 GB of graphics card memory.");
 
     const fee = templateFee(template, userId);
     const needed = creditNeeded(balance, price, fee);
@@ -250,7 +256,7 @@ export function DeployPage() {
                 // One-click sends NO customSpec so the server applies RecommendedSpec
                 // *and* its own template defaults. Customise sends a full spec — which
                 // is why customSpec above re-applies bandwidth/GPU explicitly.
-                payload: { vmName: name, customSpec: customize ? customSpec : null, environmentVariables: hasEnv ? environmentVariables : undefined, nodeId: pinnedNodeId, acceptedTerms: terms.accepted, sshKeyOnly },
+                payload: { vmName: name, customSpec: customize || namesNoVram ? customSpec : null, environmentVariables: hasEnv ? environmentVariables : undefined, nodeId: pinnedNodeId, acceptedTerms: terms.accepted, sshKeyOnly },
             });
             // Reveal only the human-readable generated password (legacy sniff).
             if (shouldRevealPassword(result.password)) {
@@ -286,7 +292,8 @@ export function DeployPage() {
                 <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)", marginTop: 4 }}>
                     {QUALITY_TIERS[effTier]?.split(" — ")[0] ?? "Standard"} ·{" "}
                     {BANDWIDTH_TIERS[effBwTier]?.split(" — ")[0] ?? "Unmetered"} bandwidth
-                    {showGpu && effGpuMode !== 0 ? ` · ${GPU_MODES[effGpuMode]?.split(" — ")[0]} GPU` : ""}
+                    {effGpuMode === SHARED_GPU && ` · shared graphics card, ${effGpuVramGb} GB`}
+                    {effGpuMode === WHOLE_GPU && " · whole graphics card"}
                 </p>
                 {/* Too little credit is said here and not instead of the form: a smaller VM may fit. */}
                 <DeployCost price={price} fee={fee} balance={balance} needed={needed} onBuy={() => setDepositOpen(true)} />
@@ -389,6 +396,25 @@ export function DeployPage() {
                             <Hint>{CUSTOMIZE_HINTS.disk}</Hint>
                         </label>
 
+                        {gpuModes.length > 1 && (
+                            <label className="field">
+                                <span>Graphics card</span>
+                                <select value={effGpuMode} onChange={(e) => setGpuMode(Number(e.target.value))}>
+                                    {gpuModes.map((m) => <option key={m} value={m}>{GPU_CHOICES[m]}</option>)}
+                                </select>
+                                <Hint>{CUSTOMIZE_HINTS.gpu}</Hint>
+                            </label>
+                        )}
+                        {effGpuMode !== NO_GPU && (
+                            <label className="field">
+                                {/* A whole card is billed by the memory of the one it gets, so there it only sets the estimate. */}
+                                <span>Graphics card memory (GB){effGpuMode === WHOLE_GPU && ", for the estimate only"}</span>
+                                <input type="number" min={1} max={80} value={effGpuVramGb}
+                                    onChange={(e) => setGpuVramGb(Number(e.target.value))} />
+                                {effGpuMode === SHARED_GPU && <Hint>{CUSTOMIZE_HINTS.gpuMemory}</Hint>}
+                            </label>
+                        )}
+
                         <label className="field">
                             <span>Durability</span>
                             <select value={effReplication} onChange={(e) => setReplication(Number(e.target.value))}>
@@ -454,31 +480,6 @@ export function DeployPage() {
                             <Hint>{CUSTOMIZE_HINTS.bandwidth}</Hint>
                         </label>
 
-                        {showGpu && (
-                            <>
-                                <label className="field">
-                                    <span>GPU</span>
-                                    <select value={effGpuMode} onChange={(e) => setGpuMode(Number(e.target.value))}>
-                                        {[0, 1, 2].map((m) => (
-                                            <option key={m} value={m}>{GPU_MODES[m]}</option>
-                                        ))}
-                                    </select>
-                                    <Hint>{CUSTOMIZE_HINTS.gpu}</Hint>
-                                </label>
-                                {effGpuMode !== 0 && (
-                                    <label className="field">
-                                        {/* Passthrough dedicates the whole GPU, so VRAM is only a
-                    scheduling/billing estimate; Proxied enforces it as a quota. */}
-                                        <span>
-                                            {effGpuMode === 1 ? "Min. VRAM (GB) — estimate only" : "VRAM (GB)"}
-                                        </span>
-                                        <input type="number" min={1} max={80} value={effGpuVramGb}
-                                            onChange={(e) => setGpuVramGb(Number(e.target.value))} />
-                                    </label>
-                                )}
-                            </>
-                        )}
-
                         <div style={{ gridColumn: "1 / -1" }}>
                             <ConstraintBuilder
                                 vocab={vocab.data}
@@ -489,7 +490,8 @@ export function DeployPage() {
                             >
                                 {/* A chosen node is checked on its own at deploy, so a count of
                                   * all nodes would say nothing about it. */}
-                                {!pinnedNodeId && <MatchingNodes api={api} constraints={allConstraints} qualityTier={effTier} />}
+                                {!pinnedNodeId && <MatchingNodes api={api} constraints={allConstraints} qualityTier={effTier}
+                                    gpu={effGpuMode === NO_GPU ? undefined : { gpuMode: effGpuMode, ...(effGpuMode === SHARED_GPU ? { gpuVramBytes: customSpec.gpuVramBytes } : {}) }} />}
                             </ConstraintBuilder>
                         </div>
 
@@ -506,7 +508,7 @@ export function DeployPage() {
                                 <Row k="Memory" v={rate(price.memoryCost)} />
                                 <Row k="Storage" v={rate(price.storageCost)} />
                                 <Row k="Bandwidth" v={rate(price.bandwidthCost)} />
-                                {price.gpuCost > 0 && <Row k="GPU" v={rate(price.gpuCost)} />}
+                                {price.gpuCost > 0 && <Row k="Graphics card" v={rate(price.gpuCost)} />}
                                 {price.replicationCost > 0 && <Row k="Replication" v={rate(price.replicationCost)} />}
                                 <Row k="Total" v={rate(price.hourlyTotal)} />
                             </div>

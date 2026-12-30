@@ -50,10 +50,13 @@ export function useConstraintVocabulary(api: Api) {
   });
 }
 
+/** The graphics card a VM gets, for a count without its whole spec. */
+export type GpuNeed = Pick<TemplateSpec, "gpuMode" | "gpuVramBytes">;
+
 /** Count the online nodes that satisfy the constraints and can run the tier, and that
  *  have room when the VM's size is given. Every call runs the scheduler over all online nodes, so changes are settled first. */
-export function useSchedulingPreview(api: Api, constraints: Constraint[], qualityTier: number, spec?: Partial<TemplateSpec>, enabled = true) {
-  const body = useDebounced(JSON.stringify({ constraints, qualityTier: String(qualityTier), spec }), 500);
+export function useSchedulingPreview(api: Api, constraints: Constraint[], qualityTier: number, spec?: Partial<TemplateSpec>, enabled = true, gpu?: GpuNeed) {
+  const body = useDebounced(JSON.stringify({ constraints, qualityTier: String(qualityTier), spec, ...gpu }), 500);
   return useQuery({
     queryKey: ["scheduling-preview", body],
     queryFn: () => api<SchedulingPreview>("/api/vms/scheduling/preview", { method: "POST", body }),
@@ -153,12 +156,6 @@ export const BANDWIDTH_TIERS: Record<number, string> = {
   3: "Unmetered",
 };
 
-export const GPU_MODES: Record<number, string> = {
-  0: "None",
-  1: "Passthrough — dedicated GPU",
-  2: "Proxied — shared GPU",
-};
-
 // Replication factor — the allowed set is GROUNDED against VmService: tenant VMs
 // accept exactly {0, 1, 3, 5}; any other value clamps to 3. 0 is ephemeral (no
 // disk replication — data is lost if the host node goes offline); ≥1 keeps that
@@ -185,7 +182,8 @@ export const CUSTOMIZE_HINTS = {
   os: "Base operating system image. Templates that need a specific OS pin it; otherwise leave Recommended default and the platform picks a content-verified image.",
   tier: "How CPU is shared: Guaranteed dedicates a core (most consistent, priciest); higher tiers pack more VMs per core for less. Limited to this template's minimum.",
   bandwidth: "The most the VM may use; higher tiers cost more and Unmetered has no limit. The node's own line, which its VMs share, can be slower.",
-  gpu: "Passthrough dedicates a whole GPU; Proxied shares one under a VRAM quota.",
+  gpu: "For AI and other work that uses an NVIDIA graphics card. Shared: other VMs use the same card, but not your part of its memory.",
+  gpuMemory: "The most the VM may use. An AI chat model of 8 billion parameters needs about 6 GB.",
 } as const;
 
 export type CustomizeField = keyof typeof CUSTOMIZE_HINTS;

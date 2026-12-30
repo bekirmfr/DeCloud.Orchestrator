@@ -6,7 +6,7 @@ import { CONSTRAINT_PRESETS, isComplete, sameConstraint, togglePreset } from "./
 import {
   addAnother, describeConstraint, describeRejection, freshConstraint, operatorChoices, operatorName, targetGroups, targetName, valueChoices,
 } from "./constraintNames";
-import { valueIsList, scalarKindForType, useSchedulingPreview } from "./useDeploy";
+import { valueIsList, scalarKindForType, useSchedulingPreview, type GpuNeed } from "./useDeploy";
 
 // Scheduling-constraint builder, used wherever rules for a VM's node are chosen (Deploy,
 // Migrate). Which targets and comparisons exist comes from the server's vocabulary;
@@ -25,12 +25,12 @@ interface Props {
 }
 
 /** "2 of 3 online nodes match", for the constraints as they stand now. */
-export function MatchingNodes({ api, constraints, qualityTier }: { api: Api; constraints: Constraint[]; qualityTier: number }) {
+export function MatchingNodes({ api, constraints, qualityTier, gpu }: { api: Api; constraints: Constraint[]; qualityTier: number; gpu?: GpuNeed }) {
   const complete = constraints.filter(isComplete);
-  const { data, error, isPlaceholderData } = useSchedulingPreview(api, complete, qualityTier);
+  const { data, error, isPlaceholderData } = useSchedulingPreview(api, complete, qualityTier, undefined, true, gpu);
   return (
     <MatchCount data={data} error={error} stale={isPlaceholderData} constraints={complete}>
-      these constraints and the performance tier you chose. Free space is checked when you deploy.
+      {gpu ? "these constraints, the performance tier and the graphics card you chose. Other free" : "these constraints and the performance tier you chose. Free"} space is checked when you deploy.
     </MatchCount>
   );
 }

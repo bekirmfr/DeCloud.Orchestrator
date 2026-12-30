@@ -70,6 +70,7 @@ export interface NodeCapabilities {
   hasGpu?: boolean;
   gpuModel?: string | null;
   gpuCount?: number | null;
+  supportsProxiedGpu?: boolean;    // a card that several VMs can share
   cpuCores?: number;
   cpuModel?: string;
   hasNvmeStorage?: boolean;
