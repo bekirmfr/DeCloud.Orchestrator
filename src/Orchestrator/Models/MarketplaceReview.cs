@@ -7,7 +7,6 @@ namespace Orchestrator.Models;
 /// Stored as a separate MongoDB collection for flexible querying.
 /// Who may write one: <see cref="Services.ReviewService"/>.
 /// </summary>
-[BsonIgnoreExtraElements] // stored ones may still have fields of an earlier release
 public class MarketplaceReview
 {
     [BsonId]

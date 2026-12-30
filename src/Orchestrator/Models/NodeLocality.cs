@@ -1,4 +1,3 @@
-using MongoDB.Bson.Serialization.Attributes;
 
 namespace Orchestrator.Models;
 
@@ -28,7 +27,6 @@ namespace Orchestrator.Models;
 ///   </item>
 /// </list>
 /// </summary>
-[BsonIgnoreExtraElements] // stored ones may still have fields of an earlier release
 public class NodeLocality
 {
     /// <summary>

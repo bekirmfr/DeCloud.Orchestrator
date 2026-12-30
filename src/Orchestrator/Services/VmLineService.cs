@@ -97,10 +97,11 @@ public sealed class VmLineService(
         }
 
         var wanted = new Dictionary<string, VmLines>();
-        foreach (var vm in dataStore.GetActiveVMs().Where(vm => vm.Lines != null).ToList())
+        foreach (var vm in dataStore.GetActiveVMs())
         {
+            // Also of a VM that has no lines any more: after a move its ports are opened again, maybe later than its last line went.
             if (!lines.Any(l => l.ToVmId == vm.Id)) KeepPort(vm, open: false, ct);
-            if (!ends.ContainsKey(vm.Id)) wanted[vm.Id] = new VmLines(null, []);
+            if (vm.Lines != null && !ends.ContainsKey(vm.Id)) wanted[vm.Id] = new VmLines(null, []);
         }
         foreach (var vm in ends.Values)
         {
