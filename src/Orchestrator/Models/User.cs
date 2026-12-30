@@ -1,11 +1,9 @@
-using MongoDB.Bson.Serialization.Attributes;
 
 namespace Orchestrator.Models;
 
 /// <summary>
 /// User/tenant in the system
 /// </summary>
-[BsonIgnoreExtraElements] // stored ones may still have fields of an earlier release
 public class User
 {
     /// <summary>
