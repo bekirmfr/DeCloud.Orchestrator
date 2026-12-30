@@ -68,7 +68,7 @@ public class StatePruningService : BackgroundService
 
         // Prune stopped/deleted VMs
         var stoppedVMs = _dataStore.GetActiveVMs()
-            .Where(vm => vm.Status == VmStatus.Stopped ||
+            .Where(vm => vm.Status == VmStatus.Stopped && vm.Move == null ||
                         vm.Status == VmStatus.Deleted)
             .Select(vm => vm.Id)
             .ToList();

@@ -953,8 +953,11 @@ public class DataStore
     /// </summary>
     public async Task SaveVmAsync(VirtualMachine vm)
     {
-        // Determine if VM is "hot" (active)
-        var isActive = vm.Status == VmStatus.Running ||
+        // Determine if VM is "hot" (active). So is one that is off because it is being moved or
+        // changed: of a VM in memory there is only one object. Read from the database, a heartbeat
+        // and VmMover each had their own copy, and the older one undid what the newer one said.
+        var isActive = vm.Move != null && vm.Status != VmStatus.Deleted ||
+                      vm.Status == VmStatus.Running ||
                       vm.Status == VmStatus.Scheduling ||
                       vm.Status == VmStatus.Provisioning ||
                       vm.Status == VmStatus.Stopping;
@@ -966,7 +969,7 @@ public class DataStore
         }
         else
         {
-            // Cold VM (Stopped/Deleted) - remove from memory
+            // Cold VM (Stopped/Error/Deleted) - remove from memory
             ActiveVMs.TryRemove(vm.Id, out _);
         }
 

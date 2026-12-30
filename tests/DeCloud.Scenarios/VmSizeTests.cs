@@ -86,7 +86,7 @@ public sealed class VmSizeTests
         var vm = await WaitUntilDoneAsync(tenant, vmId);
         AssertHas(vm, 1, 1, 10, node);
         Assert.Equal(Price(before), Price(vm));
-        Assert.Contains("didn't start with its new size", vm.GetProperty("messages").ToString().Replace("\\u0027", "'"));
+        Assert.Contains("didn't start with its new size (", vm.GetProperty("messages").ToString().Replace("\\u0027", "'"));
         await tenant.DeleteVmAsync(vmId);
     }
 
