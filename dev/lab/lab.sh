@@ -136,12 +136,16 @@ workloads."
         | docker exec -i "$c" sh -c 'umask 077; cat >/etc/decloud/pending-auth'
 }
 
+# The node's own tools reach its program through a socket only root can open; an
+# address, 127.0.0.1 included, is trusted for nothing.
+on_node() { local node="$1"; shift; docker exec "$node" curl --unix-socket /run/decloud/agent.sock "$@"; }
+
 start_agent() {
     docker exec "$1" systemctl start decloud-node-agent
     wait_for 300 "$2 to register" registered "$2"
     # What 'decloud evaluate' does, on the node itself.
-    docker exec "$1" curl -fsS -X POST -H 'Content-Type: application/json' -d '{}' \
-        http://127.0.0.1:5100/api/orchestrator/evaluate >/dev/null \
+    on_node "$1" -fsS -X POST -H 'Content-Type: application/json' -d '{}' \
+        http://localhost/api/orchestrator/evaluate >/dev/null \
         || die "evaluate failed on $2"
 }
 
@@ -231,7 +235,7 @@ no_handshake() { ! handshake "$1" "$2"; }
 unreachable() { ! agent_answers "$1"; }
 # The id of node A's relay VM, which is also its name in libvirt.
 relay_vm() {
-    docker exec "$NODE_A" curl -fsS -m 5 http://127.0.0.1:5100/api/vms 2>/dev/null \
+    on_node "$NODE_A" -fsS -m 5 http://localhost/api/vms 2>/dev/null \
         | jq -er '[.[] | select(.spec.role == "Relay") | .vmId][0]'
 }
 relay_replaced() { local now; now="$(relay_vm)" && [ "$now" != "$1" ]; }
@@ -313,7 +317,7 @@ page_says() {
         | awk -v code="$1" '$2 == code {ok=1} END {exit !ok}'
 }
 blockstore_vm() {
-    docker exec "$1" curl -fsS -m 5 http://127.0.0.1:5100/api/vms \
+    on_node "$1" -fsS -m 5 http://localhost/api/vms \
         | jq -er '[.[] | select(.spec.role == "BlockStore") | .spec.ipAddress][0]'
 }
 
@@ -1015,11 +1019,11 @@ new_version() {
 }
 # Its address stays the same in the list, so the id tells which VM it is.
 system_vm() { # system_vm <node container> <Relay|Dht|BlockStore>
-    docker exec "$1" curl -fsS -m 5 http://127.0.0.1:5100/api/vms \
+    on_node "$1" -fsS -m 5 http://localhost/api/vms \
         | jq -er --arg r "$2" '[.[] | select(.spec.role == $r) | .vmId][0]'
 }
 update_waits() { # update_waits <node container> <role name>
-    docker exec "$1" curl -fsS -m 5 http://127.0.0.1:5100/api/dashboard/obligations \
+    on_node "$1" -fsS -m 5 http://localhost/api/dashboard/obligations \
         | jq -e --arg r "$2" 'any(.obligations[]; .roleName == $r and .updateWaiting)' >/dev/null
 }
 offered() { # offered <node container> <role name>: the node has the newest version of the role
@@ -1229,6 +1233,72 @@ recipe_security() {
     got="$(docker exec "$NAT" curl -s -m 8 -o /dev/null -w '%{http_code}' http://198.51.100.21:5100/api/vms)" || true
     [ "$got" = 403 ] || [ "$got" = 000 ] || die "node A's plain port 5100 answered $got to the internet"
 
+    # An address proves nothing. Anything on a node that passes traffic on makes a
+    # stranger arrive from 127.0.0.1: here a plain forward, as Windows has on a WSL
+    # node. Before, the node took that caller for its own machine and listed its VMs.
+    say "Security: a caller who arrives from 127.0.0.1 is not the node's own machine"
+    docker exec "$NODE_A" systemd-run --quiet --unit lab-forward --socket-property=ListenStream=0.0.0.0:5199 \
+        /lib/systemd/systemd-socket-proxyd 127.0.0.1:5100 || die "could not start the forward on node A"
+    wait_for 30 "the forward on node A" from_internet 5199 true
+    for path in /api/vms /api/dashboard/summary /api/node/snapshot /api/system-vms/relay/proxy/; do
+        got="$(docker exec "$NAT" curl -s -m 8 -o /dev/null -w '%{http_code}' "http://198.51.100.21:5199$path")" || true
+        [ "$got" = 403 ] || die "through a forward on node A, $path answered $got to the internet"
+        got="$(docker exec "$NODE_A" curl -s -m 8 -o /dev/null -w '%{http_code}' "http://127.0.0.1:5100$path")" || true
+        [ "$got" = 403 ] || die "node A answered $got at $path to a call from 127.0.0.1 that proved nothing"
+    done
+    got="$(docker exec "$NAT" curl -s -m 8 -o /dev/null -w '%{http_code}' -X DELETE "http://198.51.100.21:5199/api/vms/$shop")" || true
+    [ "$got" = 403 ] || die "through a forward on node A, deleting a VM answered $got"
+    docker exec "$NODE_A" systemctl stop lab-forward.socket lab-forward.service 2>/dev/null || true
+
+    say "Security: the node's tools come through a socket that only root opens"
+    got="$(on_node "$NODE_A" -s -m 8 -o /dev/null -w '%{http_code}' http://localhost/api/vms)" || true
+    [ "$got" = 200 ] || die "root got $got through node A's socket"
+    docker exec "$NODE_A" sh -c 'id lab-nobody >/dev/null 2>&1 || useradd -r -s /bin/sh lab-nobody'
+    if docker exec -u lab-nobody "$NODE_A" curl -s -m 8 -o /dev/null --unix-socket /run/decloud/agent.sock http://localhost/api/vms; then
+        die "a user without root rights reached node A's program through its socket"
+    fi
+    docker cp -q "$ROOT/DeCloud.NodeAgent/cli/decloud" "$NODE_A:/usr/local/bin/decloud" && docker exec "$NODE_A" chmod 755 /usr/local/bin/decloud
+    docker exec "$NODE_A" /usr/local/bin/decloud api /api/vms | grep -qF "$(relay_vm)" \
+        || die "the decloud command no longer reaches node A's program"
+
+    # The web dashboard: one signature of the wallet the node was registered with.
+    say "Security: the web dashboard opens for the owner's wallet, and only to look"
+    local page=http://localhost:5100 jar=/tmp/lab-dashboard-cookies ask nonce text key
+    key="$(sed -n 's/^lab_node_a_PRIVATE_KEY=//p' "$LAB_ENV")"; [ -n "$key" ] || die "no key of node A's wallet in $LAB_ENV"
+    dashboard() { docker exec "$NODE_A" curl -s -m 8 -b "$jar" -c "$jar" "$@"; }
+    sign_in_with() { # sign_in_with <private key>: prints the node's answer code
+        ask="$(dashboard "$page/api/dashboard/session")"
+        nonce="$(jq -er .nonce <<<"$ask")" && text="$(jq -er .text <<<"$ask")" || die "node A hands out no sign-in text: $ask"
+        jq -n --arg n "$nonce" --arg s "$(cast wallet sign --private-key "$1" "$text")" '{nonce:$n, signature:$s}' \
+            | docker exec -i "$NODE_A" curl -s -m 8 -b "$jar" -c "$jar" -o /dev/null -w '%{http_code}' \
+                -X POST -H 'Content-Type: application/json' -d @- "$page/api/dashboard/session"
+    }
+    docker exec "$NODE_A" rm -f "$jar"
+    got="$(dashboard -o /dev/null -w '%{http_code}' "$page/")"
+    [ "$got" = 200 ] || die "node A's dashboard page answered $got before sign-in; it should show the sign-in"
+    got="$(dashboard -o /dev/null -w '%{http_code}' -H 'Host: attacker.example' "$page/")"
+    [ "$got" = 403 ] || die "node A answered $got under a foreign host name"
+    got="$(sign_in_with "$TENANT_KEY")"
+    [ "$got" = 401 ] || die "node A answered $got to a sign-in with a wallet that does not own it"
+    got="$(dashboard -o /dev/null -w '%{http_code}' "$page/api/dashboard/summary")"
+    [ "$got" = 403 ] || die "after a refused sign-in node A's dashboard data answered $got"
+    got="$(sign_in_with "$key")"
+    [ "$got" = 200 ] || die "node A answered $got to a sign-in with its owner's wallet"
+    for path in /api/dashboard/summary /api/vms /api/node/snapshot; do
+        got="$(dashboard -o /dev/null -w '%{http_code}' "$page$path")"
+        [ "$got" = 200 ] || die "signed in as the owner, $path answered $got"
+    done
+    got="$(dashboard -o /dev/null -w '%{http_code}' "$page/api/system-vms/relay/proxy/")"
+    [ "$got" != 403 ] || die "signed in as the owner, the relay's page is refused"
+    for call in "DELETE /api/vms/$shop" "POST /api/vms/$shop/stop" "POST /api/orchestrator/evaluate" "GET /api/vms/$shop"; do
+        got="$(dashboard -o /dev/null -w '%{http_code}' -X "${call% *}" -H 'Content-Type: application/json' -d '{}' "$page${call#* }")"
+        [ "$got" = 403 ] || die "the owner's browser session got $got for $call; it may only look"
+    done
+    vm_is "$shop" 3 || die "the shop's VM no longer runs after the dashboard checks"
+    got="$(dashboard -o /dev/null -w '%{http_code}' -X DELETE "$page/api/dashboard/session")"
+    got="$(dashboard -o /dev/null -w '%{http_code}' "$page/api/dashboard/summary")"
+    [ "$got" = 403 ] || die "after signing out node A's dashboard data answered $got"
+
     site_answers "$host" lab-shop-home || die "the shop no longer answers after the attacks"
 
     # Nodes once let certificates signed with their own key log in: as the user "decloud"
@@ -1249,8 +1319,8 @@ recipe_security() {
         ssh-keygen -q -s /etc/ssh/decloud_ca -I lab-attack -n decloud,root -V +1h /tmp/lab-key.pub && cat /tmp/lab-key-cert.pub' \
         | docker exec -i "$NAT" sh -c 'cat >/tmp/lab-key-cert.pub'
     wait_for 60 "node A's SSH server" from_internet 22 true
-    got="$(node_login decloud "curl -s -o /dev/null -m 8 -w '%{http_code}' http://127.0.0.1:5100/api/vms")"
-    [ "$got" = 200 ] || die "set up the old way, the certificate should open a shell as decloud that the node program serves as this machine (200); got: $got"
+    got="$(node_login decloud 'id -un')"
+    [ "$got" = decloud ] || die "set up the old way, the certificate should open a shell as decloud; got: $got"
     got="$(node_login root 'id -u')"
     [ "$got" = 0 ] || die "set up the old way, a certificate named root should log in as root; got: $got"
 
@@ -1262,7 +1332,7 @@ recipe_security() {
     done
     docker exec "$NODE_A" sh -c '! id decloud >/dev/null 2>&1 && ! test -e /etc/ssh/decloud_ca && test -s /etc/ssh/decloud_ca.pub' \
         || die "node A still has the decloud user or the private signing key, or lost the public key VMs are told about"
-    got="$(docker exec "$NODE_A" curl -s -o /dev/null -m 8 -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:5100/api/ssh/sign-certificate)" || true
+    got="$(on_node "$NODE_A" -s -o /dev/null -m 8 -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' http://localhost/api/ssh/sign-certificate)" || true
     [ "$got" = 404 ] || die "node A still has an endpoint that signs certificates (answered $got to the node itself)"
 
     delete_vm "$shop"
