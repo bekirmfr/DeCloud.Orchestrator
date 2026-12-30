@@ -55,6 +55,8 @@ public sealed class NodeView
     public ResourceSnapshot? ReservedResources { get; set; }
     /// <summary>Customers' VMs on it whose owners haven't accepted its terms. Only when one node is asked for.</summary>
     public int? VmsWithoutTerms { get; set; }
+    /// <summary>For the admin: VMs there whose owners found less than they rented. Reason to measure the node again.</summary>
+    public int? LowVmChecks { get; set; }
     public decimal? PendingPayout { get; set; }
     public decimal? TotalEarned { get; set; }
     public RelayView? RelayInfo { get; set; }

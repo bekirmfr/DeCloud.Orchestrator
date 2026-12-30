@@ -56,6 +56,7 @@ export interface OrchNode {
   processorSpeed?: ProcessorSpeed | null;
   terms?: NodeTerms | null;        // on top of DeCloud's own; null = none
   vmsWithoutTerms?: number;        // VMs on it whose owners haven't accepted them; owner only
+  lowVmChecks?: number;            // VMs there whose owners found less than they rent; admin only
   locality?: NodeLocalityInfo;
   isBehindCgnat?: boolean;
   tags?: string[];

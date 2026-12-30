@@ -660,6 +660,12 @@ public class DataStore
     public async Task<int> CountVmsWithoutTermsAsync(Node node) =>
         node.Terms == null ? 0 : (await GetVmsByNodeAsync(node.Id)).Count(vm => NodeTerms.MissingFor(vm, node));
 
+    /// <summary>VMs that got less than was rented on their node when their owners checked, by node.</summary>
+    public async Task<Dictionary<string, int>> CountLowChecksAsync() =>
+        (await VmsCollection!.Find(vm => vm.LastCheck != null && vm.Status != VmStatus.Deleted).ToListAsync())
+            .Where(vm => vm.LastCheck is { IsLow: true } check && check.NodeId == vm.NodeId)
+            .GroupBy(vm => vm.NodeId).ToDictionary(vms => vms.Key, vms => vms.Count());
+
     /// <summary>Running VMs whose node breaks their placement rules and that aren't moving yet.</summary>
     public async Task<List<string>> GetNonCompliantVmIdsAsync() =>
         await VmsCollection!.Find(vm => vm.NonCompliantSince > DateTime.MinValue && vm.Status == VmStatus.Running &&

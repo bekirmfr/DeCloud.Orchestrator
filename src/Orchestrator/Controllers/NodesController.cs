@@ -411,6 +411,11 @@ public class NodesController : ControllerBase
 
         var nodes = await _dataStore.GetAllNodesAsync(statusFilter);
         var views = nodes.Select(n => NodeView.From(n, CallerOwnsOrAdmin(n))).ToList();
+        if (User.IsInRole("Admin"))
+        {
+            var low = await _dataStore.CountLowChecksAsync();
+            foreach (var view in views) view.LowVmChecks = low.GetValueOrDefault(view.Id);
+        }
         return Ok(ApiResponse<List<NodeView>>.Ok(views));
     }
 

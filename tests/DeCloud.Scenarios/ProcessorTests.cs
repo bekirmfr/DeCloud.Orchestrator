@@ -68,7 +68,7 @@ public sealed class ProcessorTests(Stack stack)
         await DeregisterAsync(other, otherId);
     }
 
-    private static List<byte[]> Work(JsonElement step) =>
+    internal static List<byte[]> Work(JsonElement step) =>
         [.. step.GetProperty("starts").EnumerateArray().Select(s => ProcessorWork.Run(
             s.GetBytesFromBase64(), step.GetProperty("pieces").GetInt32(), step.GetProperty("stepsPerPiece").GetInt32()))];
 
@@ -78,7 +78,7 @@ public sealed class ProcessorTests(Stack stack)
     private static Task<HttpResponseMessage> AnswerAsync(HttpClient node, JsonElement step, List<byte[]> states) =>
         node.PostAsJsonAsync($"{Path}/{step.GetProperty("testId").GetString()}/next", new { states });
 
-    private static async Task<JsonElement> PlainAsync(HttpResponseMessage response)
+    internal static async Task<JsonElement> PlainAsync(HttpResponseMessage response)
     {
         var text = await response.Content.ReadAsStringAsync();
         Assert.True(response.IsSuccessStatusCode, $"HTTP {(int)response.StatusCode} {text}");
