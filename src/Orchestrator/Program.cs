@@ -585,6 +585,7 @@ builder.Services.AddHealthChecks()
     });
 
 var app = builder.Build();
+app.Services.GetRequiredService<CopyKeyService>(); // a key that can't be read must not go unnoticed until a node asks
 
 // What our own pages may load. Scripts only from this server: no inline script, no eval, so a
 // script smuggled into a page does not run. The other hosts are what the wallet window (Reown
