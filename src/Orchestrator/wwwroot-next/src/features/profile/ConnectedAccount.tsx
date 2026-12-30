@@ -10,7 +10,7 @@ import { ProviderLogo } from "./ProviderLogo";
 const small: CSSProperties = { color: "var(--text-secondary)", fontSize: "var(--text-sm)", margin: 0 };
 const row: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-2)", flexWrap: "wrap" };
 
-function ConnectButtons({ api, providers }: { api: Api; providers: Provider[] }) {
+export function ConnectButtons({ api, providers }: { api: Api; providers: Provider[] }) {
   const connect = useConnect(api);
   return (
     <div style={row}>

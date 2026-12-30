@@ -126,6 +126,9 @@ public sealed class ConnectedAccountTests(Stack stack)
         };
     }
 
+    internal async Task ConnectNewAccountAsync(Tenant tenant) =>
+        Assert.Equal("connectedwithcredits", await ConnectAsync(tenant, "google", Account.New()));
+
     private async Task<Tenant> SignedInAsync()
     {
         var tenant = new Tenant(stack);

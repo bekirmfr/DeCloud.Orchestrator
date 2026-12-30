@@ -14,7 +14,10 @@ import { RouterProvider } from "react-router-dom";
 import { AuthProvider } from "./auth/AuthProvider";
 import { NetworkGate } from "./app/gates/NetworkGate";
 import { HubProvider } from "./realtime/HubProvider";
+import { rememberInvite } from "./features/earn/invite";
 import { router } from "./app/routes";
+
+rememberInvite();
 
 // Server data via TanStack Query. retry:1 keeps a single retry (transport blips);
 // api() already handles the 401 refresh-retry, so query-level retries stay low.

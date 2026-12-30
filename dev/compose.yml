@@ -223,6 +223,11 @@ services:
       SocialSignIn__github__TokenEndpoint: http://accounts:8000/token
       SocialSignIn__github__UserInformationEndpoint: http://accounts:8000/user
       EarnedCredits__Connect: "5"
+      EarnedCredits__Share: "7"
+      EarnedCredits__Content: "8"
+      EarnedCredits__Invite: "5"
+      EarnedCredits__MaximumFriends: "2"
+      EarnedCredits__CheckSeconds: "2"
       EarnedCredits__DailyMaximum: "500"
       # Notices are also written to the log, as if by email (production: no channel yet)
       Notices__LogChannel: "true"

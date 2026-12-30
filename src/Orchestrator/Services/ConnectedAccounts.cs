@@ -21,25 +21,24 @@ public sealed class ConnectedAccounts
     private readonly IMongoCollection<ConnectedAccount>? _accounts;
     private readonly IMongoCollection<WelcomeClaim>? _claims;
     private readonly CreditLedger _credits;
+    private readonly EarnedCredits _earned;
     private readonly IWalletBlocklistService _blocklist;
     private readonly NoticeService _notices;
     private readonly ILogger<ConnectedAccounts> _logger;
     private readonly List<string> _providers;
     private readonly byte[] _fingerprintKey;
-    private readonly decimal _amount, _dailyMaximum;
-    private readonly SemaphoreSlim _oneAtATime = new(1, 1); // so that two at once can't pass the daily maximum
+    private readonly decimal _amount;
 
     public ConnectedAccounts(
-        IMongoDatabase? database, CreditLedger credits, IWalletBlocklistService blocklist, NoticeService notices,
+        IMongoDatabase? database, CreditLedger credits, EarnedCredits earned, IWalletBlocklistService blocklist, NoticeService notices,
         IConfiguration configuration, ILogger<ConnectedAccounts> logger)
     {
         _accounts = database?.GetCollection<ConnectedAccount>("connectedAccounts");
         _claims = database?.GetCollection<WelcomeClaim>("welcomeClaims");
-        (_credits, _blocklist, _notices, _logger) = (credits, blocklist, notices, logger);
+        (_credits, _earned, _blocklist, _notices, _logger) = (credits, earned, blocklist, notices, logger);
         _providers = database == null ? [] : SocialSignIn.Providers(configuration);
         _fingerprintKey = Encoding.UTF8.GetBytes(configuration["SocialSignIn:FingerprintKey"] ?? "");
-        _amount = configuration.GetValue("EarnedCredits:Connect", 0m);
-        _dailyMaximum = configuration.GetValue("EarnedCredits:DailyMaximum", 0m);
+        _amount = earned.For("Connect");
 
         // One account belongs to one wallet at a time.
         _accounts?.Indexes.CreateOne(new CreateIndexModel<ConnectedAccount>(
@@ -86,28 +85,18 @@ public sealed class ConnectedAccounts
         if (account.AccountCreatedAt is { } since && since + MinimumAge > DateTime.UtcNow)
             return $"Your {Name(account.Provider)} account is new. You can get the credits from {since + MinimumAge:d MMMM yyyy} on.";
 
-        await _oneAtATime.WaitAsync();
-        try
-        {
-            if (await _credits.GetEarnedSinceAsync(DateTime.UtcNow.Date) + _amount > _dailyMaximum)
-            {
-                await _notices.AddForAdminsAsync($"earned-credits-maximum:{DateTime.UtcNow:yyyy-MM-dd}", VmMessageLevel.Warning,
-                    "Today's maximum of earned credits is reached. New customers get theirs tomorrow.", "/admin/earnings");
-                return "Today's welcome credits are used up. Please try again tomorrow.";
-            }
-            if (!await ClaimAsync(account.AccountKey, wallet) || !await ClaimAsync(Fingerprint("email", SameAddress(account.Email)), wallet))
-                return $"This {Name(account.Provider)} account was already used to get credits.";
-            await _credits.AddEarnedAsync(wallet, EntryId(wallet), _amount, $"{Name(account.Provider)} account connected");
-        }
-        finally
-        {
-            _oneAtATime.Release();
-        }
+        if (!await ClaimAsync(account.AccountKey, wallet) || !await ClaimAsync(Fingerprint("email", SameAddress(account.Email)), wallet))
+            return $"This {Name(account.Provider)} account was already used to get credits.";
+        if (!await _earned.GiveAsync((wallet, EntryId(wallet), _amount, $"{Name(account.Provider)} account connected")))
+            return "Today's welcome credits are used up. Please try again tomorrow.";
 
         await _notices.AddAsync(wallet, "earned:connect", VmMessageLevel.Info,
             $"{_amount:0.##} credits added. Thanks for connecting {Name(account.Provider)}.", "/wallet");
         return null;
     }
+
+    /// <summary>Whether this wallet got the welcome credits: one person's account stood behind it.</summary>
+    public Task<bool> IsWelcomedAsync(string wallet) => _credits.HasEntryAsync(EntryId(wallet));
 
     private static string EntryId(string wallet) => $"earned:connect:{wallet}";
     public static string Name(string provider) => provider == SocialSignIn.Google ? "Google" : "GitHub";

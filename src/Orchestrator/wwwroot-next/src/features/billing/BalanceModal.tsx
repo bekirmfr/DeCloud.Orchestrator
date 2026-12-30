@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import { credits, formatRunway, runwayDays, useBalance, useDepositInfo } from "./useBalance";
 import { unitsText, useEarnings } from "./useEarnings";
+import { EarnLink } from "../earn/EarnLink";
 import { DepositModal, MoneyWindow, StatRow, modalBody, infoCard, bigBtn } from "./DepositModal";
 
 // Compact balance popover from the sidebar card. Buying opens the shared
@@ -47,6 +48,7 @@ export function BalanceModal({ onClose }: { onClose: () => void }) {
           ) : (
             <p style={{ margin: 0, color: "var(--text-tertiary)", fontSize: "var(--text-xs)", textAlign: "center" }}>Connect your wallet to buy credits or withdraw earnings.</p>
           )}
+          <EarnLink api={api} onClick={onClose} />
 
           <Link to="/wallet" onClick={onClose} style={{ color: "var(--accent)", fontSize: "var(--text-sm)", textAlign: "center" }}>View full wallet →</Link>
         </div>
