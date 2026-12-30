@@ -3,7 +3,7 @@
 // makes it ready to pay. install.sh runs it, and it does nothing when the server
 // already has a payout contract. By hand, on the server, after an install:
 //
-//   sudo node tools/deploy-payouts.mjs
+//   sudo node /opt/decloud/publish/server/tools/deploy-payouts.mjs
 //
 // It shows what it will do and asks before it sends anything:
 //   1. deploy the contract, at most 1,000 USDC of withdrawals a day;

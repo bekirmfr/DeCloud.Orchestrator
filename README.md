@@ -148,6 +148,45 @@ curl -X POST http://localhost:5000/api/vms/{vmId}/action \
   -d '{"action": "Stop"}'
 ```
 
+## Run it on a server
+
+The server needs Ubuntu or Debian and must not be a DeCloud node. Put `install.sh` from the
+newest [release](https://github.com/bekirmfr/DeCloud.Orchestrator/releases) on it, and your settings
+(see `install.env.example`), then:
+
+```bash
+sudo bash install.sh --env-file install.env
+```
+
+Afterwards the `decloud` command runs the server:
+
+```bash
+decloud update --check   # what is new?
+sudo decloud update      # install the newest release
+sudo decloud revert      # back to the version before
+decloud status           # what works and what does not
+decloud help             # all commands, with examples
+```
+
+An update that is not healthy within 2 minutes goes back to the version before by itself.
+
+### Make a release
+
+```bash
+git tag -s v1.2.0 origin/master -m "What is new, in plain words"
+git push origin v1.2.0
+```
+
+GitHub runs all tests on that code, builds it and signs it. A tag with a dash, such as
+`v1.2.0-rc1`, is a test release: a server installs it only with
+`sudo decloud update --version v1.2.0-rc1`.
+
+If a change rewrites saved data in a form that older versions can't read, raise the number in
+`src/Orchestrator/data-version` in the same pull request. `decloud revert` then refuses to go back
+past it.
+
+`tests/installer/run.sh` tests the installer and the command on a throwaway server.
+
 ## Testing Tools
 
 See the `tools/` directory for:
