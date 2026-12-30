@@ -12,6 +12,7 @@ import { useMyTemplates, statusNum, useMyTemplateEarnings } from "../templates/u
 import { QUALITY_TIERS, enumNum } from "../templates/templateForm";
 import { useMediaQuery, MOBILE_QUERY } from "../../app/useMediaQuery";
 import { ConnectOffer } from "../profile/ConnectedAccount";
+import { EarnLink } from "../earn/EarnLink";
 import type { AppError } from "../../api/errors";
 import { Place, VmSpec } from "../vms/VmSpec";
 
@@ -185,6 +186,7 @@ export function DashboardPage() {
                         </div>
 
                         <Link className="btn-ghost" to="/wallet" style={{ width: "100%", justifyContent: "center" }}>Buy credits</Link>
+                        <EarnLink api={api} />
 
                         <Tile label="Current usage" value={balance ? rate(balance.hourlyBurnRate) : "—"} />
                     </div>

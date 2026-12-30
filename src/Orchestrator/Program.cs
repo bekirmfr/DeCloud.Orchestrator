@@ -218,13 +218,25 @@ builder.Services.AddSingleton(sp => new NoticeService(
     sp.GetRequiredService<IHubContext<OrchestratorHub>>(),
     sp.GetRequiredService<ILogger<NoticeService>>()));
 builder.Services.AddSingleton<OutageNotices>();
+builder.Services.AddSingleton<EarnedCredits>();
 builder.Services.AddSingleton(sp => new ConnectedAccounts(
     sp.GetService<IMongoDatabase>(),
     sp.GetRequiredService<CreditLedger>(),
+    sp.GetRequiredService<EarnedCredits>(),
     sp.GetRequiredService<IWalletBlocklistService>(),
     sp.GetRequiredService<NoticeService>(),
     sp.GetRequiredService<IConfiguration>(),
     sp.GetRequiredService<ILogger<ConnectedAccounts>>()));
+builder.Services.AddSingleton(sp => new Rewards(
+    sp.GetService<IMongoDatabase>(),
+    sp.GetRequiredService<CreditLedger>(),
+    sp.GetRequiredService<EarnedCredits>(),
+    sp.GetRequiredService<ConnectedAccounts>(),
+    sp.GetRequiredService<IWalletBlocklistService>(),
+    sp.GetRequiredService<NoticeService>(),
+    sp.GetRequiredService<IConfiguration>(),
+    sp.GetRequiredService<ILogger<Rewards>>()));
+builder.Services.AddHostedService(sp => sp.GetRequiredService<Rewards>());
 if (builder.Configuration.GetValue<bool>("Notices:LogChannel"))
     builder.Services.AddSingleton<INoticeChannel, LogNoticeChannel>();
 builder.Services.AddHostedService(sp => new NoticeSender(

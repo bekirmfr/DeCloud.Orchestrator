@@ -101,6 +101,15 @@ public static class SimNodes
             db.vms.countDocuments({'Spec.OfNewerRelease': 1}) > 0 && db.vmTemplates.countDocuments({'MinimumSpec.OfNewerRelease': 1}) > 0
             """, "true");
 
+    /// <summary>As if a VM of the customer had run for a moment: less than a USDC unit, and paid.</summary>
+    public static async Task AddChargeAsync(string userId) =>
+        Assert.Contains("true", await DockerAsync("exec", "decloud-dev-mongo-1", "mongosh", "--quiet", "decloud_dev", "--eval",
+            $$"""
+              db.usageRecords.insertOne({_id: 'test:{{Guid.NewGuid()}}', Kind: 1, VmId: 'test', UserId: '{{userId}}', NodeId: 'test',
+                PeriodStart: new Date(), PeriodEnd: new Date(), TotalCost: NumberDecimal('0.0000001'), NodeShare: NumberDecimal('0'),
+                PlatformFee: NumberDecimal('0.0000001'), SettledOnChain: true, CreatedAt: new Date()}).acknowledged
+              """));
+
     /// <summary>Changes the database while the orchestrator is stopped, or it would overwrite the change.</summary>
     private static async Task ChangeDatabaseAsync(Stack stack, string script, string expected)
     {

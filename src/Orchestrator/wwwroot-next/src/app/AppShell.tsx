@@ -5,6 +5,7 @@ import { useAuth } from "../auth/AuthProvider";
 import { canAccessAdmin } from "./guards";
 import { ProfileMenu } from "../features/profile/ProfileMenu";
 import { NoticeBell } from "../features/notices/NoticeBell";
+import { useTellInvite } from "../features/earn/invite";
 import { useUserRealtime } from "../realtime/useUserRealtime";
 import { credits, useBalance, runwayDays, formatRunway, LOW_RUNWAY_DAYS } from "../features/billing/useBalance";
 import { BalanceModal } from "../features/billing/BalanceModal";
@@ -29,12 +30,14 @@ const ADMIN_NAV: { to: string; label: string }[] = [
     { to: "/admin/nodes", label: "Nodes" },
     { to: "/admin/abuse", label: "Abuse Reports" },
     { to: "/admin/earnings", label: "Platform Earnings" },
+    { to: "/admin/rewards", label: "Posts for Credits" },
 ];
 
 export function AppShell() {
     const mobile = useMediaQuery(MOBILE_QUERY);
     // OwnerId IS the wallet address; the server broadcasts to user:{OwnerId}.
-    const { wallet } = useAuth();
+    const { api, wallet } = useAuth();
+    useTellInvite(api);
     useUserRealtime(wallet.kind === "connected" ? wallet.address : "");
     return (
         <div style={{ minHeight: "100vh" }}>
