@@ -11,6 +11,7 @@ import { useMyNodes, useAllNodes, useMyNodeEarnings } from "../nodes/useNodes";
 import { useMyTemplates, statusNum, useMyTemplateEarnings } from "../templates/useTemplates";
 import { QUALITY_TIERS, enumNum } from "../templates/templateForm";
 import { useMediaQuery, MOBILE_QUERY } from "../../app/useMediaQuery";
+import { ConnectOffer } from "../profile/ConnectedAccount";
 import type { AppError } from "../../api/errors";
 import { Place, VmSpec } from "../vms/VmSpec";
 
@@ -92,6 +93,8 @@ export function DashboardPage() {
                 <span className="eyebrow muted">Dashboard</span>
                 <h1 style={{ margin: "var(--space-2) 0 0" }}>Overview</h1>
             </div>
+
+            <ConnectOffer api={api} />
 
             {/* Primary row: workloads (wide) + balance (narrow); stacks on mobile. */}
             <div style={{ display: "grid", gridTemplateColumns: mobile ? "minmax(0, 1fr)" : "1.7fr 1fr", gap: "var(--space-4)", alignItems: "start" }}>
