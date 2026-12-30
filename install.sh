@@ -1944,14 +1944,14 @@ main() {
     create_directories
     download_orchestrator
     download_shared_library
+    # The build copies appsettings.Production.json, so the file must be written first.
+    # Otherwise the server runs with the settings of the update before.
+    create_configuration
     build_orchestrator
     
-    # NEW: Create secure environment file BEFORE configuration (v3.0)
+    # Create secure environment file
     create_env_file
     setup_payout_contract
-    
-    # Create configuration (NO SECRETS)
-    create_configuration
     
     create_systemd_service
     configure_firewall
