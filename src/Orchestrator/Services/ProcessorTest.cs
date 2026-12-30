@@ -4,16 +4,15 @@ using System.Security.Cryptography;
 using DeCloud.Shared;
 using DeCloud.Shared.Contracts;
 using DeCloud.Shared.Models;
-using Orchestrator.Persistence;
 
 namespace Orchestrator.Services;
 
 /// <summary>
-/// Measures what a node's processor delivers: first its fastest core alone, then all the cores
-/// that the node claims, together. The server gives out the work (<see cref="ProcessorWork"/>),
+/// Measures what the processor of a node or a VM delivers: first its fastest core alone, then all
+/// the cores that it claims, together. The server gives out the work (<see cref="ProcessorWork"/>),
 /// holds the clock and repeats a few pieces, so a changed node program can't claim more.
 /// </summary>
-public sealed class ProcessorTest(DataStore dataStore, IConfiguration config, ILogger<ProcessorTest> logger)
+public sealed class ProcessorTest(IConfiguration config, ILogger<ProcessorTest> logger)
 {
     public const string RateLimit = "processor-test";
     public const int MaxCores = 256;
@@ -26,26 +25,26 @@ public sealed class ProcessorTest(DataStore dataStore, IConfiguration config, IL
     // Checking the answers takes one core of this server. No more than one, whoever tests.
     private readonly SemaphoreSlim _checking = new(1, 1);
 
-    /// <summary>Gives the first round. A node that starts over has given up on its earlier test.</summary>
-    public ProcessorTestStep Start(string nodeId, int cores)
+    /// <summary>Gives the first round. Who starts over has given up on the earlier test.</summary>
+    /// <param name="who">The node's id, or what a VM goes by here.</param>
+    public ProcessorTestStep Start(string who, int cores)
     {
-        var run = new ProcessorTestRun(nodeId, cores, _round);
-        _running[nodeId] = run;
+        var run = new ProcessorTestRun(who, cores, _round);
+        _running[who] = run;
         _ = Task.Delay(MaxDuration).ContinueWith(_ => End(run));
         return run.NextRound();
     }
 
-    /// <summary>The test that this node is doing, or null.</summary>
-    public ProcessorTestRun? Find(string nodeId, string testId) =>
-        _running.TryGetValue(nodeId, out var run) && run.Id == testId ? run : null;
+    /// <summary>The test that is running there, or null.</summary>
+    public ProcessorTestRun? Find(string who) => _running.GetValueOrDefault(who);
 
     /// <summary>
-    /// Ends the round and gives the next one, or the result, which is stored with the node.
+    /// Ends the round and gives the next one, or the result.
     /// Null when the answer was wrong; the test is over then.
     /// </summary>
     public async Task<ProcessorTestStep?> NextAsync(ProcessorTestRun run, IReadOnlyList<byte[]> states, CancellationToken ct)
     {
-        // First the clock, then the check: the node doesn't pay for the time that this takes.
+        // First the clock, then the check: nobody pays for the time that this takes.
         if (run.Arrived(states) is not { } took) return Refuse(run);
 
         await _checking.WaitAsync(ct);
@@ -58,30 +57,25 @@ public sealed class ProcessorTest(DataStore dataStore, IConfiguration config, IL
         if (run.Count(took) is not { } speed) return run.NextRound();
 
         End(run);
-        if (await dataStore.GetNodeAsync(run.NodeId) is { } node)
-        {
-            node.ProcessorSpeed = speed;
-            await dataStore.SaveNodeAsync(node);
-        }
         logger.LogInformation(
-            "Node {NodeId} claims {Claimed} cores and delivers {Delivered} (fastest core {Fastest} M steps/s, all {All})",
-            run.NodeId, speed.ClaimedCores, speed.CoresDelivered, speed.FastestCore / 1_000_000, speed.AllCores / 1_000_000);
+            "{Who} claims {Claimed} cores and delivers {Delivered} (fastest core {Fastest} M steps/s, all {All})",
+            run.Who, speed.ClaimedCores, speed.CoresDelivered, speed.FastestCore / 1_000_000, speed.AllCores / 1_000_000);
         return new ProcessorTestStep(run.Id, [], 0, 0, speed);
     }
 
     private ProcessorTestStep? Refuse(ProcessorTestRun run)
     {
-        logger.LogWarning("Processor test of node {NodeId} stopped: a wrong answer", run.NodeId);
+        logger.LogWarning("Processor test of {Who} stopped: a wrong answer", run.Who);
         End(run);
         return null;
     }
 
-    // Only this run: the node may have begun a new one.
-    private void End(ProcessorTestRun run) => _running.TryRemove(new(run.NodeId, run));
+    // Only this run: a new one may have begun.
+    private void End(ProcessorTestRun run) => _running.TryRemove(new(run.Who, run));
 }
 
-/// <summary>One test of one node.</summary>
-public sealed class ProcessorTestRun(string nodeId, int cores, TimeSpan round)
+/// <summary>One test of one node or VM.</summary>
+public sealed class ProcessorTestRun(string who, int cores, TimeSpan round)
 {
     /// <summary>
     /// With all cores, each has many starts to work through (half as many per thread where a core
@@ -111,7 +105,7 @@ public sealed class ProcessorTestRun(string nodeId, int cores, TimeSpan round)
     private long? _started;
 
     public string Id { get; } = Guid.NewGuid().ToString("N");
-    public string NodeId { get; } = nodeId;
+    public string Who => who;
 
     /// <summary>New starts for each round, and the clock runs.</summary>
     public ProcessorTestStep NextRound()

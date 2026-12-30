@@ -2,6 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClie
 import type { Api } from "../../api/client";
 import { vmActionOrdinal } from "./vmStatus";
 import type { VmMove } from "./migration";
+import type { VmCheck } from "./vmCheck";
 import type { VmLogEntry } from "./vmActivity";
 import type { Constraint } from "../deploy/deploySubmit";
 import type { AcceptedTerms, NodeTerms } from "../nodes/nodeTerms";
@@ -117,6 +118,7 @@ export interface VmDetail {
   billingInfo?: { unpaidStopAt?: string | null; hourlyRateCrypto?: number } | null;
   move?: VmMove | null;                      // set while it is migrated to another node
   isRestarting?: boolean;
+  lastCheck?: VmCheck | null;                // what its owner's last test from inside found
   messages?: VmLogEntry[] | null;            // its log, oldest first
   copyProgress?: VmCopyProgress | null;
   lastLazysyncAt?: string | null;            // when a full copy was last found

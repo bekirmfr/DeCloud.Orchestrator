@@ -12,6 +12,7 @@ import { MoreNodesForVm, NewTermsOfNode } from "./VmTerms";
 import { isAccepted } from "../nodes/nodeTerms";
 import { SshAccess } from "../direct-access/SshAccess";
 import { ExportCard } from "./ExportCard";
+import { CheckCard } from "./CheckCard";
 import { describeRule, useSolutionsOfVm } from "../solutions/solutions";
 import { ConnectionsCard } from "../solutions/ConnectionsCard";
 import { countryName } from "../deploy/constraintNames";
@@ -299,6 +300,8 @@ export function VmDetailPage() {
         </Card>
 
         <CopiesCard vm={vm} />
+
+        <CheckCard vm={vm} />
 
         <ExportCard vm={vm} />
 

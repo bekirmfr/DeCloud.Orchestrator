@@ -287,6 +287,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 builder.Services.AddSingleton<IObligationEligibility, ObligationEligibility>();
 builder.Services.AddSingleton<NetworkSpeedTest>();
 builder.Services.AddSingleton<ProcessorTest>();
+builder.Services.AddSingleton<VmChecks>();
 builder.Services.AddSingleton<ObligationStateGenerator>();
 
 // =====================================================
@@ -336,7 +337,7 @@ builder.Services.AddControllers()
     });
 
 // Rate limits apply only to endpoints with [EnableRateLimiting]: the public, unauthenticated
-// abuse-report intake (per address) and the start of a network speed test (per node).
+// abuse-report intake (per address) and the start of a speed test (per node or customer).
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -352,10 +353,10 @@ builder.Services.AddRateLimiter(options =>
             QueueLimit = 0
         });
     });
-    // These tests take up this server's line or processor, so a node can't do one after the other.
-    foreach (var test in new[] { NetworkSpeedTest.RateLimit, ProcessorTest.RateLimit })
+    // These tests take up this server's line or processor, so nobody can do one after the other.
+    foreach (var (test, who) in new[] { (NetworkSpeedTest.RateLimit, "node_id"), (ProcessorTest.RateLimit, "node_id"), (VmChecks.RateLimit, System.Security.Claims.ClaimTypes.NameIdentifier) })
         options.AddPolicy(test, ctx =>
-            RateLimitPartition.GetFixedWindowLimiter(ctx.User.FindFirst("node_id")?.Value ?? "unknown",
+            RateLimitPartition.GetFixedWindowLimiter(ctx.User.FindFirst(who)?.Value ?? "unknown",
                 _ => new FixedWindowRateLimiterOptions
                 {
                     PermitLimit = 3,

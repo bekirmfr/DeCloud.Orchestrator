@@ -122,6 +122,9 @@ public class VirtualMachine
     /// </summary>
     public DateTime? LastHeartbeatAt { get; set; }
 
+    /// <summary>What it got when its owner last checked it from inside. Null: never.</summary>
+    public VmCheck? LastCheck { get; set; }
+
     /// <summary>
     /// Set when this VM's placement constraints are no longer satisfied by
     /// its host node's locality — typically after the operator changes the
