@@ -37,6 +37,7 @@ describe("constraint names", () => {
     expect(describeRejection("Constraint #0 failed: node.locality.country: the node's country is not confirmed", sent))
       .toBe("Country is one of Germany (country not confirmed)");
     expect(describeRejection("Constraint #1 failed: node.cpu.architecture eq x86_64", sent)).toBe("another processor type");
+    expect(describeRejection("Constraint #1 failed: node.platformOwned eq true", sent)).toBe("earned credits only pay on DeCloud's own nodes");
     expect(describeRejection("Load average too high: 9.5", sent)).toBe("Load average too high: 9.5");
   });
   it("reads as a sentence", () => {

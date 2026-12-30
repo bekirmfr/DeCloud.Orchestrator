@@ -12,7 +12,12 @@ public enum CreditEntryKind
     /// </summary>
     Opening = 1,
     /// <summary>USDC sent to the company wallet.</summary>
-    Purchase = 2
+    Purchase = 2,
+    /// <summary>
+    /// A gift for something the customer did, such as connecting an account. No USDC came in for
+    /// it, so it only pays DeCloud itself (<see cref="Services.PlatformNodes"/>).
+    /// </summary>
+    Earned = 3
 }
 
 /// <summary>
@@ -29,7 +34,7 @@ public class CreditEntry
 {
     /// <summary>
     /// "{txHash}:{logIndex}" for a purchase, "opening:{userId}" for an opening
-    /// balance. Recording the same transfer twice is therefore impossible.
+    /// balance, "earned:..." for a reward. Recording the same one twice is therefore impossible.
     /// </summary>
     [BsonId]
     public string Id { get; set; } = string.Empty;
@@ -48,16 +53,40 @@ public class CreditEntry
     [BsonRepresentation(BsonType.Decimal128)]
     public decimal Amount { get; set; }
 
+    /// <summary>What earned credits are for, as their owner reads it.</summary>
+    [BsonIgnoreIfNull]
+    public string? Text { get; set; }
+
     public string? TxHash { get; set; }
     public long BlockNumber { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
 /// <summary>An entry as its owner sees it.</summary>
-/// <param name="TxHash">The payment on the chain; null for a balance carried over.</param>
-public record CreditRow(DateTime At, decimal Credits, string? TxHash)
+/// <param name="TxHash">The payment on the chain; null if it was no purchase.</param>
+/// <param name="Text">What earned credits are for.</param>
+public record CreditRow(DateTime At, decimal Credits, string? TxHash, CreditEntryKind Kind, string? Text)
 {
-    public static CreditRow From(CreditEntry entry) => new(entry.CreatedAt, entry.Amount, entry.TxHash);
+    public static CreditRow From(CreditEntry entry) => new(entry.CreatedAt, entry.Amount, entry.TxHash, entry.Kind, entry.Text);
+}
+
+/// <summary>What a user can still spend. Negative when overdrawn.</summary>
+/// <param name="Total">On DeCloud's own nodes.</param>
+/// <param name="Elsewhere">
+/// Of that, for everything else: other nodes and template fees. It is what was not earned minus
+/// what others were already paid, so on DeCloud's own nodes earned credits are used up first.
+/// </param>
+public readonly record struct Credit(decimal Total, decimal Elsewhere)
+{
+    public static Credit Of(decimal added, decimal earned, decimal charged, decimal chargedByOthers) =>
+        new(added - charged, Math.Min(added - charged, added - earned - chargedByOthers));
+
+    /// <summary>What only DeCloud's own nodes can get.</summary>
+    public decimal OwnNodesOnly => Math.Max(0m, Total) - Math.Max(0m, Elsewhere);
+
+    /// <param name="cost">All of it.</param>
+    /// <param name="elsewhere">The part of it that others are paid.</param>
+    public bool Covers(decimal cost, decimal elsewhere) => Total >= cost && (elsewhere <= 0m || Elsewhere >= elsewhere);
 }
 
 /// <summary>A USDC transfer into the company wallet, as the token contract recorded it.</summary>
@@ -79,6 +108,10 @@ public record BooksCheck(
     decimal PlatformFee,
     /// <summary>Payee share not paid out yet.</summary>
     decimal OwedToPayees,
+    /// <summary>Credits ever given to users as a reward. No USDC came in for them.</summary>
+    decimal EarnedAdded,
+    /// <summary>The part of those that is not used yet.</summary>
+    decimal EarnedOutstanding,
     /// <summary>Users whose charges exceed their credits, with the shortfall.</summary>
     List<KeyValuePair<string, decimal>> Overdrawn)
 {

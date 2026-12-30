@@ -75,11 +75,22 @@ public static class ConstraintTargets
         public const string Country = "node.country";
 
         /// <summary>
-        /// Whether a target is about where the node is. Such a rule binds a VM's copies too,
-        /// not only the VM.
+        /// Whether a target is about where the node is.
         /// </summary>
         public static bool IsLocation(string target) =>
             target == Country || target.StartsWith("node.locality.", StringComparison.Ordinal);
+
+        /// <summary>
+        /// True for DeCloud's own nodes (<see cref="Services.PlatformNodes"/>), the only ones that
+        /// earned credits pay for. Use <c>eq</c>.
+        /// </summary>
+        public const string PlatformOwned = "node.platformOwned";
+
+        /// <summary>
+        /// Whether a rule binds a VM's copies too, not only the VM: where they are, and whether
+        /// earned credits can pay for them.
+        /// </summary>
+        public static bool BindsCopies(string target) => IsLocation(target) || target == PlatformOwned;
 
         // ── CPU ───────────────────────────────────────────────────────────
 

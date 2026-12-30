@@ -235,7 +235,9 @@ public class VmSchedulingService : IVmSchedulingService
             {
                 node = await SelectBestNodeForVmAsync(spec, ct);
                 if (node == null)
-                    return (null, "No suitable node available for the specified requirements.");
+                    return (null, spec.Constraints?.Any(c => c.Target == ConstraintTargets.Node.PlatformOwned) == true
+                        ? "None of DeCloud's own nodes can take this now, and earned credits only pay there. With bought credits it can run on other nodes too."
+                        : "No suitable node available for the specified requirements.");
             }
             else
             {
