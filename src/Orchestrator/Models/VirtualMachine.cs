@@ -48,9 +48,6 @@ public class VirtualMachine
     /// <summary>Set while the VM is being moved to another node on purpose.</summary>
     public VmMove? Move { get; set; }
 
-    /// <summary>What it got when its owner last checked it from inside. Null: never.</summary>
-    public VmCheck? LastCheck { get; set; }
-
     // Specification
     public VmSpec Spec { get; set; } = new();
 
@@ -121,6 +118,9 @@ public class VirtualMachine
     /// would cause LastHeartbeatAt-based checks to fire immediately).
     /// </summary>
     public DateTime? LastHeartbeatAt { get; set; }
+
+    /// <summary>What it got when its owner last checked it from inside. Null: never.</summary>
+    public VmCheck? LastCheck { get; set; }
 
     /// <summary>
     /// Set when this VM's placement constraints are no longer satisfied by
