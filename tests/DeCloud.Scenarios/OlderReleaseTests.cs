@@ -24,5 +24,7 @@ public sealed class OlderReleaseTests
         using var api = tenant.Api();
         var templates = await Tenant.ReadAsync(await api.GetAsync("/api/marketplace/templates"), "list templates");
         Assert.NotEqual(0, templates.GetProperty("data").GetArrayLength());
+
+        await tenant.DeleteVmAsync(vmId);
     }
 }
