@@ -319,15 +319,16 @@ blockstore_vm() {
 
 # --- The recipes. Each starts from a fresh, ready lab (cmd_up) and may leave it
 # broken: a recipe is free to lose a node for good.
-RECIPES=(isolation network lost-node migration export system-vm-update security ssh-keys lines)
+RECIPES=(isolation network lost-node migration export copy-encryption system-vm-update security ssh-keys lines)
 
-# customer_vm <name> <copies>: a VM on node B, running; its id in VM.
+# customer_vm <name> <copies> [<node id>]: a VM on that node or node B, running; its id in VM.
 customer_vm() {
-    VM="$(api POST /api/vms "$(jq -n --arg n "$B_ID" --arg name "$1" --argjson copies "$2" '{name:$name, nodeId:$n,
+    local on="${3:-$B_ID}"
+    VM="$(api POST /api/vms "$(jq -n --arg n "$on" --arg name "$1" --argjson copies "$2" '{name:$name, nodeId:$n,
         spec:{virtualCpuCores:1, memoryBytes:1073741824, diskBytes:10737418240, replicationFactor:$copies}}')" | jq -r .vmId)"
     [ -n "$VM" ] && [ "$VM" != null ] || die "VM $1 was not created"
     wait_for 1500 "VM $VM to run" vm_is "$VM" 3
-    [ "$(vm_node "$VM")" = "$B_ID" ] || die "VM $VM runs on $(vm_node "$VM"), not node B"
+    [ "$(vm_node "$VM")" = "$on" ] || die "VM $VM runs on $(vm_node "$VM"), not node $on"
 }
 # apply_solution <design as JSON>: saves it and does it, as it is shown; its id in SOLUTION, the results in APPLIED.
 apply_solution() {
@@ -837,6 +838,80 @@ recipe_export() {
     if docker exec "$NODE_B" test -e "/var/lib/decloud/vms/$vm/export.qcow2"; then die "the image of the deleted VM $vm is still there"; fi
 
     say "$(head -n 1 <<<"$files") files are the same in both images"
+}
+
+# --- Encrypted copies. The wallet's side is the website's own code, in open-copies.mts.
+website() { docker run --rm -i -v "$HERE/../../src/Orchestrator/wwwroot-next:/web" -v "$HERE:/lab:ro" -w /web node:22-slim "$@"; }
+wallet_copies() { # wallet_copies <private key> <what open-copies.mts does>...
+    local signature; signature="$(cast wallet sign --private-key "$1" "DeCloud VM Password Encryption Key v1")"; shift
+    website node --experimental-strip-types --no-warnings /lab/open-copies.mts "$signature" "$@"
+}
+locks_waiting() { [ "$(api GET "/api/vms/$1/copy-key" | jq length)" -ge "$2" ]; } # locks_waiting <vm id> <how many>
+read_copies() { # read_copies <node container> <vm id> <text that must not be readable>: how many keys the blocks have
+    manifest "$2" 'm.ConfirmedChunkMap.map(c => c[1]).join("\n")' | sort -u \
+        | docker exec -i "$1" python3 -c "$(cat "$HERE/read-copies.py")" "$(blockstore_vm "$1")" "$3"
+}
+
+# Whoever only keeps the copies of a VM can't read them. The orchestrator opens them for a new
+# node by itself, and if its own key is lost, the wallet of the VM's owner still does.
+recipe_copy_encryption() {
+    say "Encrypted copies: the owner signs once, as on the website; a VM on node A, its copy on node B"
+    website npm ci --ignore-scripts --no-audit --no-fund >/dev/null || die "the website's packages were not installed"
+    new_tenant
+    api PUT /api/user/me/copy-public-key "$(jq -n --arg k "$(wallet_copies "$TENANT_KEY" public-key)" '{publicKey:$k}')" >/dev/null \
+        || die "the owner's public key was refused"
+    local vm files version secret; customer_vm lab-secret-vm 1 "$A_ID"; vm="$VM"
+    wait_for 900 "VM $vm to finish its first boot" vm_settled "$NODE_A" "$vm"
+    files="$(in_vm "$NODE_A" "$vm" "$NOTE_FILES")" || die "noting the files of VM $vm failed"
+    [ "$(head -n 1 <<<"$files")" -gt 1000 ] || die "too few files to compare in VM $vm: $files"
+    secret="lab-secret-$(openssl rand -hex 16)"
+    in_vm "$NODE_A" "$vm" "yes $secret | head -c 3000000 >/root/secret; sync" || die "writing into VM $vm failed"
+    # It has to be found on the VM's own disk: otherwise not finding it in the copies says nothing.
+    in_vm "$NODE_A" "$vm" "echo 3 >/proc/sys/vm/drop_caches; grep -qa $secret /dev/vda" || die "the secret isn't on the disk of VM $vm"
+
+    wait_for 1200 "the first version of the copy" manifest_exists "$vm"
+    version="$(( $(manifest "$vm" m.Version) + 2 ))"
+    in_vm "$NODE_A" "$vm" 'date >/root/second; sync' || die "writing into VM $vm failed"
+    wait_for 3600 "a full copy of version $version or later" confirmed_from "$vm" "$version"
+    say "Encrypted copies: node B keeps them and can't read them"
+    read_copies "$NODE_B" "$vm" "$secret" >/dev/null || die "node B can read copies of VM $vm"
+
+    say "Encrypted copies: the VM moves to node B, and the orchestrator opens them"
+    sign_in; migrate "$vm" "$B_ID" false
+    wait_for 2400 "VM $vm to run on node B" runs_on "$vm" "$B_ID"
+    wait_for 600 "the VM to boot on node B" vm_answers "$NODE_B" "$vm"
+    [ "$(in_vm "$NODE_B" "$vm" "$SAME_FILES")" = "$files" ] || die "files of VM $vm changed in the migration"
+
+    say "Encrypted copies: what changes on node B gets a key that node A never had"
+    version="$(( $(manifest "$vm" m.Version) + 2 ))"
+    in_vm "$NODE_B" "$vm" 'echo late >/root/late; sync' || die "writing into VM $vm failed"
+    wait_for 3600 "a full copy of version $version or later on node A" confirmed_from "$vm" "$version"
+    local keys; keys="$(read_copies "$NODE_A" "$vm" "$secret")" || die "node A can read copies of VM $vm"
+    [ "$keys" = 2 ] || die "the blocks of VM $vm have $keys keys, not 2"
+
+    say "Encrypted copies: node B and the orchestrator's key are lost; the VM waits for its owner"
+    docker kill "$NODE_B" >/dev/null
+    sed -i '/^COPY_PRIVATE_KEY=/d' "$RUN_DIR/stack.env"
+    echo "COPY_PRIVATE_KEY=$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -outform DER | base64 -w0)" >>"$RUN_DIR/stack.env"
+    lab_compose up -d --wait --no-deps orchestrator
+    docker exec "$ORCH" /lab/orchestrator-wg.sh
+    sign_in
+    wait_for 1500 "the new node to ask for both keys" locks_waiting "$vm" 2
+    sleep 30
+    [ "$(api GET "/api/vms/$vm" | jq -r .vm.status)" = 2 ] || die "VM $vm doesn't wait for its owner"
+    local locks; locks="$(api GET "/api/vms/$vm/copy-key" | jq -r '.[]')"
+    if wallet_copies "0x$(openssl rand -hex 32)" open "$vm" <<<"$locks" >/dev/null 2>&1; then die "another wallet opened the copies"; fi
+    if api POST "/api/vms/$vm/copy-key" "$(jq -n --arg k "$(openssl rand -base64 32)" '{key:$k}')" >/dev/null 2>&1; then die "a wrong key was accepted"; fi
+
+    say "Encrypted copies: the owner's wallet opens them"
+    local key; for key in $(wallet_copies "$TENANT_KEY" open "$vm" <<<"$locks"); do
+        api POST "/api/vms/$vm/copy-key" "$(jq -n --arg k "$key" '{key:$k}')" >/dev/null || die "the owner's key was refused"
+    done
+    wait_for 1800 "VM $vm to run on node A" moved_from "$vm" "$B_ID"
+    wait_for 600 "the rebuilt VM to boot" vm_answers "$NODE_A" "$vm"
+    [ "$(in_vm "$NODE_A" "$vm" "$SAME_FILES")" = "$files" ] || die "files of VM $vm changed in the rebuild"
+    [ "$(in_vm "$NODE_A" "$vm" 'cat /root/late')" = late ] || die "VM $vm lost what was written on node B"
+    say "$(head -n 1 <<<"$files") files are the same"
 }
 
 # --- System VM updates. A version is the template in the orchestrator's database,

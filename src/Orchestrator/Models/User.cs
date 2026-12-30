@@ -35,6 +35,12 @@ public class User
     // SSH Keys for VMs
     public List<SshKey> SshKeys { get; set; } = new();
 
+    /// <summary>
+    /// What nodes lock the keys of this owner's encrypted copies with. The other half comes from
+    /// a signature of the wallet and is known to no server. Null until the owner signed once.
+    /// </summary>
+    public byte[]? CopyPublicKey { get; set; }
+
     /// <summary>Notices up to this moment are read (<see cref="Services.NoticeService"/>).</summary>
     public DateTime? NoticesReadAt { get; set; }
 
