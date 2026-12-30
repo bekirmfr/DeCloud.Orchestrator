@@ -220,8 +220,9 @@ public sealed class VmUpgradeService(
                 }
 
             case VmUpgradeStage.Scripts or VmUpgradeStage.Restarting or VmUpgradeStage.Checking when report?.State == VmUpgradeState.Failed:
-                await MustGoBackAsync(vm, upgrade.Stage == VmUpgradeStage.Checking
-                    ? "The new version didn't get ready." : $"{version} failed.", report.Output);
+                // The server restarts the VM only after the scripts, and may not have heard that checking began.
+                await MustGoBackAsync(vm, upgrade.Stage == VmUpgradeStage.Scripts
+                    ? $"{version} failed." : "The new version didn't get ready.", report.Output);
                 return;
 
             case VmUpgradeStage.Scripts when report?.State == VmUpgradeState.ScriptsDone && vm is { Status: VmStatus.Running, ActiveCommandId: null }:
