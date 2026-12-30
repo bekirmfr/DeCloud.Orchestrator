@@ -1178,8 +1178,8 @@ recipe_security() {
         die "a user without root rights reached node A's program through its socket"
     fi
     docker cp -q "$ROOT/DeCloud.NodeAgent/cli/decloud" "$NODE_A:/usr/local/bin/decloud" && docker exec "$NODE_A" chmod 755 /usr/local/bin/decloud
-    docker exec "$NODE_A" /usr/local/bin/decloud vm list | grep -qF "$(relay_vm)" \
-        || die "the decloud command no longer lists node A's VMs"
+    docker exec "$NODE_A" /usr/local/bin/decloud api /api/vms | grep -qF "$(relay_vm)" \
+        || die "the decloud command no longer reaches node A's program"
 
     # The web dashboard: one signature of the wallet the node was registered with.
     say "Security: the web dashboard opens for the owner's wallet, and only to look"
