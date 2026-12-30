@@ -7,15 +7,17 @@ export function MigrationCard({ id, move }: { id: string; move: VmMove }) {
   const { api } = useAuth();
   const switchOver = useSwitchOver(api, id);
   const cancel = useCancelMigration(api, id);
+  const title = move.snapshotId ? "Going back to a snapshot" : move.staysOnNode ? "Changing the size" : `Migrating to ${move.targetNodeName}`;
+  const during = move.snapshotId ? "goes back to the snapshot" : `changes ${move.staysOnNode ? "size" : "nodes"}`;
   const busy = switchOver.isPending || cancel.isPending;
   const error = switchOver.error ?? cancel.error;
 
   return (
-    <section className="migration-card" aria-label="Migration">
-      <h2>{move.staysOnNode ? "Changing the size" : `Migrating to ${move.targetNodeName}`}</h2>
+    <section className="migration-card" aria-label={title}>
+      <h2>{title}</h2>
       {move.offSince && (
         <p className="migration-off">
-          The VM has been off since {new Date(move.offSince).toLocaleTimeString(undefined, { timeStyle: "short" })} while it changes {move.staysOnNode ? "size" : "nodes"}. It starts again by itself.
+          The VM has been off since {new Date(move.offSince).toLocaleTimeString(undefined, { timeStyle: "short" })} while it {during}. It starts again by itself.
         </p>
       )}
       <ol className="migration-stages">

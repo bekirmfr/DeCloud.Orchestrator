@@ -16,6 +16,8 @@ import { isAccepted } from "../nodes/nodeTerms";
 import { SshAccess } from "../direct-access/SshAccess";
 import { ExportCard } from "./ExportCard";
 import { CheckCard } from "./CheckCard";
+import { DeleteVmQuestion, SnapshotsCard } from "./SnapshotsCard";
+import { useSnapshots } from "./snapshots";
 import { describeRule, useSolutionsOfVm } from "../solutions/solutions";
 import { ConnectionsCard } from "../solutions/ConnectionsCard";
 import { countryName } from "../deploy/constraintNames";
@@ -212,12 +214,31 @@ export function VmDetailPage() {
   const { data: solutions } = useSolutionsOfVm(api, id);
   const action = useVmAction(api);
   const del = useDeleteVm(api);
+  const isOwner = wallet.kind === "connected" && wallet.address.toLowerCase() === data?.vm.ownerId?.toLowerCase();
+  const { data: snapshots } = useSnapshots(api, id, isOwner);
+  const [askingToDelete, setAskingToDelete] = useState(false);
 
   if (isLoading) return <p style={{ color: "var(--text-secondary)" }}>Loading…</p>;
   if (error) return <p role="alert" style={{ color: "var(--danger)" }}>{(error as AppError)?.message ?? "Couldn't load this VM."}</p>;
   if (!data) return null;
 
   const vm = data.vm;
+  const kept = snapshots?.snapshots.filter((s) => s.state !== "Failed") ?? [];
+  const remove = (withSnapshots: boolean) => del.mutate({ id, snapshots: withSnapshots }, { onSuccess: () => navigate("/vms") });
+
+  // Only the link to its snapshots still leads here.
+  if (normalizeStatus(vm.status) === "Deleted") {
+    return (
+      <section style={{ display: "flex", flexDirection: "column", gap: "var(--space-5)" }}>
+        <Link to="/vms" style={{ color: "var(--text-accent)", fontSize: "var(--text-sm)" }}>← VMs</Link>
+        <header style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <h1 style={{ fontFamily: "var(--font-display)", fontWeight: 600 }}>{vm.name}</h1>
+          <StatusBadge vm={vm} />
+        </header>
+        <SnapshotsCard vm={vm} />
+      </section>
+    );
+  }
   const hostTerms = data.hostNode?.terms;
   const stopTime = unpaidStopTime(vm.status, vm.billingInfo?.unpaidStopAt);
   const switchingOver = isSwitchingOver(vm.move);
@@ -228,9 +249,10 @@ export function VmDetailPage() {
     action.mutate({ id, action: a });
   }
   function onDelete() {
+    if (kept.length) return setAskingToDelete(true);
     const affected = solutions?.length ? ` It is missing then in: ${solutions.map((s) => s.solution.name).join(", ")}.` : "";
     if (!window.confirm(`Delete VM "${vm.name}"? This cannot be undone.${affected}`)) return;
-    del.mutate(id, { onSuccess: () => navigate("/vms") });
+    remove(false);
   }
 
   return (
@@ -253,6 +275,10 @@ export function VmDetailPage() {
           <button className="btn-ghost" onClick={onDelete} disabled={del.isPending || vm.complianceHold} style={{ color: "var(--danger)", borderColor: "var(--danger)" }}>Delete</button>
         </div>
       </header>
+
+      {askingToDelete && (
+        <DeleteVmQuestion name={vm.name} snapshots={kept} busy={del.isPending} onDelete={remove} onCancel={() => setAskingToDelete(false)} />
+      )}
 
       {stopTime && (
         <p role="alert" style={{ color: "var(--warning)", fontSize: "var(--text-sm)" }}>
@@ -332,6 +358,8 @@ export function VmDetailPage() {
 
         <CopiesCard vm={vm} versions={data.copies} />
 
+        <SnapshotsCard vm={vm} />
+
         <CheckCard vm={vm} />
 
         <ExportCard vm={vm} />
@@ -351,7 +379,7 @@ export function VmDetailPage() {
         <ActivityCard
           title="Activity"
           entries={[...vm.messages].reverse()}
-          isOwner={wallet.kind === "connected" && wallet.address.toLowerCase() === vm.ownerId?.toLowerCase()}
+          isOwner={isOwner}
           style={{ background: "var(--surface-1)", borderColor: "var(--border-subtle)", padding: "var(--space-4) var(--space-5)" }}
         />
       )}

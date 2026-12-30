@@ -721,10 +721,10 @@ public class DataStore
     }
 
     /// <summary>What an owner sees: also those that failed, until they remove them.</summary>
-    public async Task<List<VmSnapshot>> GetSnapshotsAsync(string ownerId, string vmId) =>
+    public async Task<List<VmSnapshot>> GetSnapshotsAsync(string ownerId, string? vmId = null) =>
         _useMongoDB
             ? await SnapshotsCollection!
-                .Find(s => s.OwnerId == ownerId && s.VmId == vmId && s.State != VmSnapshotState.Deleted)
+                .Find(s => s.OwnerId == ownerId && (vmId == null || s.VmId == vmId) && s.State != VmSnapshotState.Deleted)
                 .SortBy(s => s.CreatedAt).ToListAsync()
             : [];
 

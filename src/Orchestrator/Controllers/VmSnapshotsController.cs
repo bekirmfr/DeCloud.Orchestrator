@@ -24,16 +24,27 @@ public class VmSnapshotsController(
     public Task<ActionResult<ApiResponse<SnapshotList>>> List(string vmId) => AnswerAsync(async () =>
     {
         var vm = await OwnVmAsync(vmId);
-        var perMonth = copies.RatePerBlockHour * HoursPerMonth;
+        var perHour = copies.RatePerBlockHour;
         var fee = await dataStore.GetTemplateOfVmAsync(vm) is { } template
             ? template.FeeDue(new VirtualMachine { OwnerId = vm.OwnerId }) : 0m;
         return new SnapshotList(
             (await dataStore.GetSnapshotsAsync(UserId, vmId)).Select(s => new SnapshotRow(
                 s.Id, s.Name, s.State, s.Error, s.CreatedAt, s.TakenAt, s.Blocks, s.Copies, s.Holders.Count,
-                s.Progress, s.Readers, copies.PerHour(s) * HoursPerMonth, s.Blocks * s.Copies * perMonth,
+                s.Progress, s.Readers, copies.PerHour(s), s.Blocks * s.Copies * perHour,
                 s.UnpaidSince?.AddDays(30))).ToList(),
-            perMonth, await snapshots.ExpectedBlocksAsync(vm), (int)Math.Min(vm.Spec.DiskBytes / (1024 * 1024), int.MaxValue), fee);
+            perHour, await snapshots.ExpectedBlocksAsync(vm), (int)Math.Min(vm.Spec.DiskBytes / (1024 * 1024), int.MaxValue), fee);
     });
+
+    /// <summary>The caller's deleted VMs that still have snapshots: no list of VMs shows them.</summary>
+    [HttpGet("~/api/vms/deleted-with-snapshots")]
+    public async Task<ActionResult<ApiResponse<List<DeletedVm>>>> Deleted()
+    {
+        var found = new List<DeletedVm>();
+        foreach (var ofVm in (await dataStore.GetSnapshotsAsync(UserId)).Where(s => s.IsKept).GroupBy(s => s.VmId))
+            if (await dataStore.GetVmAsync(ofVm.Key) is null or { Status: VmStatus.Deleted })
+                found.Add(new DeletedVm(ofVm.Key, ofVm.Last().VmName, ofVm.Count()));
+        return ApiResponse<List<DeletedVm>>.Ok(found);
+    }
 
     [HttpPost]
     public Task<ActionResult<ApiResponse<string>>> Take(string vmId, TakeSnapshotRequest request, CancellationToken ct) => AnswerAsync(async () =>
@@ -63,8 +74,6 @@ public class VmSnapshotsController(
         return created.Error == null ? created.VmId : throw new SnapshotRefusedException(created.Error, created.Message);
     });
 
-    private const decimal HoursPerMonth = 730m;
-
     private string UserId => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "";
 
     /// <summary>One answer for "does not exist" and "not yours".</summary>
@@ -81,20 +90,21 @@ public class VmSnapshotsController(
         catch (MoveRefusedException ex) { return Refuse(ex.Code, ex.Message); }
     }
 
+    public sealed record DeletedVm(string Id, string Name, int Snapshots);
     public sealed record TakeSnapshotRequest(string? Name, int Copies);
     public sealed record NewVmFromSnapshotRequest(string? Name);
 
-    /// <param name="PerBlockMonth">What one block of 1 MB costs in one copy.</param>
+    /// <param name="PerBlockHour">What one block of 1 MB costs in one copy, in an hour.</param>
     /// <param name="ExpectedBlocks">What a snapshot taken now would have at most; null if that isn't known.</param>
     /// <param name="MostBlocks">What it can have if the disk is full.</param>
     /// <param name="NewVmFee">What the author of the VM's template gets once for a new VM.</param>
     public sealed record SnapshotList(
-        List<SnapshotRow> Snapshots, decimal PerBlockMonth, int? ExpectedBlocks, int MostBlocks, decimal NewVmFee);
+        List<SnapshotRow> Snapshots, decimal PerBlockHour, int? ExpectedBlocks, int MostBlocks, decimal NewVmFee);
 
-    /// <param name="PerMonth">What it costs now: without blocks that the VM's copies or older snapshots have too.</param>
-    /// <param name="MostPerMonth">What it costs once nothing else has any of its blocks.</param>
+    /// <param name="PerHour">What it costs now: without blocks that the VM's copies or older snapshots have too.</param>
+    /// <param name="MostPerHour">What it costs once nothing else has any of its blocks.</param>
     /// <param name="DeletedOn">If its owner has no credit until then.</param>
     public sealed record SnapshotRow(
         string Id, string Name, VmSnapshotState State, string? Error, DateTime CreatedAt, DateTime? TakenAt, int Blocks,
-        int Copies, int CopiesNow, CopyProgress? Progress, CopyReaders Readers, decimal PerMonth, decimal MostPerMonth, DateTime? DeletedOn);
+        int Copies, int CopiesNow, CopyProgress? Progress, CopyReaders Readers, decimal PerHour, decimal MostPerHour, DateTime? DeletedOn);
 }

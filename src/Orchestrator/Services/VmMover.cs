@@ -508,10 +508,10 @@ public sealed class VmMover : BackgroundService
     public Task CancelAsync(string vmId, CancellationToken ct) => ChangeAsync(vmId, async vm =>
     {
         if (vm.Move!.Step == VmMoveStep.Starting)
-            throw new MoveRefusedException("TOO_LATE", "The VM is already starting on the new node.");
+            throw new MoveRefusedException("TOO_LATE", vm.Move.SnapshotId == null ? "The VM is already starting on the new node." : "The VM is already starting with the disk of the snapshot.");
         if (await MustLeaveAsync(vm))
             throw new MoveRefusedException("TERMS_NOT_ACCEPTED", "This VM can only stay if you accept the terms of its node.");
-        await EndAsync(vm, "The move was cancelled. The VM stays where it is.", VmMessageLevel.Info);
+        await EndAsync(vm, vm.Move.SnapshotId == null ? "The move was cancelled. The VM stays where it is." : "Going back was cancelled. The VM keeps its disk.", VmMessageLevel.Info);
     }, ct);
 
     private async Task ChangeAsync(string vmId, Func<VirtualMachine, Task> change, CancellationToken ct)

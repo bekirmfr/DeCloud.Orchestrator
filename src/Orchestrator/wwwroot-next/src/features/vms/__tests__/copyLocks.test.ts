@@ -11,13 +11,13 @@ const sign = () => Promise.resolve("0xsignature");
 describe("openCopies", () => {
   it("sends the opened key, and nothing else that came from the wallet", async () => {
     const api = vi.fn().mockResolvedValue(true);
-    await openCopies(api as unknown as Api, "vm-1", [LOCK], sign);
+    await openCopies(api as unknown as Api, { id: "vm-1" }, [LOCK], sign);
     expect(api.mock.calls).toEqual([["/api/vms/vm-1/copy-key", { method: "POST", body: JSON.stringify({ key: KEY }) }]]);
   });
 
   it("says so if it is another wallet, and sends nothing", async () => {
     const api = vi.fn();
-    await expect(openCopies(api as unknown as Api, "vm-1", [LOCK], () => Promise.resolve("0xother"))).rejects.toThrow(/wallet can't open/);
+    await expect(openCopies(api as unknown as Api, { id: "vm-1" }, [LOCK], () => Promise.resolve("0xother"))).rejects.toThrow(/wallet can't open/);
     expect(api).not.toHaveBeenCalled();
   });
 });

@@ -30,8 +30,8 @@ describe("periodStarts", () => {
 
 describe("totals", () => {
   const [yesterday, today] = [new Date(2026, 2, 3), new Date(2026, 2, 4)];
-  const web = fromSpending({ start: today.toISOString(), vmId: "a", vmName: "web", total: 3, resources: split, templateFees: 0, unspecified: 0 });
-  const db = fromSpending({ start: today.toISOString(), vmId: "b", vmName: "db", total: 5, resources: split, templateFees: 2, unspecified: 0 });
+  const web = fromSpending({ start: today.toISOString(), vmId: "a", vmName: "web", total: 3, resources: split, snapshots: 0, templateFees: 0, unspecified: 0 });
+  const db = fromSpending({ start: today.toISOString(), vmId: "b", vmName: "db", total: 5, resources: split, snapshots: 0, templateFees: 2, unspecified: 0 });
 
   it("adds up per period and keeps empty periods", () => {
     const totals = byPeriod([web, db], [yesterday, today], (d) => String(d.getDate()));
