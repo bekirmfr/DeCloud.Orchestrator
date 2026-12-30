@@ -23,6 +23,8 @@ export interface UsageSummary {
 export interface BalanceResponse {
   /** Credits that can be spent now: bought minus used. */
   balance: number;
+  /** The part of `balance` that was earned: it only pays for VMs on DeCloud's own nodes. */
+  ownNodesOnly?: number;
   confirmedBalance: number;
   pendingDeposits: number;
   unpaidUsage: number;

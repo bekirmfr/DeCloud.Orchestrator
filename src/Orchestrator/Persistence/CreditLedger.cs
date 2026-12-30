@@ -51,20 +51,60 @@ public sealed class CreditLedger
         }
     }
 
+    /// <summary>
+    /// Give the user credits for something they did. They only pay DeCloud's own nodes.
+    /// Returns false when this reward was given before.
+    /// </summary>
+    /// <param name="rewardId">Begins with "earned:". The same reward always has the same one.</param>
+    /// <param name="text">What it is for, as the user reads it.</param>
+    public Task<bool> AddEarnedAsync(string userId, string rewardId, decimal amount, string text)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(userId);
+        if (!rewardId.StartsWith("earned:", StringComparison.Ordinal))
+            throw new ArgumentException("A reward's id begins with \"earned:\"", nameof(rewardId));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(amount);
+
+        return AddAsync(new CreditEntry
+        {
+            Id = rewardId,
+            Kind = CreditEntryKind.Earned,
+            UserId = userId,
+            Amount = amount,
+            Text = text,
+        });
+    }
+
+    public Task<bool> HasEntryAsync(string entryId) => Entries.Find(e => e.Id == entryId).AnyAsync();
+
+    /// <summary>What all users together earned since then.</summary>
+    public Task<decimal> GetEarnedSinceAsync(DateTime sinceUtc) =>
+        SumAsync(Entries.Aggregate().Match(e => e.Kind == CreditEntryKind.Earned && e.CreatedAt >= sinceUtc),
+            nameof(CreditEntry.Amount));
+
     /// <summary>Every time credits were added to the user, newest first.</summary>
     public Task<List<CreditEntry>> GetEntriesAsync(string userId) =>
         Entries.Find(e => e.UserId == userId).SortByDescending(e => e.CreatedAt).ToListAsync();
 
     /// <summary>
-    /// What the user can still spend: credits added minus everything charged. Negative when overdrawn.
+    /// What the user can still spend: credits added minus everything charged.
     /// Throws until the books are open: "we don't know" must not be read as "no credit".
     /// </summary>
-    public async Task<decimal> GetCreditAsync(string userId)
+    public async Task<Credit> GetCreditAsync(string userId)
     {
         await RequireOpenAsync();
-        return await SumAsync(Entries.Aggregate().Match(e => e.UserId == userId), nameof(CreditEntry.Amount))
-            - await GetChargedAsync(userId);
+        var entries = Entries.Aggregate().Match(e => e.UserId == userId);
+        // What was added is read last: a purchase in between must not look like an overdraft.
+        var charged = await GetChargedAsync(userId);
+        var byOthers = await SumAsync(
+            Charges.Aggregate().Match(r => r.UserId == userId).Match(ToOthers), nameof(UsageRecord.TotalCost));
+        var earned = await SumAsync(entries.Match(e => e.Kind == CreditEntryKind.Earned), nameof(CreditEntry.Amount));
+        var added = await SumAsync(entries, nameof(CreditEntry.Amount));
+        return Credit.Of(added, earned, charged, byOthers);
     }
+
+    /// <summary>Charges that somebody else than DeCloud is paid. Old ones don't say, so they count as such.</summary>
+    private static readonly FilterDefinition<UsageRecord> ToOthers =
+        Builders<UsageRecord>.Filter.Ne(r => r.ByOwnNode, true);
 
     /// <summary>
     /// The books are open once the chain is being read, which is when the first scanned block
@@ -106,6 +146,11 @@ public sealed class CreditLedger
         var charged = await SumsByAsync(Charges.Aggregate(),
             nameof(UsageRecord.UserId), nameof(UsageRecord.TotalCost));
 
+        var earned = await SumsByAsync(Entries.Aggregate().Match(e => e.Kind == CreditEntryKind.Earned),
+            nameof(CreditEntry.UserId), nameof(CreditEntry.Amount));
+        var byOthers = earned.Count == 0 ? [] : await SumsByAsync(Charges.Aggregate().Match(ToOthers),
+            nameof(UsageRecord.UserId), nameof(UsageRecord.TotalCost));
+
         var overdrawn = charged
             .Select(c => KeyValuePair.Create(c.Key, BooksCheck.InUsdcUnits(c.Value - added.GetValueOrDefault(c.Key))))
             .Where(c => c.Value > 0m)
@@ -119,6 +164,9 @@ public sealed class CreditLedger
             PayeeShare: await SumAsync(Charges.Aggregate(), nameof(UsageRecord.NodeShare)),
             PlatformFee: await SumAsync(Charges.Aggregate(), nameof(UsageRecord.PlatformFee)),
             OwedToPayees: await SumAsync(Charges.Aggregate().Match(r => !r.SettledOnChain), nameof(UsageRecord.NodeShare)),
+            EarnedAdded: earned.Values.Sum(),
+            EarnedOutstanding: earned.Sum(e => Credit.Of(
+                added.GetValueOrDefault(e.Key), e.Value, charged.GetValueOrDefault(e.Key), byOthers.GetValueOrDefault(e.Key)).OwnNodesOnly),
             Overdrawn: overdrawn);
     }
 

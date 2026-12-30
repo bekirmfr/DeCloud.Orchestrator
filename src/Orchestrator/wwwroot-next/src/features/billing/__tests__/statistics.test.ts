@@ -78,10 +78,12 @@ describe("lists as text", () => {
     expect(purchasesText([
       { at: "2026-03-05T10:00:00Z", credits: 12.5, txHash: "0xdef" },
       { at: "2026-03-04T10:00:00Z", credits: 3, txHash: null },
+      { at: "2026-03-05T10:00:00Z", credits: 5, txHash: null, kind: 3, text: "connecting GitHub" },
     ], "\t").split("\r\n")).toEqual([
-      "Added (UTC)\tCredits\tPayment",
+      "Added (UTC)\tCredits\tFrom",
       "2026-03-05T10:00:00Z\t12.5\t0xdef",
-      "2026-03-04T10:00:00Z\t3\tcarried over from the old contract",
+      "2026-03-04T10:00:00Z\t3\tCarried over from the old contract",
+      "2026-03-05T10:00:00Z\t5\t\"Earned credits: connecting GitHub\"",
     ]);
   });
 });

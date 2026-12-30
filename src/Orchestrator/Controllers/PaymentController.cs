@@ -117,6 +117,7 @@ public class PaymentController : ControllerBase
             var response = new BalanceResponse
             {
                 Balance = balanceInfo.AvailableBalance,
+                OwnNodesOnly = balanceInfo.OwnNodesOnly,
                 HourlyBurnRate = hourlyBurnRate,
                 MinimumHours = _billingOptions.LowCreditWarning.TotalHours,
                 ConfirmedBalance = balanceInfo.ConfirmedBalance,
@@ -223,7 +224,7 @@ public class PaymentController : ControllerBase
             await _statistics.GetPlatformEarningsAsync(period, StartOfRange(period, from, zone), zone)));
     }
 
-    /// <summary>Every time credits were added to the caller, newest first: purchases, and the balance carried over from the old contract.</summary>
+    /// <summary>Every time credits were added to the caller, newest first: purchases, rewards, and the balance carried over from the old contract.</summary>
     [HttpGet("purchases")]
     public async Task<ActionResult<ApiResponse<List<CreditRow>>>> GetPurchases() =>
         Ok(ApiResponse<List<CreditRow>>.Ok(
@@ -333,6 +334,9 @@ public record BalanceResponse
     /// Available balance for VM usage (confirmed - unpaid usage)
     /// </summary>
     public decimal Balance { get; init; }
+
+    /// <summary>The part of <see cref="Balance"/> that was earned: it only pays for VMs on DeCloud's own nodes.</summary>
+    public decimal OwnNodesOnly { get; init; }
 
     /// <summary>
     /// Current hourly burn: the sum of HourlyRateCrypto across this user's
