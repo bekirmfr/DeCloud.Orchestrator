@@ -405,7 +405,7 @@ ${RED}Security Notes:${NC}
   - Private key is stored in /etc/decloud/orchestrator.env with 600 permissions
   - Never commit private key to source control
   - Use environment variables in production
-  - Rotate keys periodically
+  - Rotate keys periodically, except CopyKeys__PrivateKey (it opens the encrypted copies of VMs)
   - Use separate wallets for testnet and mainnet
 
 ${GREEN}Payment System:${NC}
@@ -544,7 +544,10 @@ check_blockchain_config() {
     log_warn "  • Private key will be stored in $ENV_FILE with 600 permissions"
     log_warn "  • Only root can read this file"
     log_warn "  • Never commit this file to version control"
-    log_warn "  • Rotate keys periodically"
+    log_warn "  • Rotate keys periodically, but never CopyKeys__PrivateKey"
+    log_warn "  • CopyKeys__PrivateKey opens the encrypted copies of all VMs. If it is lost or changed,"
+    log_warn "    VMs can't be rebuilt from those copies. Keep a spare copy away from this server."
+    log_warn "    The end of this installation shows the command to see it."
     echo ""
     
     read -p "Continue with installation? (y/N): " -n 1 -r
@@ -1443,7 +1446,7 @@ Payment__SettlementInterval=$(printf '%d.%02d:00:00' $((SETTLEMENT_INTERVAL_HOUR
 # - Private key is NEVER stored in appsettings.json
 # - This file is loaded by systemd service
 # - Backup this file securely (encrypted)
-# - Rotate credentials periodically
+# - Rotate credentials periodically, except the key for the copies of VMs
 EOF
     if [ -n "$payout_contract" ]; then
         printf '\n# Where suppliers withdraw their earnings (tools/deploy-payouts.mjs)\nPayment__PayoutContractAddress=%s\n' \
