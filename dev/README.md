@@ -38,6 +38,7 @@ The first run builds three images and takes a few minutes; later runs take about
 |---|---|---|
 | orchestrator | http://127.0.0.1:5050 | this repository, built from your working copy |
 | caddy | https://127.0.0.1:8443 | the web server in front of the VMs' addresses (`<name>.vms.localhost`, with its own test certificates) |
+| accounts | inside only | stands in for Google and GitHub when a customer connects an account (`accounts.py`) |
 | node-1, node-2 | http://127.0.0.1:5101, :5102 | the real NodeAgent with fake VMs, built from `../DeCloud.NodeAgent` (`tests/DeCloud.NodeAgent.SimHost`) |
 | anvil | http://127.0.0.1:8545 | local chain, id 80002 |
 | mongo | (internal) | empty on every start, kept in memory |

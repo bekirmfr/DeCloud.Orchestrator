@@ -81,7 +81,7 @@ cmd_up() {
     write_fresh_env
 
     say "Building and starting (first build takes a few minutes)"
-    compose up -d --build --wait mongo anvil caddy orchestrator node-1 node-2
+    compose up -d --build --wait mongo anvil caddy accounts orchestrator node-1 node-2
 
     say "Waiting for both simulated nodes to register"
     wait_for 180 "node registration" nodes_registered
