@@ -124,6 +124,48 @@ public sealed class SnapshotTests(Stack stack)
         Assert.Null(await RowAsync(api, vmId, id));
     }
 
+    [Fact]
+    public async Task Earned_credits_pay_for_snapshots_only_on_decloud_s_own_nodes()
+    {
+        var owner = new Tenant(stack);
+        await owner.SignInAsync();
+        await owner.AcceptTosAsync();
+        await SimNodes.AddEarnedCreditsAsync(owner.Address, 5m, "GitHub account connected");
+        using var api = owner.Api();
+        var nodes = (await Tenant.ReadAsync(await api.GetAsync("/api/nodes/search"), "nodes")).GetProperty("data")
+            .EnumerateArray().Select(n => n.GetProperty("nodeId").GetString()!).ToList();
+        var wallets = new List<string>();
+        var changed = new List<string>();
+        foreach (var node in nodes) wallets.Add(await owner.GetNodeWalletAsync(node));
+        try
+        {
+            foreach (var node in nodes)
+            {
+                await SimNodes.ChangeNodeWalletAsync(stack, node, Tenant.Company(stack).Address);
+                changed.Add(node);
+            }
+            var vmId = await owner.CreateSmallVmAsync();
+            var host = nodes.IndexOf((await owner.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.FromMinutes(3))).GetProperty("nodeId").GetString()!);
+            var id = await TakeAsync(api, vmId, "paid with earned credits");
+            await ReadyAsync(api, vmId, id);
+            await Task.Delay(TimeSpan.FromSeconds(5)); // some time to charge for
+            await Tenant.ReadAsync(await api.DeleteAsync($"/api/vms/{vmId}/snapshots/{id}"), "delete the snapshot");
+            Assert.Contains(await owner.GetUsageAsync(vmId), u => u.GetProperty("kind").GetString() == "Snapshot");
+
+            // The only other node is somebody else's: they could be the customer.
+            await SimNodes.ChangeNodeWalletAsync(stack, nodes[1 - host], wallets[1 - host]);
+            changed.Remove(nodes[1 - host]);
+            using var refused = await api.PostAsJsonAsync($"/api/vms/{vmId}/snapshots", new { name = "elsewhere", copies = 1 });
+            Assert.False(refused.IsSuccessStatusCode);
+            Assert.Contains("No other node that fits this VM", await refused.Content.ReadAsStringAsync());
+            await owner.DeleteVmAsync(vmId);
+        }
+        finally
+        {
+            foreach (var node in changed) await SimNodes.ChangeNodeWalletAsync(stack, node, wallets[nodes.IndexOf(node)]);
+        }
+    }
+
     private static async Task<string> TakeAsync(HttpClient api, string vmId, string name)
     {
         string? id = null;

@@ -17,11 +17,15 @@ public class ConstraintEvaluator : IConstraintEvaluator
 
     public ConstraintEvaluator(
         ILocalityService locality,
+        PlatformNodes platformNodes,
         ILogger<ConstraintEvaluator> logger)
     {
         _locality = locality;
         _logger = logger;
         _targets = BuildTargetRegistry();
+        _targets[ConstraintTargets.Node.PlatformOwned] = new TargetDescriptor(
+            ConstraintTargets.Node.PlatformOwned, ConstraintValueType.Boolean,
+            (n, _) => (object?)platformNodes.IsOwn(n));
         _operators = BuildOperatorRegistry();
 
         _logger.LogInformation(

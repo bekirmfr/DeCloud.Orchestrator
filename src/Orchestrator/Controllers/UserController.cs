@@ -17,6 +17,7 @@ public class UserController : ControllerBase
     private readonly IVmService _vmService;
     private readonly IWalletBlocklistService _blocklist;
     private readonly NoticeService _notices;
+    private readonly ConnectedAccounts _connected;
     private readonly ILogger<UserController> _logger;
 
     public UserController(
@@ -24,12 +25,14 @@ public class UserController : ControllerBase
         IVmService vmService,
         IWalletBlocklistService blocklist,
         NoticeService notices,
+        ConnectedAccounts connected,
         ILogger<UserController> logger)
     {
         _userService = userService;
         _vmService = vmService;
         _blocklist = blocklist;
         _notices = notices;
+        _connected = connected;
         _logger = logger;
     }
 
@@ -168,6 +171,41 @@ public class UserController : ControllerBase
 
         return Ok(ApiResponse<bool>.Ok(true));
     }
+
+    /// <summary>
+    /// The Google or GitHub account connected to this wallet
+    /// </summary>
+    [HttpGet("me/connected-account")]
+    public async Task<ActionResult<ApiResponse<ConnectedAccountResponse>>> GetConnectedAccount() =>
+        Ok(ApiResponse<ConnectedAccountResponse>.Ok(await _connected.GetAsync(GetUserId())));
+
+    /// <summary>
+    /// Begin connecting one: returns the provider's page, which leads back to the profile
+    /// </summary>
+    [HttpPost("me/connected-account/{provider}")]
+    public async Task<ActionResult<ApiResponse<ConnectResponse>>> Connect(string provider) =>
+        _connected.Offers(provider)
+            ? Ok(ApiResponse<ConnectResponse>.Ok(new ConnectResponse(await SocialSignIn.BeginAsync(HttpContext, provider, GetUserId()))))
+            : NotFound(ApiResponse<ConnectResponse>.Fail("NOT_OFFERED", "This can't be connected here."));
+
+    /// <summary>
+    /// Disconnect it and forget its address
+    /// </summary>
+    [HttpDelete("me/connected-account")]
+    public async Task<ActionResult<ApiResponse<bool>>> Disconnect()
+    {
+        await _connected.DisconnectAsync(GetUserId());
+        return Ok(ApiResponse<bool>.Ok(true));
+    }
+
+    /// <summary>
+    /// Get the welcome credits, if they could not be added when the account was connected
+    /// </summary>
+    [HttpPost("me/connected-account/credits")]
+    public async Task<ActionResult<ApiResponse<bool>>> CollectWelcomeCredits() =>
+        await _connected.CollectAsync(GetUserId()) is { } problem
+            ? Conflict(ApiResponse<bool>.Fail("NO_CREDITS", problem))
+            : Ok(ApiResponse<bool>.Ok(true));
 }
 
 // Response DTOs

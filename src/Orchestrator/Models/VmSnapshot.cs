@@ -26,7 +26,6 @@ public enum VmSnapshotState
 /// is gone (Mongo collection "vmSnapshots"). Which blocks it consists of is written down in the
 /// stores too; here are only the names of the <see cref="Lists"/> that say so.
 /// </summary>
-[BsonIgnoreExtraElements]
 public class VmSnapshot
 {
     [BsonId] public string Id { get; set; } = Guid.NewGuid().ToString();

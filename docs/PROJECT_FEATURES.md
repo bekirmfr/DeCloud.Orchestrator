@@ -671,6 +671,8 @@ hourlyRate = (computePoints × nodePricePerPoint × tierMultiplier) + bandwidthR
 4. Node operators accumulate earnings
 5. The server adds earnings to the payout contract in batches; 24 hours later owners can withdraw them themselves
 
+**Earned credits** (`CreditLedger.AddEarnedAsync`): given for something a customer did. No USDC came in for them, so they only pay for VMs and copies on DeCloud's own nodes (`PlatformNodes`: registered with the company or the admin wallet) and for free templates. There they are used up before bought ones.
+
 **Paid templates:** PerDeploy pricing with 85/15 author/platform split, charged once the VM boots.
 
 ---

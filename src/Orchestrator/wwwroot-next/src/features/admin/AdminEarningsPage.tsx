@@ -11,7 +11,7 @@ import { PARTS, byPeriod, bySource, formatUsdc, platformText, useStatistics, typ
 
 /** The server's last checks (LedgerCheck, BooksCheck); null until the first one after a start. */
 interface LedgerCheck { checkedAt: string; owed: number; companyBalance: number }
-interface BooksCheck { platformFee: number; creditsOutstanding: number }
+interface BooksCheck { platformFee: number; creditsOutstanding: number; earnedAdded?: number; earnedOutstanding?: number }
 
 export function AdminEarningsPage() {
   const { api } = useAuth();
@@ -101,13 +101,20 @@ function CompanyWallet({ symbol }: { symbol: string }) {
   if (!wallet || !books) {
     return <p className="stats-note">The company wallet is shown after the server's first check, a few minutes after it starts.</p>;
   }
+  const { earnedAdded = 0, earnedOutstanding = 0 } = books;
+  const bought = books.creditsOutstanding - earnedOutstanding;
   const amount = (n: number) => `${n.toFixed(2)} ${symbol}`;
   const rows: DetailRow[] = [
     { label: "In the wallet", value: amount(wallet.companyBalance) },
     { label: "Owed to suppliers", value: amount(wallet.owed) },
-    { label: "Credits customers have not used yet", value: amount(books.creditsOutstanding) },
-    { label: "Left after both", value: amount(wallet.companyBalance - wallet.owed - books.creditsOutstanding) },
+    { label: "Bought credits not used yet", value: amount(bought) },
+    { label: "Left after both", value: amount(wallet.companyBalance - wallet.owed - bought) },
     { label: "Platform fees since the start", value: amount(books.platformFee) },
+    // No USDC came in for these, and they only pay DeCloud's own nodes: none goes out either.
+    ...(earnedAdded > 0 ? [
+      { label: "Earned credits used, no income", value: (earnedAdded - earnedOutstanding).toFixed(2) },
+      { label: "Earned credits not used yet", value: earnedOutstanding.toFixed(2) },
+    ] : []),
     { label: "Checked", value: new Date(wallet.checkedAt).toLocaleString() },
   ];
   return <Details summary="Company wallet" rows={rows} />;

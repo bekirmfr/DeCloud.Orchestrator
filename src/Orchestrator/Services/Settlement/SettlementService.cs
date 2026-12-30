@@ -17,19 +17,22 @@ public class SettlementService : ISettlementService
     private readonly PaymentConfig _config;
     private readonly IWalletBlocklistService _blocklist;
     private readonly UsageLedger _ledger;
+    private readonly PlatformNodes _platformNodes;
 
     public SettlementService(
         ILogger<SettlementService> logger,
         DataStore dataStore,
         PaymentConfig config,
         IWalletBlocklistService blocklist,
-        UsageLedger ledger)
+        UsageLedger ledger,
+        PlatformNodes platformNodes)
     {
         _logger = logger;
         _dataStore = dataStore;
         _config = config;
         _blocklist = blocklist;
         _ledger = ledger;
+        _platformNodes = platformNodes;
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -135,6 +138,7 @@ public class SettlementService : ISettlementService
         {
             c.PlatformFee = c.TotalCost * _config.PlatformFeeRatio;
             c.NodeShare = c.TotalCost - c.PlatformFee;
+            c.ByOwnNode = await _platformNodes.IsOwnAsync(c.NodeId); // a template fee has no node
         }
 
         await _ledger.AddAsync(charges);

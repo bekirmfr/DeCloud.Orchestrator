@@ -165,7 +165,7 @@ public sealed class SolutionService(
     /// <param name="Starting">New VMs, and running ones that will cost more.</param>
     private sealed record Plan(
         SolutionCheck Check, List<(Step Step, Node Node, PartCheck Part)> ToDo,
-        List<(VirtualMachine Vm, decimal HourlyRate)> Starting);
+        List<(VirtualMachine Vm, decimal HourlyRate, string? NodeId)> Starting);
 
     /// <summary>
     /// The dry run: where each VM would go now, what it would cost, and what stands in the way.
@@ -206,7 +206,7 @@ public sealed class SolutionService(
 
         var parts = new List<PartCheck>();
         var toDo = new List<(Step, Node, PartCheck)>();
-        var starting = new List<(VirtualMachine Vm, decimal HourlyRate)>();
+        var starting = new List<(VirtualMachine Vm, decimal HourlyRate, string? NodeId)>();
         foreach (var part in wanted)
         {
             var step = steps.Find(s => s.Part == part);
@@ -222,7 +222,7 @@ public sealed class SolutionService(
                     : step.Vm.BillingInfo.HourlyRateCrypto;
                 if (isNew) fee = (await dataStore.GetTemplateOfVmAsync(step.Vm))?.FeeDue(step.Vm) ?? 0m;
                 // What costs no more than now is always allowed.
-                if (isNew || changes && rate > step.Vm.BillingInfo.HourlyRateCrypto) starting.Add((step.Vm, rate.Value));
+                if (isNew || changes && rate > step.Vm.BillingInfo.HourlyRateCrypto) starting.Add((step.Vm, rate.Value, node.Id));
             }
             var check = new PartCheck(
                 part.Name, ActionFor(step, node), node?.Id, node?.Name, node?.Locality?.Country, rate, fee,
@@ -268,9 +268,9 @@ public sealed class SolutionService(
     private async Task<Step> NewStepAsync(string ownerId, SolutionPart part)
     {
         var (vm, refusal) = await vms.DraftAsync(ownerId, part.New!.ToRequest(part.Name));
-        return vm == null
-            ? throw new MoveRefusedException(refusal!.Error ?? "INVALID", refusal.Message)
-            : new Step(part, vm, null, [], false, new PlacementPart(part.Name, vm.Spec));
+        if (vm == null) throw new MoveRefusedException(refusal!.Error ?? "INVALID", refusal.Message);
+        if (await creditLimit.WithOwnNodesAsync(vm, vm.Spec.Constraints) is { Count: > 0 } rules) vm.Spec.Constraints = rules;
+        return new Step(part, vm, null, [], false, new PlacementPart(part.Name, vm.Spec));
     }
 
     private async Task<Step> ExistingStepAsync(string ownerId, SolutionPart part)
