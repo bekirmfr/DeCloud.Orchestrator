@@ -43,9 +43,18 @@ describe("platform earnings", () => {
     expect(host.querySelector(".stats-total")!.textContent).toBe("1.80 USDC");
     expect([...host.querySelectorAll("details")].map((d) => d.open)).toEqual([false, false]);
     expect(host.textContent).toContain("Owed to suppliers4.00 USDC");
-    expect(host.textContent).toContain("have not used yet11.00 USDC");
+    expect(host.textContent).toContain("Bought credits not used yet11.00 USDC");
     expect(host.textContent).toContain("Left after both2.50 USDC");
     expect(host.textContent).toContain("since the start9.25 USDC");
+  });
+
+  it("shows earned credits apart: no money came in for them, and none goes out", async () => {
+    const books = checks["/api/payment/books-check"] as object;
+    await show({ ...checks, "/api/payment/books-check": { ...books, creditsOutstanding: 15, earnedAdded: 10, earnedOutstanding: 4 } });
+    expect(host.textContent).toContain("Bought credits not used yet11.00 USDC");
+    expect(host.textContent).toContain("Left after both2.50 USDC");
+    expect(host.textContent).toContain("Earned credits used, no income6.00");
+    expect(host.textContent).toContain("Earned credits not used yet4.00");
   });
 
   it("says so while the server has not checked the wallet yet", async () => {

@@ -2,6 +2,7 @@
 using Orchestrator.Interfaces;
 using Orchestrator.Interfaces.Blockchain;
 using Orchestrator.Models;
+using Orchestrator.Models.Payment;
 using Orchestrator.Persistence;
 
 namespace Orchestrator.Services.Balance;
@@ -47,20 +48,20 @@ public class BalanceService : IBalanceService
 
         return new BalanceInfo
         {
-            ConfirmedBalance = credit,
+            ConfirmedBalance = credit.Total,
             PendingDeposits = pendingAmount,
             // Charges come straight out of the credit: nothing is owed afterwards.
             UnpaidUsage = 0m,
-            AvailableBalance = Math.Max(0m, credit),
-            TotalBalance = credit + pendingAmount,
+            AvailableBalance = Math.Max(0m, credit.Total),
+            OwnNodesOnly = credit.OwnNodesOnly,
+            TotalBalance = credit.Total + pendingAmount,
             TokenSymbol = "USDC",
             PendingDepositsList = pending
         };
     }
 
     /// <inheritdoc />
-    public async Task<decimal> GetAvailableBalanceAsync(string userId) =>
-        Math.Max(0m, await _credits.GetCreditAsync(userId));
+    public Task<Credit> GetCreditAsync(string userId) => _credits.GetCreditAsync(userId);
 
     /// <summary>
     /// Purchases of this wallet in blocks that are not final yet. Only for

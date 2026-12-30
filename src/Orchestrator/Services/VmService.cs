@@ -36,6 +36,7 @@ public class VmService : IVmService
     private readonly ITosService _tosService;
     private readonly IWalletBlocklistService _blocklistService;
     private readonly CreditLimit _creditLimit;
+    private readonly PlatformNodes _platformNodes;
     private readonly ILogger<VmService> _logger;
     private readonly IServiceProvider _serviceProvider;
 
@@ -56,6 +57,7 @@ public class VmService : IVmService
     ITosService tosService,
     IWalletBlocklistService blocklistService,
     CreditLimit creditLimit,
+    PlatformNodes platformNodes,
     ILogger<VmService> logger,
     IServiceProvider serviceProvider)
     {
@@ -75,6 +77,7 @@ public class VmService : IVmService
         _tosService = tosService;
         _blocklistService = blocklistService;
         _creditLimit = creditLimit;
+        _platformNodes = platformNodes;
         _logger = logger;
         _serviceProvider = serviceProvider;
     }
@@ -87,6 +90,11 @@ public class VmService : IVmService
         var (vm, refused) = await DraftAsync(userId, request);
         if (vm == null) return refused!;
 
+        // A node that somebody chose and that earned credits can't pay is refused below, with the reason.
+        if (!isSystemVm && (targetNodeId == null || await _platformNodes.IsOwnAsync(targetNodeId))
+            && await _creditLimit.WithOwnNodesAsync(vm, vm.Spec.Constraints) is { Count: > 0 } rules)
+            vm.Spec.Constraints = rules;
+
         // A VM exists only once a node has room for it, and its price depends on that node.
         // If none has room, this throws with the reason and nothing is stored.
         var selectedNode = await ReserveNodeAsync(vm, targetNodeId);
@@ -97,7 +105,7 @@ public class VmService : IVmService
             if (isSystemVm)
                 await _dataStore.SaveVmAsync(vm);
             else if (await _creditLimit.StartAsync(
-                         userId, [(vm, vm.BillingInfo.HourlyRateCrypto)], () => _dataStore.SaveVmAsync(vm)) is { } refusal)
+                         userId, [(vm, vm.BillingInfo.HourlyRateCrypto, selectedNode.Id)], () => _dataStore.SaveVmAsync(vm)) is { } refusal)
                 return new CreateVmResponse(string.Empty, VmStatus.Pending, refusal, "INSUFFICIENT_BALANCE");
             stored = true;
         }

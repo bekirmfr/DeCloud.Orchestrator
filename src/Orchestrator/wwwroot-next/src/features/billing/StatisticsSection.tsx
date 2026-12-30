@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { Api } from "../../api/client";
-import {
+import { originOf,
   PARTS, axisTicks, byPeriod, bySource, formatUsdc, purchasesText, transactionsText, usePurchases, useStatistics, useTransactions,
   type Period, type StatsKind, type Total,
 } from "./useStatistics";
@@ -169,17 +169,17 @@ function Purchases({ api, explorerTx }: { api: Api; explorerTx: ExplorerTx }) {
   const [open, setOpen] = useState(false);
   const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
   return (
-    <ClosedList title="Credit purchases" query={usePurchases(api, open)} setOpen={setOpen}
-      empty="No purchases yet." about="All credits you bought, newest first."
-      file="decloud-credit-purchases.csv" text={purchasesText}>
+    <ClosedList title="Credits added" query={usePurchases(api, open)} setOpen={setOpen}
+      empty="No credits yet." about="All credits you bought or earned, newest first."
+      file="decloud-credits-added.csv" text={purchasesText}>
       {(rows) => (
         <>
-          <thead><tr><th scope="col">Date</th><th scope="col">Payment</th><th scope="col">Credits</th></tr></thead>
+          <thead><tr><th scope="col">Date</th><th scope="col">From</th><th scope="col">Credits</th></tr></thead>
           <tbody>
             {rows.map((p) => (
-              <tr key={p.txHash ?? p.at}>
+              <tr key={`${p.txHash} ${p.at}`}>
                 <td>{day(p.at)}</td>
-                <td>{p.txHash ? <TxLink hash={p.txHash} explorerTx={explorerTx} /> : "Carried over from the old contract"}</td>
+                <td>{p.txHash ? <TxLink hash={p.txHash} explorerTx={explorerTx} /> : originOf(p)}</td>
                 <td><strong>{formatUsdc(p.credits)}</strong></td>
               </tr>
             ))}

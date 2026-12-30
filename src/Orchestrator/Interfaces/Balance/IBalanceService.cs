@@ -1,4 +1,5 @@
 ﻿using Orchestrator.Models;
+using Orchestrator.Models.Payment;
 
 namespace Orchestrator.Services.Balance;
 
@@ -15,6 +16,6 @@ public interface IBalanceService
     /// </summary>
     Task<BalanceInfo> GetBalanceInfoAsync(string userId);
 
-    /// <summary>The available credit only. Throws when it cannot be read.</summary>
-    Task<decimal> GetAvailableBalanceAsync(string userId);
+    /// <summary>The credit only. Throws when it cannot be read.</summary>
+    Task<Credit> GetCreditAsync(string userId);
 }

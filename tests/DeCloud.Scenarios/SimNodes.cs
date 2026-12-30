@@ -75,6 +75,19 @@ public static class SimNodes
                + db.nodes.updateOne({_id: '{{nodeId}}'}, {$set: {'HardwareInventory.Network.NatType': none}, $unset: {CgnatInfo: 1} }).modifiedCount
                """, "2");
 
+    /// <summary>As if the node were registered with another wallet. Restarts the orchestrator.</summary>
+    public static Task ChangeNodeWalletAsync(Stack stack, string nodeId, string wallet) =>
+        ChangeDatabaseAsync(stack, $"db.nodes.updateOne({{_id: '{nodeId}'}}, {{$set: {{WalletAddress: '{wallet}'}}}}).modifiedCount", "1");
+
+    /// <summary>Give a customer credits for something they did, as the website's rewards will.</summary>
+    public static async Task AddEarnedCreditsAsync(string userId, decimal credits, string text) =>
+        Assert.Contains("true", await DockerAsync("exec", "decloud-dev-mongo-1", "mongosh", "--quiet", "decloud_dev", "--eval",
+            $$"""
+              db.creditEntries.insertOne({_id: 'earned:test:{{userId}}', UserId: '{{userId}}', Kind: 3, Text: '{{text}}',
+                Amount: NumberDecimal('{{credits.ToString(System.Globalization.CultureInfo.InvariantCulture)}}'),
+                TxHash: null, BlockNumber: NumberLong(0), CreatedAt: new Date()}).acknowledged
+              """));
+
     /// <summary>
     /// Restarts the orchestrator on records as a newer release would leave them: every node, user,
     /// VM and template has a field that this version doesn't know, also inside the size of a VM.
