@@ -5,7 +5,9 @@ import { useAuth } from "../../auth/AuthProvider";
 import type { AppError } from "../../api/errors";
 import { CopyButton } from "./CopyButton";
 import { normalizeProtocol, PROTOCOLS, type PortProtocol } from "./portProtocol";
+import { useVm } from "../vms/useVms";
 import {
+  mayHaveShortPassword,
   useDirectAccessInfo,
   useAvailableServices,
   useAllocatePort,
@@ -96,6 +98,7 @@ export function DirectAccessModal() {
   const { api } = useAuth();
 
   const info = useDirectAccessInfo(api, id);
+  const vm = useVm(api, id).data?.vm;
   const services = useAvailableServices(api, id);
   const allocate = useAllocatePort(api, id);
   const quickAdd = useQuickAddService(api, id);
@@ -191,6 +194,12 @@ export function DirectAccessModal() {
                 />
               ))}
             </div>
+          )}
+
+          {vm && mappings.some((m) => m.vmPort === 22) && mayHaveShortPassword(vm.createdAt, !!vm.spec.sshKeyOnly) && (
+            <p style={{ color: "var(--warning)", fontSize: "var(--text-sm)" }}>
+              SSH is open, and this VM may have an older, short password that is easy to guess. Set a longer one with <code>passwd</code> in the VM now.
+            </p>
           )}
 
           {/* Quick-add catalogue (from GET .../services — the platform owns this list) */}
