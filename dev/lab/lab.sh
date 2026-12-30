@@ -1149,6 +1149,23 @@ recipe_security() {
     got="$(docker exec "$NAT" curl -s -m 8 -o /dev/null -w '%{http_code}' http://198.51.100.21:5100/api/vms)" || true
     [ "$got" = 403 ] || [ "$got" = 000 ] || die "node A's plain port 5100 answered $got to the internet"
 
+    # DEMONSTRATION ON TODAY'S CODE (not for master as it is): the node program takes a
+    # call from 127.0.0.1 on port 5100 for its own machine. Anything on the node that
+    # passes traffic on makes a stranger arrive from that address: here a plain
+    # forward, as Windows has on a WSL node. This step passes when the hole shows.
+    say "Security: a forward on node A turns a caller from the internet into the node's own machine"
+    docker exec "$NODE_A" systemd-run --quiet --unit lab-forward --socket-property=ListenStream=0.0.0.0:5199 \
+        /lib/systemd/systemd-socket-proxyd 127.0.0.1:5100 || die "could not start the forward on node A"
+    wait_for 30 "the forward on node A" from_internet 5199 true
+    got="$(docker exec "$NAT" curl -s -m 8 -o /tmp/forwarded -w '%{http_code}' http://198.51.100.21:5199/api/vms)" || true
+    echo "    through the forward, /api/vms answered $got: $(docker exec "$NAT" head -c 300 /tmp/forwarded)"
+    [ "$got" = 200 ] || die "expected the forwarded caller to be served as the node's own machine (200); got $got"
+    got="$(docker exec "$NAT" curl -s -m 8 -o /dev/null -w '%{http_code}' -H 'Host: attacker.example' http://198.51.100.21:5199/api/dashboard/summary)" || true
+    echo "    with a foreign host name, the dashboard data answered $got"
+    [ "$got" = 200 ] || die "expected the node to answer under a foreign host name (200); got $got"
+    docker exec "$NODE_A" grep -F '/api/vms' /var/log/decloud/agent.log | tail -2 || true
+    docker exec "$NODE_A" systemctl stop lab-forward.socket lab-forward.service 2>/dev/null || true
+
     site_answers "$host" lab-shop-home || die "the shop no longer answers after the attacks"
 
     # Nodes once let certificates signed with their own key log in: as the user "decloud"
