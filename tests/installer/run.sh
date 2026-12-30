@@ -109,6 +109,8 @@ BLOCKCHAIN_CHAIN_ID="80002"
 BLOCKCHAIN_RPC_URL="http://user:secretpart@localhost:1/secretpart"
 USDC_TOKEN_ADDRESS="0x3333333333333333333333333333333333333333"
 CLOUDFLARE_TOKEN="secretpart"
+GITHUB_CLIENT_ID="github-id"
+GITHUB_CLIENT_SECRET="secretpart"
 SETTINGS
 
 step "Refuses a machine that is a node, and a wrong signature or file"
@@ -132,12 +134,17 @@ env_has "Jwt__Key=$(printf '%040d' 7)"
 env_has "Older__Setting=a=b"
 env_has "Payment__PayoutContractAddress=0x4444444444444444444444444444444444444444"
 env_has "Payment__RequiredConfirmations=21"
+env_has "SocialSignIn__github__ClientId=github-id"
+env_has "SocialSignIn__github__ClientSecret=secretpart"
 for line in ORCHESTRATOR_DOMAIN=old.example.com ENABLE_WIREGUARD=true REQUIRED_CONFIRMATIONS=21; do
     sh_on "grep -qx '$line' /etc/decloud/install.env" || fail "install.env should have $line"
 done
 [ "$(on stat -c %a%U /etc/decloud/install.env /etc/decloud/orchestrator.env | sort -u)" = 600root ] || fail "settings must be readable for root alone"
-copy_key="$(sh_on "sed -n 's/^CopyKeys__PrivateKey=//p' /etc/decloud/orchestrator.env")"
+env_value() { sh_on "sed -n 's/^$1=//p' /etc/decloud/orchestrator.env"; }
+copy_key="$(env_value CopyKeys__PrivateKey)"
 [ -n "$copy_key" ] || fail "no key for the copies of VMs"
+fingerprint_key="$(env_value SocialSignIn__FingerprintKey)"
+[ -n "$fingerprint_key" ] || fail "no key for the fingerprints of connected accounts"
 refused sh_on "grep -r secretpart /var/log/decloud /opt/decloud/publish/"
 refused sh_on "ls -d /opt/decloud/.release-* /run/decloud-settings.*"
 
@@ -149,7 +156,7 @@ works on decloud version; says "Orchestrator v1.0.0"
 works on decloud nodes; says "No nodes."
 works on decloud logs -n 5
 works on decloud config; says "(hidden)"; says "http://localhost:1/..."; says "old.example.com"
-for secret in secretpart "$copy_key" mongo:27017 2222222222 0000000007; do
+for secret in secretpart "$copy_key" "$fingerprint_key" mongo:27017 2222222222 0000000007; do
     ! grep -qF -- "$secret" <<< "$out" || fail "config shows a secret"
 done
 
@@ -192,7 +199,8 @@ works on decloud update --version v1.4.0-rc1; runs v1.4.0-rc1
 [ "$(sh_on 'ls -d /opt/decloud/publish.* | wc -l')" = 3 ] || fail "three versions should be on the disk: $(on ls /opt/decloud)"
 works on decloud revert; runs v1.2.0
 works on decloud restart; runs v1.2.0
-[ "$copy_key" = "$(sh_on "sed -n 's/^CopyKeys__PrivateKey=//p' /etc/decloud/orchestrator.env")" ] || fail "the key for the copies of VMs changed"
+[ "$copy_key" = "$(env_value CopyKeys__PrivateKey)" ] || fail "the key for the copies of VMs changed"
+[ "$fingerprint_key" = "$(env_value SocialSignIn__FingerprintKey)" ] || fail "the key for the fingerprints of connected accounts changed"
 
 step "Says so when the Orchestrator is down"
 on systemctl stop decloud-orchestrator
