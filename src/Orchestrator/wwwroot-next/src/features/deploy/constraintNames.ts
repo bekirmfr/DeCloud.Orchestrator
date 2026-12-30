@@ -81,6 +81,7 @@ export const TARGET_NAMES: Record<string, TargetName> = {
   "node.reputation.score": { group: "Reputation", label: "Reputation score", operators: AT_LEAST,
     choices: [0.7, 0.8, 0.9, 0.95].map((v) => ({ value: v, label: v.toFixed(2) })) },
   "node.hasActiveBlockStore": { group: "Other", label: "Keeps copies of VMs", operators: ["eq"], choices: YES_NO },
+  "node.platformOwned": { group: "Other", label: "DeCloud's own node", operators: ["eq"], choices: YES_NO },
   "node.tags": { group: "Other", label: "Tags of the node", operators: INCLUDES,
     choices: (nodes) => found(nodes.flatMap((n) => n.tags ?? [])) },
 };
@@ -161,7 +162,8 @@ export function describeRejection(reason: string, sent: Constraint[]): string {
   const place = /^Constraint #(\d+) failed/.exec(reason)?.[1];
   if (place === undefined) return reason;
   const constraint = sent[Number(place)];
-  if (!constraint) return "another processor type"; // added by a migration
+  // The server adds these two itself.
+  if (!constraint) return reason.includes("node.platformOwned") ? "earned credits only pay on DeCloud's own nodes" : "another processor type";
   return describeConstraint(constraint) + (reason.endsWith("country is not confirmed") ? " (country not confirmed)" : "");
 }
 

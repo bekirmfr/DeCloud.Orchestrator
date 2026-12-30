@@ -282,6 +282,7 @@ public class BlockStoreService : IBlockStoreService
 {
     private readonly DataStore _dataStore;
     private readonly IConstraintEvaluator _constraintEvaluator;
+    private readonly PlatformNodes _platformNodes;
     private readonly ILogger<BlockStoreService> _logger;
 
     // Secondary CID index: CID → set of nodeIds claiming to have it.
@@ -296,10 +297,12 @@ public class BlockStoreService : IBlockStoreService
     private readonly ConcurrentDictionary<string, ManifestRecord> _manifestCache = new();
 
     public BlockStoreService(
-        DataStore dataStore, IConstraintEvaluator constraintEvaluator, ILogger<BlockStoreService> logger)
+        DataStore dataStore, IConstraintEvaluator constraintEvaluator,
+        PlatformNodes platformNodes, ILogger<BlockStoreService> logger)
     {
         _dataStore = dataStore;
         _constraintEvaluator = constraintEvaluator;
+        _platformNodes = platformNodes;
         _logger = logger;
     }
 
@@ -332,8 +335,8 @@ public class BlockStoreService : IBlockStoreService
             // Without a wallet nobody can say who else has the same owner.
             var wallet = string.IsNullOrEmpty(node.WalletAddress) ? node.Id : node.WalletAddress;
             owners.TryAdd(wallet, owners.Count);
-            // Everything a location rule can ask for.
-            var place = JsonSerializer.Serialize(node.Locality);
+            // Everything that a rule which binds copies can ask for.
+            var place = $"{_platformNodes.IsOwn(node)} {JsonSerializer.Serialize(node.Locality)}";
             places.TryAdd(place, (places.Count, node));
             stores.Add(new GuestStore(store, owners[wallet], places[place].Number));
         }
@@ -348,7 +351,7 @@ public class BlockStoreService : IBlockStoreService
             var next = move == null ? null : storeOf.GetValueOrDefault(move.TargetNodeId);
             if (vm.Spec.ReplicationFactor == 0 && next == null) continue;
             var rules = (vm.Spec.Constraints ?? [])
-                .Where(c => ConstraintTargets.Node.IsLocation(c.Target))
+                .Where(c => ConstraintTargets.Node.BindsCopies(c.Target))
                 .ToList();
             vms.Add(new GuestVm(vm.Id, host, vm.Spec.ReplicationFactor, rules.Count == 0
                 ? null

@@ -72,6 +72,12 @@ public class UsageRecord
     [BsonRepresentation(BsonType.Decimal128)]
     public decimal PlatformFee { get; set; }     // PaymentConfig.PlatformFeeRatio when charged
 
+    /// <summary>
+    /// The payee is DeCloud itself (<see cref="Services.PlatformNodes"/>), so earned credits can
+    /// pay this. False for all charges from before there were any.
+    /// </summary>
+    public bool ByOwnNode { get; set; }
+
     // What TotalCost is made of. For compute and storage rewards the six parts
     // add up to TotalCost exactly; for a relay they are its part of each. All null when the split is not known: template fees,
     // and compute recorded before the split existed.
@@ -252,6 +258,9 @@ public class BalanceInfo
 
     /// <summary>What the user can spend now: the credit, never below zero.</summary>
     public decimal AvailableBalance { get; set; }
+
+    /// <summary>The part of <see cref="AvailableBalance"/> that was earned, and so only pays for VMs on DeCloud's own nodes.</summary>
+    public decimal OwnNodesOnly { get; set; }
 
     /// <summary>The credit plus purchases that are not final yet.</summary>
     public decimal TotalBalance { get; set; }

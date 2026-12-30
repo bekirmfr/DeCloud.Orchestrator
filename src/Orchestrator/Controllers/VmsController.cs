@@ -228,7 +228,7 @@ public class VmsController : ControllerBase
 
         if (request.Action != VmAction.Start || string.IsNullOrEmpty(vm.OwnerId))
             await PerformAsync();
-        else if (await _creditLimit.StartAsync(vm.OwnerId!, [(vm, vm.BillingInfo.HourlyRateCrypto)], PerformAsync) is { } refusal)
+        else if (await _creditLimit.StartAsync(vm.OwnerId!, [(vm, vm.BillingInfo.HourlyRateCrypto, vm.NodeId)], PerformAsync) is { } refusal)
             return BadRequest(ApiResponse<bool>.Fail("INSUFFICIENT_BALANCE", refusal));
 
         if (!success)
@@ -325,6 +325,7 @@ public class VmsController : ControllerBase
         }
 
         if (await _dataStore.GetTemplateOfVmAsync(vm) is { } template) incoming = template.WithFixedRules(incoming);
+        incoming = await _creditLimit.WithOwnNodesAsync(vm, incoming);
         vm.Spec.Constraints = incoming.Count > 0 ? incoming : null;
         vm.PushMessage(incoming.Count == 0
             ? "The rules for where this VM may run were removed. Any suitable node can take it."
