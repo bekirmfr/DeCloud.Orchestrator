@@ -7,7 +7,6 @@ namespace Orchestrator.Models.Payment
     /// New earnings of one payee, after the platform fee: one line of a
     /// settlement transaction. A payee has at most one line in a transaction.
     /// </summary>
-    [BsonIgnoreExtraElements]
     public class SettlementLine
     {
         public string PayeeWallet { get; set; } = string.Empty;
@@ -27,7 +26,6 @@ namespace Orchestrator.Models.Payment
     }
 
     /// <summary>What a payee's earnings are made of, in USDC.</summary>
-    [BsonIgnoreExtraElements]
     public class EarningParts
     {
         [BsonRepresentation(BsonType.Decimal128)] public decimal Cpu { get; set; }
@@ -111,7 +109,6 @@ namespace Orchestrator.Models.Payment
     /// chain accepts a nonce once. So after a crash or a lost reply we repeat
     /// or look up this transaction, and never add the earnings with a new one.
     /// </summary>
-    [BsonIgnoreExtraElements]
     public class OnChainSettlement
     {
         [BsonId]

@@ -25,7 +25,6 @@ public enum CreditEntryKind
 /// the same amount, and a charge (<see cref="UsageRecord"/>) lowers the credit
 /// by exactly what it adds to the payee and to the platform fee.
 /// </summary>
-[BsonIgnoreExtraElements]
 public class CreditEntry
 {
     /// <summary>

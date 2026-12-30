@@ -8,7 +8,6 @@ namespace Orchestrator.Models;
 /// A template as it was published once. Copies are only ever added, never changed, and they
 /// outlive the template: VMs keep using the one they were deployed from.
 /// </summary>
-[BsonIgnoreExtraElements]
 public class TemplateVersion
 {
     /// <summary>"{template id}:{number}", so that no number is ever given twice.</summary>

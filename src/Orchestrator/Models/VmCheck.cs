@@ -6,7 +6,6 @@ namespace Orchestrator.Models;
 /// What a VM got when its owner last ran "Check this VM" (<see cref="Services.VmChecks"/>). The
 /// owner of the VM can cause a low result, so it only tells people to look, and costs nobody anything.
 /// </summary>
-[BsonIgnoreExtraElements]
 public class VmCheck
 {
     /// <summary>Below this share of what was rented, it is worth a look. Less is just noise.</summary>
