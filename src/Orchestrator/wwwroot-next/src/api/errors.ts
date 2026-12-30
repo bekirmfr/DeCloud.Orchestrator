@@ -39,10 +39,12 @@ export function classifyWalletError(err: unknown): AppError {
   const code = (err as { code?: unknown })?.code;
   const ethersCode = (err as { code?: string })?.code;
   if (code === 4001 || ethersCode === "ACTION_REJECTED") {
-    return cancelled("Signature request was rejected", err);
+    return cancelled("You didn't sign, so nothing was changed.", err);
   }
   // Network/timeout style provider errors are uncertain; everything else definitive.
-  const msg = (err as Error)?.message ?? "Wallet error";
+  // The full message of ethers holds the whole request; its short one is for people.
+  const { shortMessage, message } = (err ?? {}) as { shortMessage?: string; message?: string };
+  const msg = shortMessage ?? message ?? "Wallet error";
   if (/network|timeout|underlying|could not detect/i.test(msg)) return uncertain(msg, err);
   return definitive(msg, undefined, err);
 }
