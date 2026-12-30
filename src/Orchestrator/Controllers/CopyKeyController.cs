@@ -57,6 +57,11 @@ public class CopyKeyController(CopyKeyService copyKeys, DataStore dataStore, IUs
         try { CopyKeyLock.FromPoint(request.PublicKey).Dispose(); }
         catch (CryptographicException) { return BadRequest(ApiResponse<bool>.Fail("INVALID_KEY", "This is not a public key.")); }
         if (await users.GetUserByIdAsync(UserId) is not { } user) return NotFound(ApiResponse<bool>.Fail("NOT_FOUND", "User not found"));
+        if (user.CopyPublicKey?.SequenceEqual(request.PublicKey) == true) return ApiResponse<bool>.Ok(true);
+        // The same wallet always makes the same key. Another one is a wallet that signs differently
+        // every time, so it couldn't open anything later, or someone else who is signed in.
+        if (user.CopyPublicKey != null)
+            return Conflict(ApiResponse<bool>.Fail("OTHER_KEY", "Your wallet gave another signature than the first time."));
         user.CopyPublicKey = request.PublicKey;
         await users.UpdateUserAsync(user);
         return ApiResponse<bool>.Ok(true);

@@ -846,6 +846,7 @@ wallet_copies() { # wallet_copies <private key> <what open-copies.mts does>...
     local signature; signature="$(cast wallet sign --private-key "$1" "DeCloud VM Password Encryption Key v1")"; shift
     website node --experimental-strip-types --no-warnings /lab/open-copies.mts "$signature" "$@"
 }
+opened_by_owner() { [ "$(api GET "/api/vms/$1" | jq -r .vm.copyReaders)" = OrchestratorAndOwner ]; }
 locks_waiting() { [ "$(api GET "/api/vms/$1/copy-key" | jq length)" -ge "$2" ]; } # locks_waiting <vm id> <how many>
 read_copies() { # read_copies <node container> <vm id> <text that must not be readable>: how many keys the blocks have
     manifest "$2" 'm.ConfirmedChunkMap.map(c => c[1]).join("\n")' | sort -u \
@@ -873,6 +874,7 @@ recipe_copy_encryption() {
     version="$(( $(manifest "$vm" m.Version) + 2 ))"
     in_vm "$NODE_A" "$vm" 'date >/root/second; sync' || die "writing into VM $vm failed"
     wait_for 3600 "a full copy of version $version or later" confirmed_from "$vm" "$version"
+    wait_for 600 "the website to say who can open the copies" opened_by_owner "$vm"
     say "Encrypted copies: node B keeps them and can't read them"
     read_copies "$NODE_B" "$vm" "$secret" >/dev/null || die "node B can read copies of VM $vm"
 

@@ -92,6 +92,9 @@ export interface VmCopyProgress {
   checkedAt: string;
 }
 
+/** Holders: not encrypted, so every node that keeps the copies. */
+export type CopyReaders = "Holders" | "Orchestrator" | "OrchestratorAndOwner";
+
 export interface VmDetail {
   id: string;
   ownerId?: string | null;
@@ -123,6 +126,7 @@ export interface VmDetail {
   copyProgress?: VmCopyProgress | null;
   lastLazysyncAt?: string | null;            // when a full copy was last found
   currentManifestBlockCount?: number | null; // blocks of that copy; null = there is none
+  copyReaders?: CopyReaders | null;          // who can read that copy; null = not seen yet
 }
 
 // GET /api/vms/{id} → HostNodeSummary: only what a tenant may see about the host.

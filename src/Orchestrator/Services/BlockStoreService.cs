@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using DeCloud.Shared.Contracts;
 using DeCloud.Shared.Json;
 using DeCloud.Shared.Models;
 
@@ -109,6 +110,12 @@ public class ManifestRecord
     /// one than ConfirmedVersion, and have deleted that one.
     /// </summary>
     public bool ConfirmedByStores { get; set; }
+
+    /// <summary>Who can read the blocks, from version <see cref="ReadersSince"/> on.</summary>
+    public CopyReaders Readers { get; set; }
+
+    /// <summary>The first version of which that is true.</summary>
+    public int ReadersSince { get; set; }
 
     /// <summary>Root CID of the confirmed version (used for migration/recovery).</summary>
     public string? ConfirmedRootCid { get; set; }
@@ -251,6 +258,7 @@ public interface IBlockStoreService
         long totalBytes,
         int replicationFactor = 3,
         Dictionary<long, string>? chunkMap = null,
+        CopyReaders readers = CopyReaders.Holders,
         CancellationToken ct = default);
 
     /// <summary>Forget a VM's manifest, so that the next one registered is its first.</summary>
@@ -463,6 +471,7 @@ public class BlockStoreService : IBlockStoreService
             long totalBytes,
             int replicationFactor = 3,
             Dictionary<long, string>? chunkMap = null,
+            CopyReaders readers = CopyReaders.Holders,
             CancellationToken ct = default)
     {
         // Try to load existing from MongoDB to preserve immutable fields
@@ -488,12 +497,16 @@ public class BlockStoreService : IBlockStoreService
                 ManifestType = manifestType,
                 TotalBytes = totalBytes,
                 RegisteredAt = DateTime.UtcNow,
-                ReplicationFactor = replicationFactor
+                ReplicationFactor = replicationFactor,
+                Readers = readers,
+                ReadersSince = version
             };
         }
         else if (version > existing.Version)
         {
             // Advance to newer version — BlockSizeKb and ManifestType are immutable
+            if (existing.Readers != readers || existing.Version == 0)
+                (existing.Readers, existing.ReadersSince) = (readers, version);
             existing.RootCid = rootCid;
             existing.Version = version;
             existing.ChangedBlockCids = changedBlockCids;

@@ -265,6 +265,9 @@ public class VirtualMachine
     /// </summary>
     public DateTime? LastLazysyncAt { get; set; }
 
+    /// <summary>Who can read the copies, for display only. Null until it was seen.</summary>
+    public CopyReaders? CopyReaders { get; set; }
+
     /// <summary>
     /// How far copying the newest version of this VM's disk has come, for display only.
     /// Null while that version is fully copied, and before the first check.

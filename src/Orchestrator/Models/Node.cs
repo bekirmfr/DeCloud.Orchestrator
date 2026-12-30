@@ -197,6 +197,9 @@ public class Node
     /// <summary>The node's program can set up private connections between VMs.</summary>
     public bool CanConnectVms { get; set; }
 
+    /// <summary>The node's program can build a VM from encrypted copies.</summary>
+    public bool CanOpenCopies { get; set; }
+
     /// <summary>
     /// Roles whose system VM runs an older version than the node has received,
     /// from the last heartbeat. Only the operator updates them, while logged out.

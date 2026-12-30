@@ -606,6 +606,19 @@ The page "Size and placement" (`/vms/:id/migrate`, `VmMigrationController`) take
 
 ---
 
+### Encrypted Copies
+
+The copies of a VM's disk are encrypted on its node, so the nodes that keep them can't read them (`CopyKeyService`, `CopyKeyController`; `CopyCipher` and `CopyKeys` in the NodeAgent).
+
+- Every VM has a key of its own. It travels with every block, locked for the Orchestrator and, once the owner signed on the website, for the owner's wallet (`CopyKeyLock` in Shared, `copyKey.ts`). Nothing about it is in the database.
+- The Orchestrator's key is `CopyKeys:PrivateKey`. `install.sh` makes it once and keeps it at every update; it needs a spare copy away from the server. Without a key, copies aren't encrypted.
+- If the Orchestrator can't open a VM's copies, the VM's page asks the owner to do it with the wallet.
+- After a move, and after a failed one, what changes gets a new key that the other node never had.
+- Not protected: the node on which a VM runs can always read its disk.
+- A node says in its heartbeat that it can open copies (`CanOpenCopies`). Without that it gets no VMs with copies.
+
+---
+
 ### Solutions: Several VMs Together
 
 A solution (`/api/solutions`, `SolutionService`) is a named list of VMs of one owner, running or still to be made, with rules between them: same node, different nodes, same country, same region.

@@ -1,6 +1,7 @@
 import type { Api } from "../../api/client";
 import { AppError } from "../../api/errors";
 import { createWalletCrypto } from "../../auth/walletCrypto";
+import { giveLock } from "./copyLocks";
 
 // VM root password, wallet-secured. The password is shown once at deploy; the
 // user signs to store it encrypted (POST secure-password) and can later reveal
@@ -22,12 +23,16 @@ export async function saveEncryptedPassword(
   signMessage: (message: string) => Promise<string>,
 ): Promise<void> {
   const wc = createWalletCrypto();
-  await wc.init(signMessage);
+  let signature = "";
+  await wc.init(async (message) => (signature = await signMessage(message)));
   const envelope = await wc.encrypt(plaintext);
   await api(`/api/vms/${vmId}/secure-password`, {
     method: "POST",
     body: JSON.stringify({ encryptedPassword: envelope }),
   });
+  // The same signature also makes the lock for the copies of the owner's VMs, so the wallet isn't
+  // asked twice. The password is saved either way, and the VM's page offers it again.
+  await giveLock(api, signature).catch(() => {});
 }
 
 const NOT_SAVED = "No saved password for this VM — it was only shown once, at deploy time.";

@@ -63,7 +63,8 @@ public class UserController : ControllerBase
             user.LastLoginAt,
             user.SshKeys.Select(k => new SshKeySummary(k.Id, k.Name, k.Fingerprint, k.CreatedAt)).ToList(),
             vms.Count,
-            runningVms
+            runningVms,
+            user.CopyPublicKey != null
         );
 
         return Ok(ApiResponse<UserProfileResponse>.Ok(response));
@@ -179,7 +180,8 @@ public record UserProfileResponse(
     DateTime LastLoginAt,
     List<SshKeySummary> SshKeys,
     int TotalVms,
-    int RunningVms
+    int RunningVms,
+    bool WalletOpensCopies // see CopyKeyController
 );
 
 public record SshKeySummary(string Id, string Name, string Fingerprint, DateTime CreatedAt);
