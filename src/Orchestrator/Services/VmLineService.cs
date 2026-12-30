@@ -130,7 +130,7 @@ public sealed class VmLineService(
         {
             port = other.DirectAccess?.PortMappings.Find(m => m.VmPort == ListenPort && m.PublicPort > 0)?.PublicPort;
             if (port == null) return null;
-            if (other.NodeId != vm.NodeId && (host = await ports.PublicAddressAsync(other)) == null) return null;
+            if (DirectAccessService.NodeOfPorts(other) != vm.NodeId && (host = await ports.PublicAddressAsync(other)) == null) return null;
         }
 
         var mine = open.Count > 0 ? await dataStore.GetTemplateOfVmAsync(vm) : null;

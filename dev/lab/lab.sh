@@ -1128,6 +1128,14 @@ wait_for_lines() { # wait_for_lines <seconds> <solution id> <what>
     (wait_for "$1" "$3" lines_are "$2" up) || die "$3: $(jq -c '.health.lines[] | select(.state != "up")' "$RUN_DIR/lines.json")"
 }
 line_gets() { [ "$(in_vm "$1" "$2" "curl -s -m 10 http://$3:$4/f | wc -c")" = 5000000 ]; }
+why_no_line() { # why_no_line <node container> <calling vm id>: what each side sees
+    local node
+    in_vm "$1" "$2" 'wg show decloud; ip route; grep "# decloud" /etc/hosts' || true
+    for node in "$NODE_A" "$NODE_B"; do
+        echo "== $node"
+        docker exec "$node" sh -c 'iptables -t nat -S DECLOUD_PORT_FWD; conntrack -L -p udp 2>/dev/null | grep -v "dport=53 "' || true
+    done
+}
 nothing_left() { api GET "/api/vms/$1" | jq -e '.vm.lines == null' >/dev/null; }
 # What a program in the calling VM does: address and login come from the one file.
 LINE_SQL='of() { grep "_5432_$1=" /etc/decloud/connections.env | cut -d= -f2; }
@@ -1179,7 +1187,8 @@ recipe_lines() {
     every_caller() { # every_caller <seconds> <when>
         local i
         for i in "${!images[@]}"; do
-            wait_for "$1" "${images[i]} to get 5 MB $2" line_gets "${nodes[i]}" "${callers[i]}" "$host" 8000
+            (wait_for "$1" "${images[i]} to get 5 MB $2" line_gets "${nodes[i]}" "${callers[i]}" "$host" 8000) \
+                || { why_no_line "${nodes[i]}" "${callers[i]}"; die "${images[i]} doesn't get its data $2"; }
             if line_gets "${nodes[i]}" "${callers[i]}" "$host" 8001; then die "${images[i]} reached a port without a line"; fi
             say "Lines: ${images[i]} on ${nodes[i]##*-} gets its data $2, and only on its port"
         done

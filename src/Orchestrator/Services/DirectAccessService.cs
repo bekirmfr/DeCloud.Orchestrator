@@ -646,10 +646,13 @@ public class DirectAccessService
             host);
     }
 
+    /// <summary>The node on which the VM's ports are opened. During a move that is the old one, until the VM runs on the new one.</summary>
+    public static string? NodeOfPorts(VirtualMachine vm) => vm.MigrationSourceNodeId ?? vm.NodeId;
+
     /// <summary>The address on which the VM's ports are opened: its node's, or that of the relay of a node behind CGNAT.</summary>
     public async Task<string?> PublicAddressAsync(VirtualMachine vm)
     {
-        var node = await _dataStore.GetNodeAsync(vm.NodeId);
+        var node = await _dataStore.GetNodeAsync(NodeOfPorts(vm));
         if (node?.IsBehindCgnat == true) node = await _dataStore.GetNodeAsync(node.CgnatInfo?.AssignedRelayNodeId ?? "");
         return string.IsNullOrEmpty(node?.PublicIp) ? null : node.PublicIp;
     }
