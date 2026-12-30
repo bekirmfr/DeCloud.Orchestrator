@@ -20,7 +20,7 @@ public sealed class OlderReleaseTests
         await SimNodes.RestartOnRecordsOfNewerReleaseAsync(_stack);
 
         // The start read all VMs; a template is read from the database when it is asked for.
-        Assert.Equal(vmId, (await tenant.GetVmAsync(vmId)).GetProperty("id").GetString());
+        Assert.Equal(vmId, (await tenant.GetVmAsync(vmId)).GetProperty("vm").GetProperty("id").GetString());
         using var api = tenant.Api();
         var templates = await Tenant.ReadAsync(await api.GetAsync("/api/marketplace/templates"), "list templates");
         Assert.NotEqual(0, templates.GetProperty("data").GetArrayLength());
