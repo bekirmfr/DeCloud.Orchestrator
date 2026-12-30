@@ -75,6 +75,19 @@ public static class SimNodes
                + db.nodes.updateOne({_id: '{{nodeId}}'}, {$set: {'HardwareInventory.Network.NatType': none}, $unset: {CgnatInfo: 1} }).modifiedCount
                """, "2");
 
+    /// <summary>
+    /// Restarts the orchestrator on records as a newer release would leave them: every node, user,
+    /// VM and template has a field that this version doesn't know, also inside the size of a VM.
+    /// </summary>
+    public static Task RestartOnRecordsOfNewerReleaseAsync(Stack stack) =>
+        ChangeDatabaseAsync(stack, """
+            for (const name of ['nodes', 'users', 'vms', 'vmTemplates'])
+              db[name].updateMany({}, {$set: {OfNewerRelease: {Value: 1} } });
+            db.vms.updateMany({}, {$set: {'Spec.OfNewerRelease': 1} });
+            db.vmTemplates.updateMany({}, {$set: {'MinimumSpec.OfNewerRelease': 1} });
+            db.vms.countDocuments({'Spec.OfNewerRelease': 1}) > 0 && db.vmTemplates.countDocuments({'MinimumSpec.OfNewerRelease': 1}) > 0
+            """, "true");
+
     /// <summary>Changes the database while the orchestrator is stopped, or it would overwrite the change.</summary>
     private static async Task ChangeDatabaseAsync(Stack stack, string script, string expected)
     {

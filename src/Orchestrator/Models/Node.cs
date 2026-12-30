@@ -10,7 +10,6 @@ namespace Orchestrator.Models;
 /// <summary>
 /// Represents a compute node in the decentralized network
 /// </summary>
-[BsonIgnoreExtraElements] // stored ones may still have fields of an earlier release
 public class Node
 {
     public string Id { get; set; } = Guid.NewGuid().ToString();
@@ -429,7 +428,6 @@ public record CommandRegistration(
 /// <summary>
 /// Configuration for nodes acting as relays
 /// </summary>
-[BsonIgnoreExtraElements] // stored ones may still have fields of an earlier release
 public class RelayNodeInfo
 {
     /// <summary>
