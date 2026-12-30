@@ -199,6 +199,10 @@ public class VmsController : ControllerBase
                 "ACCOUNT_SUSPENDED", "This account is suspended, so its VMs can't be started."));
         }
 
+        // Its disk may be half new. The upgrade ends by itself, or the VM gets its old disk back.
+        if (vm.Upgrade != null)
+            return BadRequest(ApiResponse<bool>.Fail("UPGRADING", "This VM is being upgraded. Try again when that is done."));
+
         // Validate action based on current state
         var validAction = (request.Action, vm.Status) switch
         {

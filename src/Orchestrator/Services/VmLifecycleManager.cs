@@ -31,6 +31,12 @@ public interface IVmLifecycleManager
     /// This is the ONLY method that should change vm.Status.
     /// </summary>
     Task<bool> TransitionAsync(string vmId, VmStatus newStatus, TransitionContext context);
+
+    /// <summary>
+    /// Opens the public ports of the VM's template that aren't open yet, but none that its owner
+    /// left out. For a VM that got another version of its template while it runs.
+    /// </summary>
+    Task OpenTemplatePortsAsync(VirtualMachine vm);
 }
 
 /// <summary>
@@ -536,6 +542,8 @@ public class VmLifecycleManager : IVmLifecycleManager
     // ════════════════════════════════════════════════════════════════════════
     // Template Port Auto-Allocation
     // ════════════════════════════════════════════════════════════════════════
+
+    public Task OpenTemplatePortsAsync(VirtualMachine vm) => AutoAllocateTemplatePortsAsync(vm);
 
     private async Task AutoAllocateTemplatePortsAsync(VirtualMachine vm)
     {

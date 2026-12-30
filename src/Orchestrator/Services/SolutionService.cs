@@ -23,7 +23,7 @@ public sealed class SolutionRefusedException(string code, string message) : Exce
 /// </summary>
 public sealed class SolutionService(
     DataStore dataStore, IVmService vms, VmMover mover, VmRebuilder rebuilder, IVmSchedulingService scheduling,
-    IConstraintEvaluator constraints, CreditLimit creditLimit, ILogger<SolutionService> logger)
+    IConstraintEvaluator constraints, CreditLimit creditLimit, VmUpgradeService upgrades, ILogger<SolutionService> logger)
 {
     private const int MostSolutions = 100;
     private const int MostParts = 50;
@@ -432,7 +432,7 @@ public sealed class SolutionService(
                 VmStatus.Stopped => "This VM is stopped.",
                 _ => node == null ? null : mover.WhichRuleFails(vm.Spec.Constraints, node),
             };
-            parts.Add(new PartHealth(part.Name, vm.Id, vm.Name, vm.Status, node?.Name, problem));
+            parts.Add(new PartHealth(part.Name, vm.Id, vm.Name, vm.Status, node?.Name, problem, upgrades.NewerFor(vm)));
         }
 
         var broken = solution.Rules
@@ -534,8 +534,9 @@ public sealed record SolutionApplied(Solution Solution, List<PartResult> Results
 public sealed record PartResult(string Name, PartAction Action, string? VmId, string? Password, string? Problem);
 
 /// <param name="Status">Null if the VM is still to be made.</param>
+/// <param name="NewerVersion">Of its template, that it can be upgraded to.</param>
 public sealed record PartHealth(
-    string Name, string? VmId, string? VmName, VmStatus? Status, string? NodeName, string? Problem);
+    string Name, string? VmId, string? VmName, VmStatus? Status, string? NodeName, string? Problem, string? NewerVersion = null);
 
 [JsonConverter(typeof(LineStateConverter))]
 public enum LineState

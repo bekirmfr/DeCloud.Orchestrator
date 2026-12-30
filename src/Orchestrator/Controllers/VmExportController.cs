@@ -108,6 +108,7 @@ public class VmExportController(
         {
             if (vm.ComplianceHold) return Refuse(403, "VM_HELD", "This VM is administratively held.");
             if (vm.Move != null) return Refuse(409, "MIGRATING", "The VM is being migrated. Export it when it has arrived.");
+            if (vm.Upgrade != null) return Refuse(409, "UPGRADING", "The VM is being upgraded. Export it when that is done.");
         }
         if (await NodeAsync(vm) is not { } node)
             return Refuse(503, "NODE_UNREACHABLE", "The VM's node can't be reached right now.");

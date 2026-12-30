@@ -247,6 +247,7 @@ public class MarketplaceController : ControllerBase
                 ContainerImage = request.ContainerImage,
                 RoleCloudInit = request.RoleCloudInit ?? request.CloudInitTemplate,
                 DefaultEnvironmentVariables = request.DefaultEnvironmentVariables ?? new(),
+                UpgradeScript = request.UpgradeScript,
                 ExposedPorts = request.ExposedPorts ?? new(),
                 DefaultAccessUrl = request.DefaultAccessUrl,
                 DefaultUsername = request.DefaultUsername,
@@ -1439,6 +1440,8 @@ public class CreateTemplateRequest
     /// </summary>
     public string? RoleCloudInit { get; set; }
     public Dictionary<string, string>? DefaultEnvironmentVariables { get; set; }
+    /// <summary>See <see cref="VmTemplate.UpgradeScript"/>.</summary>
+    public string? UpgradeScript { get; set; }
     public List<TemplatePort>? ExposedPorts { get; set; }
     public string? DefaultAccessUrl { get; set; }
     public string? DefaultUsername { get; set; }

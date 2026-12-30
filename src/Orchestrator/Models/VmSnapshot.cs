@@ -76,6 +76,9 @@ public class VmSnapshot
     /// <summary>Until when it is charged for, or was free of charge.</summary>
     public DateTime? ChargedUntil { get; set; }
 
+    /// <summary>When it is deleted by itself. Null: its owner decides.</summary>
+    public DateTime? DeleteAt { get; set; }
+
     /// <summary>Since when its owner has no credit for it.</summary>
     public DateTime? UnpaidSince { get; set; }
 

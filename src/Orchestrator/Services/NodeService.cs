@@ -1301,6 +1301,7 @@ public class NodeService : INodeService
         node.SystemVmUpdatesWaiting = heartbeat.SystemVmUpdatesWaiting ?? [];
         node.CanChangeVmSize = heartbeat.CanChangeVmSize;
         node.CanConnectVms = heartbeat.CanConnectVms;
+        node.CanUpgradeVms = heartbeat.CanUpgradeVms;
         node.CanOpenCopies = heartbeat.CanOpenCopies;
 
         // The agent's HTTPS port and certificate. The heartbeat is signed in with
@@ -1663,7 +1664,8 @@ public class NodeService : INodeService
         heldVmIds.Count > 0 ? heldVmIds : null,
         _agentKeys.For(node),
         movingVmIds,
-        _lines.ForNode(vmsHere));
+        _lines.ForNode(vmsHere),
+        vmsHere.Where(v => v.Upgrade is { IsOnNode: true }).ToDictionary(v => v.Id, v => v.Upgrade!.Id));
     }
 
     /// <summary>
@@ -3003,6 +3005,13 @@ public class NodeService : INodeService
                 }
 
                 if (reported.Lines is { } lines && await _lines.NoteAsync(vm, lines)) await _dataStore.SaveVmAsync(vm);
+
+                if (vm.Upgrade is { IsOnNode: true } upgrade && reported.Upgrade is { } said && said.Id == upgrade.Id && said != upgrade.Report)
+                {
+                    if (said.Version != upgrade.Report?.Version) upgrade.LastProgressAt = DateTime.UtcNow;
+                    upgrade.Report = said;
+                    await _dataStore.SaveVmAsync(vm);
+                }
 
                 if (vm.Move is { } move && move.LastVersion != reported.StoppedVersion)
                 {
