@@ -157,7 +157,10 @@ public class VmsController : ControllerBase
             hostNode = await _dataStore.GetNodeAsync(vm.NodeId);
         }
 
-        return Ok(ApiResponse<VmDetailResponse>.Ok(new VmDetailResponse(vm, hostNode is null ? null : HostNodeSummary.From(hostNode))));
+        return Ok(ApiResponse<VmDetailResponse>.Ok(new VmDetailResponse(
+            vm,
+            hostNode is null ? null : HostNodeSummary.From(hostNode),
+            vm.Spec.ReplicationFactor > 0 ? await _dataStore.GetCopyVersionsAsync(vmId) : null)));
     }
 
     /// <summary>

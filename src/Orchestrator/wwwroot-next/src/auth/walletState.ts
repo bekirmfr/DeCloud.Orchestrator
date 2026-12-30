@@ -7,6 +7,7 @@ import { EthersAdapter } from "@reown/appkit-adapter-ethers";
 import { polygonAmoy, polygon, mainnet, arbitrum, type AppKitNetwork } from "@reown/appkit/networks";
 import { BrowserProvider, type Signer } from "ethers";
 import type { WalletState } from "./types";
+import { classifyWalletError } from "../api/errors";
 
 const PROJECT_ID =
     (import.meta.env.VITE_WALLETCONNECT_PROJECT_ID as string) || "708cede4d366aa77aead71dbc67d8ae5";
@@ -103,8 +104,12 @@ export function createWalletAdapter(siweConfig: unknown, network: AppKitNetwork)
         },
 
         async signMessage(message) {
-            const s = await ensureSigner();
-            return s.signMessage(message);
+            try {
+                const s = await ensureSigner();
+                return await s.signMessage(message);
+            } catch (e) {
+                throw classifyWalletError(e);
+            }
         },
 
         getSigner: ensureSigner,

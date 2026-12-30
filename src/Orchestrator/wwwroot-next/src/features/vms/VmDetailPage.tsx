@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useParams, Link, useNavigate, Outlet } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import { revealPassword } from "./walletPassword";
-import { useVm, useVmAction, useDeleteVm, useVmMetrics, type VmDetail, type VmMetrics } from "./useVms";
+import { useVm, useVmAction, useDeleteVm, useVmMetrics, type CopyVersions, type VmDetail, type VmMetrics } from "./useVms";
 import { allowedActions, normalizeStatus, unpaidStopTime, wasStoppedUnpaid, type BadgeTone, type VmAction } from "./vmStatus";
 import { copySummary } from "./vmCopies";
 import { CopyReadersNote, OpenCopies } from "./CopyLockCard";
@@ -104,7 +104,7 @@ function MetricsPanel({ metrics }: { metrics: VmMetrics }) {
   );
 }
 
-function CopiesCard({ vm }: { vm: VmDetail }) {
+function CopiesCard({ vm, versions }: { vm: VmDetail; versions?: CopyVersions | null }) {
   const copies = copySummary(vm);
   if (!copies) {
     return (
@@ -118,7 +118,18 @@ function CopiesCard({ vm }: { vm: VmDetail }) {
   return (
     <Card title="Copies">
       <Row k="Copies to keep" v={vm.spec.replicationFactor} />
-      <Row k="Last full copy" v={fullCopyAt ? new Date(fullCopyAt).toLocaleString() : "not yet"} />
+      {versions && (
+        <>
+          <Row k="Newest version" v={`${versions.newest} (${new Date(versions.newestSince).toLocaleString()})`} />
+          <Row k="Version in the copies" v={versions.complete || "none complete yet"} />
+        </>
+      )}
+      <Row k="Last found complete" v={fullCopyAt ? new Date(fullCopyAt).toLocaleString() : "not yet"} />
+      {!copying && versions && versions.newest > versions.complete && (
+        <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
+          Version {versions.newest} is being copied. If that takes long, its progress shows here after about 15 minutes.
+        </p>
+      )}
       {copying && (
         <>
           <Row k={fullCopyAt ? "Copying changes" : "Copying"} v={`${copying.copied.toLocaleString()} of ${copying.total.toLocaleString()} blocks`} />
@@ -302,7 +313,7 @@ export function VmDetailPage() {
           <ConnectionsCard vm={vm} solutions={solutions ?? []} />
         </Card>
 
-        <CopiesCard vm={vm} />
+        <CopiesCard vm={vm} versions={data.copies} />
 
         <CheckCard vm={vm} />
 

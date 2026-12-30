@@ -820,6 +820,25 @@ public class DataStore
         }
     }
 
+    /// <summary>Only the version numbers, because a manifest names every block of a disk.</summary>
+    public async Task<CopyVersions?> GetCopyVersionsAsync(string vmId)
+    {
+        if (!_useMongoDB) return null;
+
+        try
+        {
+            return await ManifestsCollection!
+                .Find(m => m.VmId == vmId && m.Version > 0)
+                .Project(m => new CopyVersions(m.Version, m.RegisteredAt, m.ConfirmedVersion))
+                .FirstOrDefaultAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to get the copy versions of VM {VmId}", vmId);
+            return null;
+        }
+    }
+
     /// <summary>
     /// Upsert a manifest record (insert or replace by VmId).
     /// </summary>

@@ -87,7 +87,7 @@ cmd_up() {
     wait_for 180 "node registration" nodes_registered
 
     say "Evaluating the nodes (what 'decloud evaluate' does)"
-    # Inside each node container, from 127.0.0.1, as the CLI does on a real node:
+    # Inside each node container, through the agent's socket, as the CLI does on a real node:
     # the agent serves evaluate to its own machine only.
     for node in node-1 node-2; do
         compose exec -T "$node" dotnet DeCloud.NodeAgent.SimHost.dll \

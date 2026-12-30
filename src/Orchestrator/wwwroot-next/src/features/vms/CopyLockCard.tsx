@@ -23,7 +23,7 @@ export function CopyReadersNote({ readers }: { readers?: CopyReaders | null }) {
           <button type="button" className="btn-ghost" disabled={give.isPending} onClick={() => give.mutate()}>
             {give.isPending ? "Sign in wallet…" : "Let my wallet open them too"}
           </button>
-          <p style={small}>Then you can bring your VMs back even if DeCloud lost its key. Their disks are copied again once.</p>
+          <p style={small}>Then you hold your own key to them and don't depend on ours. Your VMs' disks are copied again once.</p>
         </>
       )}
       {give.error && <p role="alert" style={{ color: "var(--danger)", fontSize: "var(--text-sm)" }}>{give.error.message}</p>}
