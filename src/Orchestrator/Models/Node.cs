@@ -458,8 +458,8 @@ public class RelayNodeInfo
     public string TunnelIp { get; set; } = string.Empty;
 
     /// <summary>
-    /// Unique subnet number for this relay (1-254)
-    /// Used for WireGuard network isolation: 10.20.{RelaySubnet}.0/24
+    /// Unique subnet number for this relay, even, 2 to 254: 10.20.{RelaySubnet}.0/23
+    /// (RelaySubnetLayout in DeCloud.Shared)
     /// </summary>
     public int RelaySubnet { get; set; } = 0;
 

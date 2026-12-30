@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using DeCloud.Shared.Models;
 using Orchestrator.Models;
 using Orchestrator.Persistence;
 
@@ -173,9 +174,12 @@ public class WireGuardManager : IWireGuardManager
         {
             // Use relay-specific subnet for allowed-ips
             var relaySubnet = relayNode.RelayInfo.RelaySubnet;
-            var allowedIps = relaySubnet > 0
-                ? $"10.20.{relaySubnet}.0/24"  // Relay-specific subnet
-                : "10.20.0.0/16";               // Fallback for old relays
+            if (!RelaySubnetLayout.IsSubnet(relaySubnet))
+            {
+                _logger.LogError("Cannot add relay {RelayId}: {Subnet} is no relay subnet", relayNode.Id, relaySubnet);
+                return false;
+            }
+            var allowedIps = RelaySubnetLayout.Cidr(relaySubnet);
 
             _logger.LogInformation(
                 "Adding relay {RelayId} as WireGuard peer " +
@@ -214,8 +218,8 @@ public class WireGuardManager : IWireGuardManager
             await ExecuteCommandAsync("wg-quick", $"save {INTERFACE_NAME}", ct);
 
             _logger.LogInformation(
-                "✓ Added relay {RelayId} as WireGuard peer (subnet 10.20.{Subnet}.0/24)",
-                relayNode.Id, relaySubnet);
+                "✓ Added relay {RelayId} as WireGuard peer ({AllowedIps})",
+                relayNode.Id, allowedIps);
             return true;
         }
         catch (Exception ex)
@@ -287,12 +291,14 @@ public class WireGuardManager : IWireGuardManager
         {
             var (exitCode, output, _) = await ExecuteCommandAsync(
                 "wg",
-                $"show {INTERFACE_NAME} peers",
+                $"show {INTERFACE_NAME} allowed-ips",
                 ct);
 
             if (exitCode == 0)
             {
-                return output.Contains(relayNode.RelayInfo.WireGuardPublicKey);
+                // With all its addresses: a peer from before may have fewer.
+                return output.Split('\n').Any(line => line.Trim() ==
+                    $"{relayNode.RelayInfo.WireGuardPublicKey}\t{RelaySubnetLayout.Cidr(relayNode.RelayInfo.RelaySubnet)}");
             }
 
             return false;
@@ -599,7 +605,7 @@ public class WireGuardManager : IWireGuardManager
             {
                 public_key = peerRelay.RelayInfo!.WireGuardPublicKey,
                 endpoint = peerRelay.RelayInfo.WireGuardEndpoint,
-                allowed_ips = $"10.20.{peerRelay.RelayInfo.RelaySubnet}.0/24",
+                allowed_ips = RelaySubnetLayout.Cidr(peerRelay.RelayInfo.RelaySubnet),
                 relay_id = peerRelay.Id
             };
 

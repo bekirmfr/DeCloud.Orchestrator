@@ -50,7 +50,7 @@ public sealed class WgPublicKeyResolver : IVariableResolver
 
     /// <summary>
     /// Mirrors the deserialization conventions used by RelayController.cs and
-    /// NodeService.GenerateAndAttachObligationStates so behaviour is consistent
+    /// NodeService.GenerateAndAttachObligationStatesAsync so behaviour is consistent
     /// with how StateJson is read elsewhere in the orchestrator.
     /// </summary>
     private static readonly JsonSerializerOptions DeserializerOptions = DeCloud.Shared.Json.JsonOptions.Wire;

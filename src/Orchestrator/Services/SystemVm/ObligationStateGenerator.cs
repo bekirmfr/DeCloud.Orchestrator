@@ -2,6 +2,7 @@ using DeCloud.Shared.Json;
 using DeCloud.Shared.Models;
 using NSec.Cryptography;
 using Orchestrator.Models;
+using Orchestrator.Persistence;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -27,26 +28,30 @@ namespace Orchestrator.Services.SystemVm;
 ///                  public key, base58btc-encoded (libp2p standard).
 /// Auth tokens:     32 cryptographically random bytes, base64url-encoded.
 ///
-/// IP ALLOCATION (Phase 3 — deterministic stubs)
-/// ─────────────────────────────────────────────
-/// Relay and DHT tunnel IPs use lightweight deterministic allocation
-/// based on a hash of the node ID. Full pool allocation with
-/// collision avoidance is wired in Phase C (system template conversion).
+/// ADDRESSES
+/// ─────────
+/// Each relay gets a subnet that no other relay has (RelaySubnetLayout).
+/// The DHT and BlockStore tunnel IPs here are a hash of the node ID and
+/// used by nobody: those VMs get their address from the node's.
 /// </summary>
 public class ObligationStateGenerator
 {
     private readonly ILogger<ObligationStateGenerator> _logger;
 
     // ── Subnet reservations ───────────────────────────────────────
-    // Relay mesh:      10.20.0.0/16  — relay gets .0.1, CGNAT nodes get /24 slices
     // DHT mesh:        10.30.0.0/16  — each DHT node gets a /32 in this space
     // BlockStore mesh: 10.40.0.0/16  — each BlockStore node gets a /32
-    private const string RelayTunnelBase    = "10.20.0";
     private const string DhtTunnelBase      = "10.30.0";
     private const string BlockStoreTunnelBase = "10.40.0";
 
-    public ObligationStateGenerator(ILogger<ObligationStateGenerator> logger)
+    private readonly DataStore _dataStore;
+    private readonly SemaphoreSlim _subnets = new(1, 1);
+    /// <summary>Subnets given out since the start, and to which node: the caller has yet to save them.</summary>
+    private readonly Dictionary<int, string> _given = [];
+
+    public ObligationStateGenerator(DataStore dataStore, ILogger<ObligationStateGenerator> logger)
     {
+        _dataStore = dataStore;
         _logger = logger;
     }
 
@@ -58,14 +63,14 @@ public class ObligationStateGenerator
     /// Generate fresh identity state for <paramref name="role"/> on <paramref name="node"/>.
     /// Every call produces a new key pair — call only when StateVersion == 0.
     /// </summary>
-    public ObligationStateBase GenerateState(SystemVmRole role, Node node)
+    public async Task<ObligationStateBase> GenerateStateAsync(SystemVmRole role, Node node)
     {
         _logger.LogInformation(
             "Generating obligation state for role {Role} on node {NodeId}", role, node.Id);
 
         return role switch
         {
-            SystemVmRole.Relay      => GenerateRelayState(node),
+            SystemVmRole.Relay      => GenerateRelayState(await TakeRelaySubnetAsync(node)),
             SystemVmRole.Dht        => GenerateDhtState(node),
             SystemVmRole.BlockStore => GenerateBlockStoreState(node),
             _ => throw new ArgumentException($"No state generator for role: {role}", nameof(role))
@@ -76,29 +81,16 @@ public class ObligationStateGenerator
     // Per-role generators
     // ----------------------------------------------------------------
 
-    private RelayObligationState GenerateRelayState(Node node)
+    private static RelayObligationState GenerateRelayState(int subnet)
     {
         var (wgPriv, wgPub) = GenerateWireGuardKeyPair();
-
-        // Use the actual allocated subnet from RelayInfo if already set by RelayNodeService.
-        // AllocateRelaySubnet is a deterministic stub that may not match the real allocation.
-        var relaySubnet = node.RelayInfo?.RelaySubnet > 0
-            ? $"10.20.{node.RelayInfo.RelaySubnet}.0/24"
-            : AllocateRelaySubnet(node);
-
-        // Extract octet from the subnet we just resolved — not from RelayInfo
-        // which is null on first registration.
-        var subnetParts = relaySubnet.Split('.');
-        var subnetOctet = subnetParts.Length >= 3
-            ? subnetParts[2].Split('/')[0]
-            : "0";
 
         return new RelayObligationState
         {
             WireGuardPrivateKey = wgPriv,
             WireGuardPublicKey = wgPub,
-            TunnelIp = $"10.20.{subnetOctet}.254",
-            RelaySubnet = relaySubnet,
+            TunnelIp = $"10.20.{subnet}.254",
+            RelaySubnet = RelaySubnetLayout.Cidr(subnet),
             AuthToken = GenerateAuthToken(),
             Version             = 1,
             UpdatedAt           = DateTime.UtcNow,
@@ -286,29 +278,44 @@ public class ObligationStateGenerator
     // ----------------------------------------------------------------
 
     /// <summary>
-    /// Allocate a tunnel IP for a relay node.
-    /// Phase 3: deterministic from node ID hash to avoid collisions during testing.
-    /// Phase C: replace with pool-backed allocation from RelayNodeService.
+    /// A subnet that no other relay has. Two relays with the same one would get each other's
+    /// traffic, so without a free one there is no relay.
     /// </summary>
-    private static string AllocateRelayTunnelIp(Node node)
+    private async Task<int> TakeRelaySubnetAsync(Node node)
     {
-        // Use bytes 0-1 of the node ID hash to pick a /24 host address.
-        // Relay always gets .1 in its own subnet (it's the gateway).
-        var slot = NodeIdToSlot(node.Id, max: 254);
-        return $"{RelayTunnelBase}.{slot}";
+        await _subnets.WaitAsync();
+        try
+        {
+            var taken = (await _dataStore.GetAllNodesAsync())
+                .Where(n => n.Id != node.Id)
+                .Select(SubnetOf)
+                .Concat(_given.Where(g => g.Value != node.Id).Select(g => g.Key))
+                .ToHashSet();
+
+            var subnet = SubnetOf(node) is var own && RelaySubnetLayout.IsSubnet(own) && !taken.Contains(own)
+                ? own
+                : RelaySubnetLayout.Subnets.FirstOrDefault(s => !taken.Contains(s));
+            if (subnet == 0)
+                throw new InvalidOperationException("No relay subnet is free");
+
+            _given[subnet] = node.Id;
+            return subnet;
+        }
+        finally
+        {
+            _subnets.Release();
+        }
     }
 
-    /// <summary>
-    /// Allocate the CGNAT relay subnet — the /24 block from which CGNAT clients
-    /// on this relay get their addresses.
-    /// Phase 3 stub — Phase C: allocate non-overlapping /24 blocks from a pool.
-    /// </summary>
-    private static string AllocateRelaySubnet(Node node)
+    /// <summary>The subnet of a node's relay, or 0. The relay has it from its state; RelayInfo follows later.</summary>
+    private static int SubnetOf(Node node)
     {
-        var slot = NodeIdToSlot(node.Id, max: 254);
-        // Relay mesh: 10.20.0.0/16. Each relay owns one /24 block.
-        // e.g. slot=5 → relay tunnel 10.20.0.5, CGNAT subnet 10.20.5.0/24
-        return $"10.20.{slot}.0/24";
+        var json = node.SystemVmObligations.FirstOrDefault(o => o.Role == SystemVmRole.Relay)?.StateJson;
+        if (string.IsNullOrEmpty(json))
+            return node.RelayInfo?.RelaySubnet ?? 0;
+
+        var subnet = JsonSerializer.Deserialize<RelayObligationState>(json, JsonOptions.Wire)?.RelaySubnet;
+        return subnet?.Split('.') is { Length: 4 } parts && int.TryParse(parts[2], out var number) ? number : 0;
     }
 
     /// <summary>

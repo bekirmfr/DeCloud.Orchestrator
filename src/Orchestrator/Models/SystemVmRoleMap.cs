@@ -11,7 +11,7 @@ namespace Orchestrator.Models;
 /// ───────────────
 /// The codebase had the same three-way switch repeated in at least five places:
 ///
-///   • <c>NodeService.GenerateAndAttachObligationStates</c>
+///   • <c>NodeService.GenerateAndAttachObligationStatesAsync</c>
 ///   • <c>NodeService.DetectStaleObligationStates</c>
 ///   • <c>NodeService.GenerateSystemTemplatePayloads</c>
 ///   • <c>NodeService.DetectStaleSystemTemplates</c>

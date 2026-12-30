@@ -92,6 +92,16 @@ public sealed class SnapshotTests(Stack stack)
 
         await Tenant.ReadAsync(await api.DeleteAsync($"{snapshots}/{second}"), "delete the second snapshot");
         await owner.DeleteVmAsync(newId);
+
+        // The node that kept it is paid on the chain, under replication (Parts[5]).
+        await stack.EventuallySettled("the snapshots' charges to be settled", TimeSpan.FromMinutes(2), async () =>
+            (charges = (await owner.GetUsageAsync(vmId)).Where(u => u.GetProperty("kind").GetString() == "Snapshot").ToList())
+                .All(u => u.GetProperty("settled").GetBoolean()));
+        Assert.True(charges.Count >= 2, "the second snapshot was never charged for");
+        var keeper = await owner.GetNodeWalletAsync(await owner.GetOtherNodeAsync(vm.GetProperty("nodeId").GetString()!));
+        var paid = (await stack.GetAdditionsAsync()).Where(a => a.Payee.Equals(keeper, StringComparison.OrdinalIgnoreCase)).ToList();
+        Assert.All(charges, c => Assert.Contains(paid, a =>
+            a.TxHash == c.GetProperty("settlementTxHash").GetString() && a.Parts[5] > 0m));
     }
 
     [Fact]
