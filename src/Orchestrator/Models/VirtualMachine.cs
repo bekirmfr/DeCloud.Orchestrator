@@ -48,6 +48,9 @@ public class VirtualMachine
     /// <summary>Set while the VM is being moved to another node on purpose.</summary>
     public VmMove? Move { get; set; }
 
+    /// <summary>Set while the VM has private connections to others, or had some until just now.</summary>
+    public VmLineEnd? Lines { get; set; }
+
     // Specification
     public VmSpec Spec { get; set; } = new();
 
@@ -198,6 +201,9 @@ public class VirtualMachine
     /// 0 for VMs from before versions were kept, and for an author's own draft.
     /// </summary>
     public int TemplateVersionNumber { get; set; }
+
+    /// <summary>Which ports open to the internet by themselves. Null: all public ones of its template, and its web address.</summary>
+    public List<int>? PublicPorts { get; set; }
 
     // =========================================================================
     // Service Readiness Tracking (per-service status via qemu-guest-agent)
@@ -755,6 +761,20 @@ public enum LazysyncStatus
 }
 
 // DTOs for API
+/// <summary>The end of a VM's private connections: see <see cref="Services.VmLineService"/>.</summary>
+/// <param name="Address">The VM's own private address. It keeps it wherever it runs.</param>
+public sealed record VmLineEnd(string Address)
+{
+    /// <summary>Of the key that the VM made for itself. Null until its node has reported it.</summary>
+    public string? PublicKey { get; init; }
+
+    /// <summary>The public keys of the VMs that it calls and that answer.</summary>
+    public List<string> Up { get; init; } = [];
+
+    /// <summary>Why the VM could not be set up.</summary>
+    public string? Problem { get; init; }
+}
+
 public record CreateVmRequest(
     string Name,
     VmSpec Spec,
@@ -767,7 +787,10 @@ public record CreateVmRequest(
     // Phase 2: Custom cloud-init support (optional, overrides template)
     string? CustomCloudInit = null,
     // The number of a published version of the template. Null for the newest.
-    int? TemplateVersion = null
+    int? TemplateVersion = null,
+    // Which ports open to the internet by themselves (the template's public ones, the web address).
+    // Null: all of them.
+    List<int>? PublicPorts = null
 );
 
 public record CreateVmResponse(

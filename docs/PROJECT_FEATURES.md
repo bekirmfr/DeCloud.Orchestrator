@@ -615,8 +615,9 @@ A solution (`/api/solutions`, `SolutionService`) is a named list of VMs of one o
 - A template in a solution is pinned to the version it was added with.
 - Deleting a solution leaves its VMs alone.
 - `POST /api/solutions/{id}/apply` does what the dry run showed, or nothing. It creates, changes and moves VMs; the passwords of new ones are in the answer and nowhere else. Applying again does only what is left.
+- Private connections: one VM may reach one port of another, encrypted from VM to VM (WireGuard), wherever the two run. Nothing else gets through, and the port needn't be open to the internet. Where the template of the called VM knows how (PostgreSQL does), every calling VM gets a login of its own; address and login are in `/etc/decloud/connections.env`. A connection that isn't up is a defect with the reason.
 - VMs of a lost node are rebuilt so that the rules hold, or wait and say why. A move by hand that breaks a rule is allowed, with a warning.
-- Pages: "On the same node as" on the Deploy page makes a solution of the two VMs; `/solutions` lists them; a VM's page names its solutions. There is no page yet to design a bigger one.
+- Pages: "On the same node as" on the Deploy page makes a solution of the two VMs, and so does "Connect to another VM" on a VM's page; `/solutions` lists them; a VM's page names its solutions. There is no page yet to design a bigger one.
 
 How VMs are placed together: `docs/SCHEDULING.md`, Path E.
 

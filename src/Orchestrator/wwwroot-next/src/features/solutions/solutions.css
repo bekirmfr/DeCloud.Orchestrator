@@ -15,3 +15,5 @@
 .solution-plan { font-size: var(--text-sm); margin: var(--space-3) 0; overflow-wrap: anywhere; }
 .solution-plan ul { padding-left: 1.2em; margin: 0; }
 .solution-plan li { padding: 2px 0; }
+.solution-port { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.solution-connect { display: grid; gap: 12px; }

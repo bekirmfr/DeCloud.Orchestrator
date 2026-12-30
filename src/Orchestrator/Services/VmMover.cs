@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using DeCloud.Shared.Enums;
 using DeCloud.Shared.Models;
 using Microsoft.Extensions.Options;
@@ -698,7 +699,12 @@ public sealed class VmMover : BackgroundService
             await _dataStore.ClearMetChangesAsync(vm);
         }
         else if (vm.Status is VmStatus.Error or VmStatus.Stopped)
-            await EndAsync(vm, "The VM didn't start with its new size. It gets the old one back and starts again.", VmMessageLevel.Error);
+        {
+            // "Start failed: NO_ROOM_FOR_SIZE: Not enough free memory on this node: ..."
+            var why = vm.Status == VmStatus.Error && vm.StatusMessage is { Length: > 0 } said
+                ? $" ({Regex.Replace(said, "^Start failed: ([A-Z_]+: )?", "").Trim().TrimEnd('.')})" : "";
+            await EndAsync(vm, $"The VM didn't start with its new size{why}. It gets the old one back and starts again.", VmMessageLevel.Error);
+        }
         else if (DateTime.UtcNow - move.LastProgressAt > _options.BuildPatience)
             await EndAsync(vm, "The node didn't report the new size in time, so the VM counts with its old one.", VmMessageLevel.Error);
     }

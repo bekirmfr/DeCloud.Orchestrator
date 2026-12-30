@@ -230,6 +230,23 @@ the VM's solutions still hold. A move by hand may break them: the page warns (`B
 
 Health (`SolutionService.HealthAsync`) is worked out from the VMs each time, never stored.
 
+**Private connections** (`Solution.Lines`): one VM may reach one port of another. They are WireGuard
+between the two VMs themselves, over UDP port 51871 inside the VM that is called. That port is opened
+like any customer's port, so by way of the relay where a node needs one. Nodes, relay and Orchestrator
+carry the packets and can't read them.
+
+- `Apply` writes the lines down by VM ids (`Solution.LinesInForce`). `VmLineService` works out from
+  them, and from where the VMs are now, what every VM must be set up with. A node gets that for its
+  VMs with **every** heartbeat answer (`VmLines`), so a move, a rebuild or a restart needs no step of its own.
+- The node sets the VM up from inside (guest agent; `VmLineKeeper`, `VmLineSetup` in the NodeAgent)
+  and reports the VM's public key, the lines that are up, and why something failed. The secret key is
+  made in the VM and never leaves it.
+- A template port with a `LineLogin` gives every connected VM a user of its own. Both VMs work the password
+  out from their WireGuard keys, so nobody sends or stores it. The calling VM finds address and login in
+  `/etc/decloud/connections.env`.
+- Containers and nodes whose program is too old are refused in the dry run (`CanConnectVms`).
+- A new VM in a solution opens no port and no web address by itself, except those named in `NewVm.PublicPorts`.
+
 ### Marketplace browse — NOT scheduling
 
 ```
@@ -1183,6 +1200,7 @@ deploy.
 | `src/Orchestrator/Services/VmScheduling/JointPlacement.cs` | Path E: finds a node for each of several VMs so that their rules hold |
 | `src/Orchestrator/Services/SolutionService.cs` | Path E: the design, its dry run, applying it, and its health |
 | `src/Orchestrator/Services/VmPartners.cs` | Path E: what a VM's solutions ask of its next node |
+| `src/Orchestrator/Services/VmLineService.cs` | Path E: the private connections, what every VM is to be set up with |
 | `src/Orchestrator/Models/Solution.cs` | Path E: `Solution`, `SolutionPart`, `SolutionRule` |
 | `src/Orchestrator/Controllers/MarketplaceController.cs` | `POST /api/marketplace/templates/{id}/deploy` — Path D entry |
 | `src/Orchestrator/Models/SchedulingConfig.cs` | Config schema |

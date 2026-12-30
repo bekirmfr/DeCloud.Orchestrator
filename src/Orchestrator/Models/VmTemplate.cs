@@ -485,6 +485,32 @@ public class TemplatePort
     ///   both              → TcpPort connect check
     /// </summary>
     public ServiceCheck? ReadinessCheck { get; set; }
+
+    /// <summary>
+    /// How another VM that is connected to this port gets a login of its own. Null: it only gets
+    /// the way to the port. Its scripts run as root, so only our own templates have them: the
+    /// API neither takes nor shows them.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public LineLogin? LineLogin { get; set; }
+}
+
+/// <summary>
+/// Shell scripts that run as root in the VM of this template. They get the user name in LINE_USER.
+/// </summary>
+public class LineLogin
+{
+    /// <summary>
+    /// Makes the user, with the password in LINE_PASSWORD, or sets the password if the user is
+    /// there. Can run again and again. A failure is tried again: the service may still be starting.
+    /// </summary>
+    public string Create { get; set; } = string.Empty;
+
+    /// <summary>Shuts the login. Must not delete what was stored through it.</summary>
+    public string Remove { get; set; } = string.Empty;
+
+    /// <summary>More that a program has to know, such as DATABASE. Letters, digits and _ only.</summary>
+    public Dictionary<string, string>? Values { get; set; }
 }
 
 /// <summary>

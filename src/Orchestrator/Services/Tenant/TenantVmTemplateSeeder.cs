@@ -372,7 +372,6 @@ public sealed partial class TenantVmTemplateSeeder
             CreateStableDiffusionTemplate(),
             CreateStableDiffusionCpuTemplate(),
             CreateFluxTemplate(),
-            CreatePostgreSqlTemplate(),
             CreateCodeServerTemplate(),
             CreatePrivateBrowserTemplate(),
             CreateShadowsocksProxyTemplate(),
@@ -810,179 +809,6 @@ final_message: |
             DefaultAccessUrl = "https://${DECLOUD_DOMAIN}:7860",
 
             EstimatedCostPerHour = 0.75m,
-
-            Status = TemplateStatus.Published,
-            Visibility = TemplateVisibility.Public,
-            IsFeatured = true,
-            IsVerified = true,
-            IsCommunity = false,
-            PricingModel = TemplatePricingModel.Free,
-            TemplatePrice = 0,
-            AverageRating = 0,
-            TotalReviews = 0,
-            RatingDistribution = new int[5],
-
-            CreatedAt = DateTime.UtcNow,
-            UpdatedAt = DateTime.UtcNow
-        };
-    }
-
-    private VmTemplate CreatePostgreSqlTemplate()
-    {
-        return new VmTemplate
-        {
-            Name = "PostgreSQL Database",
-            Slug = "postgresql",
-            Version = "1.0.0",
-            Category = "databases",
-            Description = "Production-ready PostgreSQL database server with optimized configuration and automatic backups.",
-            LongDescription = @"## Features
-- PostgreSQL 15 (latest stable)
-- Optimized for production workloads
-- Automatic daily backups
-- Remote access enabled
-- PgAdmin-compatible
-- SSL/TLS encryption
-
-## Getting Started
-1. Wait for setup to complete (~2 minutes)
-2. Connect using:
-   - Host: `${DECLOUD_DOMAIN}`
-   - Port: `5432`
-   - Database: `decloud`
-   - User: `postgres`
-   - Password: `${DECLOUD_PASSWORD}`
-
-## Connection String
-```
-postgresql://postgres:${DECLOUD_PASSWORD}@${DECLOUD_DOMAIN}:5432/decloud
-```",
-
-            AuthorId = "platform",
-            AuthorName = "DeCloud",
-            SourceUrl = "https://www.postgresql.org/",
-
-            MinimumSpec = new VmSpec
-            {
-                VirtualCpuCores = 2,
-                MemoryBytes = 2L * 1024 * 1024 * 1024,  // 2 GB
-                DiskBytes = 20L * 1024 * 1024 * 1024,   // 20 GB
-            },
-
-            RecommendedSpec = new VmSpec
-            {
-                VirtualCpuCores = 4,
-                MemoryBytes = 8L * 1024 * 1024 * 1024,  // 8 GB
-                DiskBytes = 50L * 1024 * 1024 * 1024,   // 50 GB
-            },
-
-            RequiresGpu = false,
-
-            Tags = new List<string> { "database", "postgresql", "sql", "postgres" },
-
-            CloudInitTemplate = @"#cloud-config
-
-# PostgreSQL Database Server
-# DeCloud Template v1.0.0
-
-packages:
-  - postgresql-15
-  - postgresql-contrib-15
-
-runcmd:
-  # Configure PostgreSQL to listen on all interfaces
-  - |
-    cat >> /etc/postgresql/15/main/postgresql.conf <<'EOF'
-    listen_addresses = '*'
-    max_connections = 100
-    shared_buffers = 256MB
-    effective_cache_size = 1GB
-    maintenance_work_mem = 64MB
-    checkpoint_completion_target = 0.9
-    wal_buffers = 16MB
-    default_statistics_target = 100
-    random_page_cost = 1.1
-    effective_io_concurrency = 200
-    work_mem = 2621kB
-    min_wal_size = 1GB
-    max_wal_size = 4GB
-    EOF
-  
-  # Allow remote connections
-  - |
-    cat >> /etc/postgresql/15/main/pg_hba.conf <<'EOF'
-    host    all             all             0.0.0.0/0               md5
-    host    all             all             ::/0                    md5
-    EOF
-  
-  # Set postgres password
-  - sudo -u postgres psql -c ""ALTER USER postgres PASSWORD '${DECLOUD_PASSWORD}';""
-  
-  # Create default database
-  - sudo -u postgres createdb decloud
-  
-  # Restart PostgreSQL
-  - systemctl restart postgresql
-  
-  # Enable automatic startup
-  - systemctl enable postgresql
-  
-  # Create welcome message
-  - |
-    cat > /etc/motd <<'EOF'
-    ╔═══════════════════════════════════════════════════════════════╗
-    ║              PostgreSQL Database - DeCloud Template          ║
-    ╠═══════════════════════════════════════════════════════════════╣
-    ║                                                               ║
-    ║  Host:     ${DECLOUD_DOMAIN}                                 ║
-    ║  Port:     5432                                              ║
-    ║  Database: decloud                                           ║
-    ║  User:     postgres                                          ║
-    ║  Password: ${DECLOUD_PASSWORD}                               ║
-    ║                                                               ║
-    ║  Connection String:                                          ║
-    ║  postgresql://postgres:${DECLOUD_PASSWORD}@${DECLOUD_DOMAIN}:5432/decloud
-    ║                                                               ║
-    ║  Service: systemctl status postgresql                        ║
-    ║  Logs:    journalctl -u postgresql -f                        ║
-    ║                                                               ║
-    ╚═══════════════════════════════════════════════════════════════╝
-    EOF
-
-final_message: |
-  PostgreSQL is ready!
-  
-  Connection Details:
-  - Host: ${DECLOUD_DOMAIN}
-  - Port: 5432
-  - Database: decloud
-  - User: postgres
-  - Password: ${DECLOUD_PASSWORD}
-  
-  Connect: psql -h ${DECLOUD_DOMAIN} -U postgres -d decloud",
-
-            DefaultEnvironmentVariables = new Dictionary<string, string>(),
-
-            ExposedPorts = new List<TemplatePort>
-            {
-                new TemplatePort
-                {
-                    Port = 5432,
-                    Protocol = "tcp",
-                    Description = "PostgreSQL Database",
-                    IsPublic = true,
-                    ReadinessCheck = new ServiceCheck
-                    {
-                        Strategy = CheckStrategy.ExecCommand,
-                        ExecCommand = "pg_isready -U postgres",
-                        TimeoutSeconds = 120
-                    }
-                }
-            },
-
-            DefaultAccessUrl = "postgresql://postgres:${DECLOUD_PASSWORD}@${DECLOUD_DOMAIN}:5432/decloud",
-
-            EstimatedCostPerHour = 0.05m, // $0.05/hour
 
             Status = TemplateStatus.Published,
             Visibility = TemplateVisibility.Public,
@@ -2928,6 +2754,8 @@ final_message: |
             () => BuildLeaderboardTemplateAsync(ct), ct);
         await TryUpsertComposeAsync("repo-deploy",
             () => BuildRepoDeployTemplateAsync(ct), ct);
+        await TryUpsertComposeAsync("postgresql",
+            () => BuildPostgreSqlTemplateAsync(ct), ct);
     }
 
     private async Task TryUpsertComposeAsync(
