@@ -3,7 +3,7 @@ import { useProfile } from "../profile/useProfile";
 import { useGiveLock, useOpenCopies, useWaitingLocks } from "./copyLocks";
 import type { CopyReaders, VmDetail } from "./useVms";
 
-const small = { color: "var(--text-secondary)", fontSize: "var(--text-sm)" };
+const small = { color: "var(--text-secondary)", fontSize: "var(--text-sm)", margin: "8px 0" };
 
 /** On the Copies card: who can read the copies, and the owner's own lock if it is missing. */
 export function CopyReadersNote({ readers }: { readers?: CopyReaders | null }) {

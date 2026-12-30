@@ -73,9 +73,10 @@ public sealed partial class TenantVmTemplateSeeder
     /// way that should trigger re-deployment for new tenant VMs created from
     /// this template. Existing running VMs are not affected by revision bumps.
     /// Without a bump the stored template stays: a change in DeCloud.Builds
-    /// alone never reaches new VMs. r2: guest agent and welcome page on Alpine.
+    /// alone never reaches new VMs. r2: guest agent and welcome page on
+    /// Alpine. r3: bash on Alpine, right remove command on the welcome page.
     /// </summary>
-    private const int GeneralTemplateRevision = 2;
+    private const int GeneralTemplateRevision = 3;
 
     // Per-template role layer URLs
     private const string AiChatbotRoleUrl =

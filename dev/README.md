@@ -145,7 +145,7 @@ machine (needs `/dev/kvm`): `dev/decloud-dev up`, then `dev/lab/lab.sh up <recip
 |---|---|
 | `decloud-dev` | the script above |
 | `compose.yml` | the stack; start it through `decloud-dev`, which supplies the keys |
-| `chain/` | Foundry project that deploys a test-only `MockUSDC` and the real `contracts/DeCloudPayouts.sol` to a local Anvil chain (and the old `DeCloudEscrow.sol`, whose balances the orchestrator still reads). `chain/deploy.sh` refuses any RPC endpoint that is not Anvil. |
+| `chain/` | Foundry project that deploys a test-only `MockUSDC` and the real `contracts/DeCloudPayouts.sol` to a local Anvil chain. `chain/deploy.sh` refuses any RPC endpoint that is not Anvil. |
 | `chain/Dockerfile` | the `anvil` and `deploy` image: Foundry, solc and OpenZeppelin pinned by SHA-256, nothing downloaded at run time (amd64 only) |
 | `lab/` | the network lab |
 | `../tests/DeCloud.Scenarios` | the scenario tests |

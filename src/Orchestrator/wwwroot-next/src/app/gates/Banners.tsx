@@ -11,7 +11,7 @@ export function StaleBanner() {
   );
 }
 
-// In-app banner: wrong chain. App still works; fund/escrow actions are gated.
+// In-app banner: wrong chain. App still works; payment actions are gated.
 export function NetworkBanner() {
   const { api, switchToExpectedChain } = useAuth();
   const { data: info } = useDepositInfo(api);

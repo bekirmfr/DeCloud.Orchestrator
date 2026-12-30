@@ -28,6 +28,7 @@ These hold across all phases. They are the result of design discussion, not defa
    The Block Store holds raw 1 MB sectors at arbitrary offsets (content-addressed CIDs over `tmp.raw` chunks); whole-file hash matching is impossible there. `PROJECT_FEATURES.md` currently describes block-store ingestion hashing — that is **wrong** and must be corrected to match `COMPLIANCE.md` and the code.
 
 2. **Escrow forfeiture is removed from scope — not deferred.**
+   (The escrow contract closed in December 2026; see the note in `COMPLIANCE.md` under Decision 2.)
    `DeCloudEscrow.sol` v3 has no function to move user funds (explicit contract comment: *"There is NO admin function to drain user funds"*), and `withdrawBalance()` has no pause/freeze gate, so a user can always exit. Faking usage to seize funds is a defeatable override and an anti-pattern. Forfeiture would require a contract redeployment via the migration path. **We do not build it.** The ToS may *reserve* a future cost-recovery right only if counsel advises it is worth having.
 
 3. **Enforcement = withhold-service-only.**

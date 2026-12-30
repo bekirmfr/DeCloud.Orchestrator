@@ -107,7 +107,6 @@ DeCloud local stack is up.
   Chain         http://127.0.0.1:8545 (Anvil, chain $CHAIN_ID)
   MockUSDC      $USDC_ADDRESS
   Payouts       $PAYOUTS_ADDRESS
-  Old escrow    $ESCROW_ADDRESS
   Throwaway keys and secrets: dev/.run/stack.env
 
 Stop and delete everything: dev/decloud-dev down

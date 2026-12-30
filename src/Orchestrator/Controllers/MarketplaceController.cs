@@ -563,8 +563,8 @@ public class MarketplaceController : ControllerBase
 
     /// <summary>
     /// Deploy a VM from a template.
-    /// For paid templates, the user's escrow balance must cover the template fee.
-    /// Template fee is settled on-chain via reportUsage() when the VM boots successfully.
+    /// For paid templates, the user's credits must cover the template fee.
+    /// The fee is charged once the VM boots successfully.
     /// </summary>
     [HttpPost("templates/{templateId}/deploy")]
     [Authorize]

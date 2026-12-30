@@ -9,7 +9,7 @@ namespace Orchestrator.Services;
 /// <summary>
 /// Scoped admin facade for enforcement. Suspends/unsuspends users and stops their VMs;
 /// delegates denylist + audit storage to the singleton IWalletBlocklistService.
-/// Withhold-of-service only — never touches escrow funds.
+/// Withhold-of-service only — never touches money.
 /// </summary>
 public sealed class EnforcementService : IEnforcementService
 {

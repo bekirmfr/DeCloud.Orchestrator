@@ -17,8 +17,7 @@ namespace Orchestrator.Services.Locality;
 ///   <item><c>country-region-defaults.json</c></item>
 /// </list>
 /// The .csproj declares each as <c>&lt;EmbeddedResource&gt;</c> with a
-/// <c>LogicalName</c> equal to the file's basename — same pattern used for
-/// <c>DeCloudEscrow.abi.json</c>.
+/// <c>LogicalName</c> equal to the file's basename.
 /// </para>
 ///
 /// <para>

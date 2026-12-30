@@ -17,12 +17,6 @@ public interface IBlockchainService
     // ═══════════════════════════════════════════════════════════════════════════
 
     /// <summary>
-    /// What a wallet holds in the old escrow contract, in USDC. Needed to carry
-    /// balances from before credits over.
-    /// </summary>
-    Task<decimal> GetEscrowBalanceAsync(string walletAddress);
-
-    /// <summary>
     /// Get current block number
     /// </summary>
     Task<long> GetCurrentBlockAsync();

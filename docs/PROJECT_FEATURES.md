@@ -663,13 +663,13 @@ hourlyRate = (computePoints × nodePricePerPoint × tierMultiplier) + bandwidthR
 ```
 
 **Payment flow:**
-1. User deposits USDC to account (on-chain transaction)
+1. User buys credits with USDC (1 credit = 1 USD, not refundable)
 2. Orchestrator tracks VM usage per hour
-3. Billing service calculates charges and deducts from balance
+3. Billing service calculates charges and deducts them from the credits
 4. Node operators accumulate earnings
-5. Payout service transfers to node wallets (weekly batches)
+5. The server adds earnings to the payout contract in batches; 24 hours later owners can withdraw them themselves
 
-**Paid templates:** PerDeploy pricing with 85/15 author/platform split via escrow settlement at VM termination.
+**Paid templates:** PerDeploy pricing with 85/15 author/platform split, charged once the VM boots.
 
 ---
 
@@ -728,7 +728,7 @@ Bandwidth limits enforced at the hypervisor level via libvirt QoS `<bandwidth>` 
 - 5 seed categories: AI & ML, Databases, Dev Tools, Web Apps, Privacy & Security
 - Cloud-init variable substitution (`${DECLOUD_VM_ID}`, `${DECLOUD_PASSWORD}`, `${DECLOUD_DOMAIN}`, etc.)
 - Community templates: draft → publish workflow with security validation
-- Paid templates: PerDeploy pricing (85/15 author/platform split via escrow)
+- Paid templates: PerDeploy pricing (85/15 author/platform split)
 - Template deployment hooks into per-service readiness tracking
 - Frontend: `marketplace-templates.js`, `my-templates.js`, `template-detail.js`
 
@@ -1276,7 +1276,7 @@ The framework rests on four pillars, all required before public launch:
 **Status:** 🟡 Acceptance mechanism built (gates + wallet-signed acceptance carried in the node declaration, Decision 17) — **but the ToS text is counsel-gated and headed "NOT YET IN EFFECT."** Operators currently type "accept" on a document that does not yet legally bind. The plumbing is done; the instrument is not in force until counsel clears the text. See `COMPLIANCE_INTEGRATION_PLAN.md` §7.
 
 **What it achieves:**
-- Legal standing to suspend wallets, forfeit escrow, and terminate VMs without those actions being challengeable as arbitrary
+- Legal standing to suspend wallets and terminate VMs without those actions being challengeable as arbitrary
 - DMCA Section 512 safe harbor prerequisite
 - Framework for law enforcement cooperation
 - Section 230 / Article 14 (EU) shield
@@ -1292,7 +1292,7 @@ VM creation gated until signature confirmed
 
 **Required wallet-auth specific clauses:**
 - **User responsibility** — all content associated with the wallet address is the user's sole responsibility
-- **Cost recovery (reserved, not yet enforced)** — the platform may introduce escrow-based cost recovery in a future contract version; the current escrow contract has no fund-seizure capability and enforcement is withhold-service-only. Include this clause only if counsel advises (see money-transmission / custody review).
+- **Cost recovery (reserved, not yet enforced)** — the platform may introduce cost recovery later; none exists today and enforcement is withhold-service-only. Include this clause only if counsel advises (see money-transmission / custody review).
 - **Blockchain transparency** — wallet address and on-chain history shareable with law enforcement upon valid legal process
 - **Prohibited content** — explicit enumeration: CSAM, illegal marketplaces, C2 infrastructure, malware hosting, human trafficking facilitation
 - **Law enforcement cooperation** — platform will cooperate with valid legal process. The specific reporting channel is **jurisdiction-dependent and counsel-gated**: NCMEC CyberTipline applies only where the US is a target market; the launch jurisdiction is Estonia/EU, whose equivalent hotline/mechanism counsel must confirm. See `COMPLIANCE_INTEGRATION_PLAN.md` §2 (unanswered — nothing is filed until the frame is confirmed).

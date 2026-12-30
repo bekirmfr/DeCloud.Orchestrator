@@ -14,22 +14,22 @@ describe("resolveShellView — status → surface (DESIGN §4/§5)", () => {
     expect(resolveShellView("ADDRESS_MISMATCH")).toEqual({ surface: "reauth", reason: "address-mismatch" });
   });
 
-  it("WRONG_NETWORK → app shown, network banner, escrow BLOCKED", () => {
-    expect(resolveShellView("WRONG_NETWORK")).toEqual({ surface: "app", banner: "wrong-network", escrowBlocked: true });
+  it("WRONG_NETWORK → app shown, network banner, payments BLOCKED", () => {
+    expect(resolveShellView("WRONG_NETWORK")).toEqual({ surface: "app", banner: "wrong-network", paymentsBlocked: true });
   });
 
   it("UNCERTAIN → app shown with last-known, stale banner, NOT blocked", () => {
-    expect(resolveShellView("UNCERTAIN")).toEqual({ surface: "app", banner: "stale", escrowBlocked: false });
+    expect(resolveShellView("UNCERTAIN")).toEqual({ surface: "app", banner: "stale", paymentsBlocked: false });
   });
 
   it("READY → app, no banner, nothing blocked", () => {
-    expect(resolveShellView("READY")).toEqual({ surface: "app", banner: "none", escrowBlocked: false });
+    expect(resolveShellView("READY")).toEqual({ surface: "app", banner: "none", paymentsBlocked: false });
   });
 
-  it("only WRONG_NETWORK blocks escrow", () => {
+  it("only WRONG_NETWORK blocks payments", () => {
     const blocked = (["READY", "UNCERTAIN", "WRONG_NETWORK"] as const).filter((s) => {
       const v = resolveShellView(s);
-      return v.surface === "app" && v.escrowBlocked;
+      return v.surface === "app" && v.paymentsBlocked;
     });
     expect(blocked).toEqual(["WRONG_NETWORK"]);
   });

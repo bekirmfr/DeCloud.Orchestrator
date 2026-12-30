@@ -826,6 +826,12 @@ account for it.
 
 ### Escrow Forfeiture — Removed From Scope (Decision 2)
 
+> **Since December 2026** customers no longer deposit into a contract: they buy
+> credits, which are not refundable, and the old escrow contract is closed. What
+> this document says about deposits and `DeCloudEscrow.sol` describes the time
+> before. The rule stays: enforcement withholds service only. What happens to the
+> unused credits of a blocked wallet is not decided yet; that is for counsel.
+
 **The platform does not, and cannot, seize or freeze user funds. This is
 deliberate and is not a deferral.**
 
@@ -905,7 +911,7 @@ Users whose content is taken down via DMCA have the right to submit a counter-no
 
 ### Pseudonymous, Not Anonymous
 
-A wallet address is pseudonymous — not anonymous. Every USDC deposit to the escrow contract is permanently recorded on the Polygon blockchain. Law enforcement with a court order can:
+A wallet address is pseudonymous — not anonymous. Every purchase of credits with USDC is permanently recorded on the Polygon blockchain. Law enforcement with a court order can:
 
 - Subpoena exchange KYC data for any wallet that touched a centralized exchange (the vast majority of USDC-holding wallets)
 - Use on-chain analytics (Chainalysis, Elliptic, TRM Labs) to trace fund flows
@@ -913,9 +919,9 @@ A wallet address is pseudonymous — not anonymous. Every USDC deposit to the es
 
 A wallet address gives law enforcement a starting point for investigation. That is the platform's contribution — maintaining records and cooperating. Criminal prosecution is law enforcement's responsibility.
 
-### Escrow as a Sybil Resistance Bond
+### Prepaid Credits as a Sybil Resistance Bond
 
-The minimum escrow deposit requirement (required before any VM can be deployed) makes disposable wallet attacks expensive:
+VMs run only on credits paid for in advance, which makes disposable wallet attacks expensive:
 
 - Each new wallet after a blacklist costs the attacker real USDC
 - AI-assisted behavioral analysis can flag new wallets exhibiting the same patterns as a suspended wallet (similar cloud-init structure, same deployment timing, same infrastructure choices)
@@ -936,7 +942,7 @@ The platform should communicate clearly in the ToS and onboarding that wallet ad
 | Enforcement Action | Mechanism |
 |---|---|
 | Stop the user immediately | Wallet suspension + VM termination |
-| Financial penalty | **None at platform level** — deposits are always withdrawable (Decision 2). The only financial friction is that returning after a blacklist costs a fresh escrow bond. |
+| Financial penalty | **None at platform level** — nothing is taken as a fine (Decision 2). Returning after a blacklist means buying new credits with a new wallet. |
 | Prevent return | Wallet blacklist (new wallet costs real money) |
 | Law enforcement cooperation | Wallet address + on-chain tx history + deployment logs |
 | DMCA compliance | Takedown + counter-notice process |
@@ -964,7 +970,7 @@ Optional KYC tiers (for node operators who want to serve verified-only users, or
 
 Being explicit about gaps prevents false confidence:
 
-**Raw VMs without templates.** A user can deploy a blank Ubuntu VM and run anything inside it. The template review gate does not apply. The escrow minimum and wallet blacklist are the only levers. This is the same exposure as any standard VPS provider. It is acceptable and industry-standard.
+**Raw VMs without templates.** A user can deploy a blank Ubuntu VM and run anything inside it. The template review gate does not apply. Prepaid credits and the wallet blacklist are the only levers. This is the same exposure as any standard VPS provider. It is acceptable and industry-standard.
 
 **Newly generated CSAM.** Hash matching catches known material. An uncensored image generation model running on a GPU node could produce new material not yet in the NCMEC database. The template review gate reduces this risk by scrutinizing AI generation templates, but cannot eliminate it entirely.
 

@@ -26,7 +26,6 @@ public sealed class Stack : IAsyncLifetime
     public string UsdcAddress { get; private set; } = "";
     /// <summary>The payout contract: what payees earned, and where they withdraw it.</summary>
     public string PayoutsAddress { get; private set; } = "";
-    public string EscrowAddress { get; private set; } = "";
     /// <summary>Where customers send USDC to buy credits; payees are paid from it when they withdraw.</summary>
     public string CompanyWallet { get; private set; } = "";
 
@@ -62,7 +61,6 @@ public sealed class Stack : IAsyncLifetime
         ChainId = long.Parse(data.GetProperty("chainId").ToString()); // served as a string
         UsdcAddress = data.GetProperty("usdcTokenAddress").GetString()!;
         PayoutsAddress = data.GetProperty("payoutContractAddress").GetString()!;
-        EscrowAddress = data.GetProperty("escrowContractAddress").GetString()!;
         CompanyWallet = data.GetProperty("companyWalletAddress").GetString()!;
         if (CompanyWallet.Length == 0)
             throw new InvalidOperationException("The orchestrator has no company wallet (Payment__CompanyWalletAddress).");

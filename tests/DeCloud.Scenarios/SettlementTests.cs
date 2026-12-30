@@ -287,7 +287,7 @@ public sealed class SettlementTests
         var before = await AddedAsync();
 
         // The purchase comes later on the chain, so once it counts, the other transfer has been read too.
-        await Tenant.Company(_stack).TakeBackFromOldEscrowAsync(3m);
+        await Tenant.Company(_stack).TakeBackFromOldContractAsync(3m);
         await Tenant.ReadyWithCreditsAsync(_stack, 5m);
 
         Assert.Equal(before + 5m, await AddedAsync());
