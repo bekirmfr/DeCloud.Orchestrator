@@ -3,6 +3,7 @@
 // session-restore where no fresh connect happened — mirrors app.js getReadySigner).
 import "./bufferGlobal";
 import { createAppKit } from "@reown/appkit";
+import { ConnectorController, ConnectorControllerUtil } from "@reown/appkit-controllers";
 import { EthersAdapter } from "@reown/appkit-adapter-ethers";
 import { polygonAmoy, polygon, mainnet, arbitrum, type AppKitNetwork } from "@reown/appkit/networks";
 import { BrowserProvider, type Signer } from "ethers";
@@ -19,10 +20,18 @@ const metadata = {
     icons: [`${window.location.origin}/favicon.ico`],
 };
 
+/** Accounts that people without a wallet can sign in with. Reown then makes a wallet for them. */
+export type SocialAccount = "google" | "github";
+const SOCIAL_ACCOUNTS: SocialAccount[] = ["google", "github"];
+
 export interface WalletAdapter {
     getState(): WalletState;
     subscribe(onChange: (state: WalletState) => void): () => void;
+    /** Calls back with the accounts that can be used, now and when Reown's settings have arrived. */
+    subscribeSocialAccounts(onChange: (accounts: SocialAccount[]) => void): () => void;
     connect(): Promise<void>;
+    /** Call it straight from the click: the browser blocks the window otherwise. */
+    connectSocialAccount(account: SocialAccount): Promise<void>;
     disconnect(): Promise<void>;
     switchChain(chainId: number): Promise<void>;
     signMessage(message: string): Promise<string>;
@@ -40,7 +49,12 @@ export function createWalletAdapter(siweConfig: unknown, network: AppKitNetwork)
         projectId: PROJECT_ID,
         metadata,
         siweConfig: siweConfig as never,
-        features: { analytics: false, email: false, socials: [], swaps: false, onramp: false },
+        // The settings at dashboard.reown.com win over these when Reown answers, so that is where
+        // Google and GitHub are switched on or off.
+        features: { analytics: false, email: false, socials: SOCIAL_ACCOUNTS, swaps: false, onramp: false },
+        // A plain key pair. Reown's own default, a smart account, signs in a way that our server
+        // can't check, and not the same way every time (walletCrypto needs that).
+        defaultAccountTypes: { eip155: "eoa" },
     });
 
     let signer: Awaited<ReturnType<BrowserProvider["getSigner"]>> | null = null;
@@ -93,8 +107,24 @@ export function createWalletAdapter(siweConfig: unknown, network: AppKitNetwork)
             };
         },
 
+        subscribeSocialAccounts(onChange) {
+            const report = () => {
+                const enabled = modal.getRemoteFeatures()?.socials;
+                onChange(SOCIAL_ACCOUNTS.filter((a) => Array.isArray(enabled) && enabled.includes(a)));
+            };
+            report();
+            return modal.subscribeRemoteFeatures(report);
+        },
+
         connect: async () => {
             await (modal as any).open();
+        },
+        connectSocialAccount: async (account) => {
+            // Without it Reown opens a window that never loads anything.
+            if (!ConnectorController.getAuthConnector()) throw new Error("Reown's wallet is not ready");
+            // The same call that Reown's own wallet buttons make. The window for our sign-in
+            // message opens right after it, so it must not close windows.
+            await ConnectorControllerUtil.connectSocial({ social: account, closeModalOnConnect: false });
         },
         disconnect: async () => {
             await (modal as any).disconnect();
