@@ -548,7 +548,7 @@ TEXT
 
 replace_wallet() {
     local script="$CURRENT/server/tools/replace-wallet.mjs" old new former blocks late
-    command -v node > /dev/null || die "This needs Node.js 20 or newer: https://nodejs.org/en/download"
+    [ "$(node -p 'parseInt(process.versions.node)' 2>/dev/null || echo 0)" -ge 20 ] || die "This needs Node.js 20 or newer: https://nodejs.org/en/download"
     old="$(in_use Payment__OrchestratorWalletAddress)"
     cat <<TEXT
 The wallet $old

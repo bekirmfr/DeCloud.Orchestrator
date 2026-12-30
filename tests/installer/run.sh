@@ -213,7 +213,7 @@ works on decloud restart; runs v1.2.0
 
 # ── Secrets ─────────────────────────────────────────────────────────────────
 # Types the lines given on stdin at a terminal, which the questions need.
-typing() { docker exec -i "$name" script -qefc "$1" /dev/null; }
+typing() { docker exec -i "$name" python3 /test/typing.py "$1"; }
 settings_now() { on sha256sum /etc/decloud/install.env /etc/decloud/orchestrator.env; }
 unchanged() { [ "$(settings_now)" = "$before" ] || fail "no setting should have changed"; }
 
@@ -294,10 +294,15 @@ for what in owner serverKey; do
 done
 [ "$(cast call "$USDC_ADDRESS" 'balanceOf(address)(uint256)' "$old_wallet")" = 0 ] || fail "the old wallet should be empty"
 env_has "Payment__CompanyWalletAddress=$new_wallet"; env_has "Payment__FormerCompanyWallets=$old_wallet"
-sleep 40   # by now the server has read the blocks in which the money moved
+# A customer pays the new wallet. That must be the only purchase, not also the money that moved.
+customer="0x$(openssl rand -hex 32)"
+cast rpc anvil_setBalance "$(cast wallet address "$customer")" 0x3635c9adc5dea00000 > /dev/null
+cast send --private-key "$customer" "$USDC_ADDRESS" 'faucet(address,uint256)' "$(cast wallet address "$customer")" 5000000 > /dev/null
+cast send --private-key "$customer" "$USDC_ADDRESS" 'transfer(address,uint256)' "$new_wallet" 5000000 > /dev/null
+sleep 40   # by now the server has read these blocks
 admins="$(docker exec "$name-mongo" mongosh --quiet -u first -p 'secretpart:/@%1' 'mongodb://localhost/DeCloud?authSource=admin' \
-    --eval "print(db.users.find({Roles: 'Admin'}).map(u => u.WalletAddress).join(), db.creditEntries.countDocuments())")"
-[ "$admins" = "$new_wallet 0" ] || fail "only the new wallet should be admin, and the move is no purchase of credits: $admins"
+    --eval "print(db.users.find({Roles: 'Admin'}).toArray().map(u => u.WalletAddress).join(), db.creditEntries.countDocuments())")"
+[ "$admins" = "$new_wallet 1" ] || fail "only the new wallet should be admin, and the move is no purchase of credits: $admins"
 [ "$copy_key" = "$(env_value CopyKeys__PrivateKey)" ] || fail "the key for the copies of VMs changed"
 
 step "Says so when the Orchestrator is down"
