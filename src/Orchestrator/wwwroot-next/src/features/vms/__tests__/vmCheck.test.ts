@@ -20,7 +20,7 @@ describe("a check of a VM", () => {
   });
 
   it("is one line for the terminal", () => {
-    expect(checkCommand("https://x.y", "ab12")).toBe("curl -fsSL https://x.y/vm-check.sh | sh -s https://x.y ab12");
+    expect(checkCommand("https://x.y", "ab12", "v1")).toBe("curl -fsSL https://x.y/vm-check.sh | sh -s https://x.y ab12 v1");
   });
 
   it("says what the VM got", () => {

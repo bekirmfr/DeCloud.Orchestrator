@@ -15,27 +15,31 @@ public class NodePerformanceEvaluator
 {
     private readonly ILogger<NodePerformanceEvaluator> _logger;
     private readonly ISchedulingConfigService _configService;
+    private readonly ProcessorTest _processorTest;
 
     public NodePerformanceEvaluator(
         ILogger<NodePerformanceEvaluator> logger,
-        ISchedulingConfigService configService)
+        ISchedulingConfigService configService,
+        ProcessorTest processorTest)
     {
+        _processorTest = processorTest;
         _logger = logger;
         _configService = configService;
     }
 
     /// <summary>
-    /// Evaluate node performance and calculate tier eligibility
-    /// Now uses dynamic configuration from database
+    /// Works out points and tiers from what this server measured: the fastest core decides the
+    /// tiers, the work of all cores together the points. What the node says about them doesn't count.
     /// </summary>
     public async Task<NodePerformanceEvaluation> EvaluateNodeAsync(
         HardwareInventory inventory,
+        ProcessorSpeed speed,
         CancellationToken ct = default)
     {
         // Load current configuration
         var config = await _configService.GetConfigAsync(ct);
 
-        var benchmarkScore = inventory.Cpu.BenchmarkScore;
+        var benchmarkScore = _processorTest.Score(speed.FastestCore);
         var cpuModel = inventory.Cpu.Model;
         var baselineBenchmark = config.BaselineBenchmark;
 
@@ -44,9 +48,9 @@ public class NodePerformanceEvaluator
             benchmarkScore,
             (int)(baselineBenchmark * config.MaxPerformanceMultiplier));
 
-        // Single source of truth: points per core
-        var pointsPerCore = (double)cappedScore / baselineBenchmark;
-        var totalPoints = (int) (pointsPerCore * inventory.Cpu.PhysicalCores * config.BaselineOvercommitRatio); 
+        // A core above the cap counts less, and so does the work of all of them.
+        var totalPoints = (int)(_processorTest.Points(speed.AllCores, config) * cappedScore / Math.Max(benchmarkScore, 1));
+        var pointsPerCore = (double)totalPoints / Math.Max(inventory.Cpu.PhysicalCores, 1);
 
         var evaluation = new NodePerformanceEvaluation
         {
@@ -59,7 +63,7 @@ public class NodePerformanceEvaluator
             PointsPerCore = pointsPerCore,
             TotalComputePoints = totalPoints,
             PerformanceMultiplier = (double)benchmarkScore / baselineBenchmark,
-            CappedPerformanceMultiplier = pointsPerCore,
+            CappedPerformanceMultiplier = (double)cappedScore / baselineBenchmark,
             EligibleTiers = new List<QualityTier>(),
             TierCapabilities = new List<TierCapability>()
         };
@@ -83,7 +87,7 @@ public class NodePerformanceEvaluator
 
             // Gate 2 — Capacity: does this node have enough total performance-weighted
             // capacity to host at least one vCPU of this tier?
-            // Compares totalPoints (physicalCores × benchmarkScore/baseline) against
+            // Compares totalPoints (the measured work of all cores) against
             // the tier's per-vCPU cost in the same unit — apples to apples.
             var meetsCapacity = evaluation.TotalComputePoints >= requiredPointsPerVCpu;
 

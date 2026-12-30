@@ -31,12 +31,7 @@ public sealed class BlockStoreShareTests
         var (nodeId, token) = await new Operator(_stack).RegisterAsync();
         using var api = _stack.NewClient(token);
 
-        (await api.PostAsJsonAsync("/api/nodes/me/evaluate", new HardwareInventory
-        {
-            Cpu = new CpuInfo { PhysicalCores = 4, LogicalCores = 8, BenchmarkScore = 2000 },
-            Memory = new MemoryInfo { TotalBytes = 16 * Gb },
-            Storage = [new StorageInfo { DevicePath = "/dev/sda", MountPoint = "/", TotalBytes = 1000 * Gb }],
-        })).EnsureSuccessStatusCode();
+        await EvaluateAsync(api);
 
         // Nothing allocated explicitly: 90% of the disk is.
         var first = await StateAsync(api);
@@ -184,13 +179,16 @@ public sealed class BlockStoreShareTests
             await frenchApi.PostAsJsonAsync($"/api/nodes/{french}/deregister", new { reason = "scenario test" }), "deregister");
     }
 
-    internal static async Task EvaluateAsync(HttpClient api) =>
+    internal static async Task EvaluateAsync(HttpClient api)
+    {
+        await ProcessorTests.MeasureAsync(api, 4);
         (await api.PostAsJsonAsync("/api/nodes/me/evaluate", new HardwareInventory
         {
-            Cpu = new CpuInfo { PhysicalCores = 4, LogicalCores = 8, BenchmarkScore = 2000 },
+            Cpu = new CpuInfo { PhysicalCores = 4, LogicalCores = 8 },
             Memory = new MemoryInfo { TotalBytes = 16 * Gb },
             Storage = [new StorageInfo { DevicePath = "/dev/sda", MountPoint = "/", TotalBytes = 1000 * Gb }],
         })).EnsureSuccessStatusCode();
+    }
 
     internal static string Proof(string secret, string nodeId) => Convert.ToBase64String(
         HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes($"{nodeId}:vm-of-the-store")));

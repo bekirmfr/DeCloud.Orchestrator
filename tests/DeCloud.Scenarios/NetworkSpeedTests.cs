@@ -141,16 +141,19 @@ public sealed class NetworkSpeedTests
             Convert.ToHexString((await node.GetByteArrayAsync($"{test}/download/{i}"))[^32..])))];
 
     /// <summary>Evaluates a machine that is good enough for a relay, and returns the roles it gets.</summary>
-    private static async Task<List<string>> EvaluateAsync(HttpClient node) =>
-        [.. (await PlainAsync(await node.PostAsJsonAsync("/api/nodes/me/evaluate", new
+    private static async Task<List<string>> EvaluateAsync(HttpClient node)
+    {
+        await ProcessorTests.MeasureAsync(node, 16);
+        return [.. (await PlainAsync(await node.PostAsJsonAsync("/api/nodes/me/evaluate", new
         {
-            cpu = new { model = "test", physicalCores = 16, logicalCores = 16, benchmarkScore = 2000 },
+            cpu = new { model = "test", physicalCores = 16, logicalCores = 16 },
             memory = new { totalBytes = 32 * GB },
             storage = new[] { new { totalBytes = 500 * GB } },
             supportsGpu = true,
             gpus = new[] { new { model = "test", memoryBytes = 8 * GB, isAvailableForProxiedSharing = true } },
             network = new { publicIp = "192.0.2.7", privateIp = "192.0.2.7", natType = 1, bandwidthBitsPerSecond = 10_000_000_000 },
         }))).GetProperty("obligations").EnumerateArray().Select(o => o.GetProperty("role").GetString()!)];
+    }
 
     /// <summary>The answers that nodes get have no "success" and "data" around them.</summary>
     private static async Task<JsonElement> PlainAsync(HttpResponseMessage response)

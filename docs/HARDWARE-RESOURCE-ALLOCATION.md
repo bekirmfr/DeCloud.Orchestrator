@@ -44,8 +44,7 @@ available = AllocatedResources - UsedResources - ReservedResources
 | Network | `ip addr`, `iperf3`, ipify.org |
 | KVM | `/dev/kvm` existence |
 
-`GetCurrentSnapshotAsync()` is the fast path called every heartbeat. It skips
-the CPU benchmark and returns a `ResourceSnapshot` from cached hardware data
+`GetCurrentSnapshotAsync()` is the fast path called every heartbeat. It returns a `ResourceSnapshot` from cached hardware data
 and live nvidia-smi output.
 
 ### 2.2 GPU detection specifics
@@ -169,7 +168,9 @@ yet known until evaluate. `SchedulingReady = false` by default.
 ### 4.2 Evaluate
 
 `NodeSelfController.EvaluateAsync()`:
-- Runs sysbench benchmark, scores to compute points
+- Refuses unless the orchestrator itself measured the processor in the last 15
+  minutes (`ProcessorTest`; the node starts it as part of `decloud evaluate`)
+- Tiers follow the fastest core, compute points the work of all cores together
 - Sets `node.TotalResources` from inventory + evaluation, including:
   ```
   TotalResources.AllocatedGpuVramBytes = Σ GpuInfo.MemoryBytes
@@ -183,8 +184,8 @@ yet known until evaluate. `SchedulingReady = false` by default.
 #### What `PerformanceEvaluation` is
 
 A **verdict the orchestrator issues about a node**, not cached state. Derived
-from two inputs — the node's reported `HardwareInventory` (benchmark, CPU model,
-physical cores) and the orchestrator's `SchedulingConfig` (baseline, cap, tiers)
+from two inputs — the orchestrator's own measurement of the processor
+(`ProcessorSpeed`; what the node says about its speed doesn't count) and the orchestrator's `SchedulingConfig` (baseline, cap, tiers)
 — and what it holds is decisions: `IsAcceptable` / `RejectionReason` (may this
 node join at all), `EligibleTiers` / `HighestTier` (what may be scheduled here),
 `TierCapabilities[].PriceMultiplier` (what it earns), and `TotalComputePoints`
@@ -195,11 +196,11 @@ node join at all), `EligibleTiers` / `HighestTier` (what may be scheduled here),
 `SchedulingConfig` rides that channel: one global document, monotonic `Version`,
 authored by an admin, identical for every consumer — a broadcast.
 `PerformanceEvaluation` is per-node, has no version field, is authored by nobody,
-and the node **supplies half its input**. It is a feedback loop, not a broadcast.
+and the node's processor **supplies half its input**. It is a feedback loop, not a broadcast.
 
 Pinning the verdict to explicit lifecycle moments is also a stability property.
-Node benchmarks vary materially between runs — one node measured
-8100 / 7077 / 7352 / 7393 on identical hardware, a ~13% spread. If evaluation
+Measurements vary materially between runs: a node that is busy with other
+programs delivers less. If evaluation
 recomputed automatically on inventory change, `TotalComputePoints` would move
 with that noise, and a node near a tier floor would gain and lose tier
 eligibility — and its price multiplier — on measurement jitter.

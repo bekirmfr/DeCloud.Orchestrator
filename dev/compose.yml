@@ -190,6 +190,9 @@ services:
       # The simulated nodes share one machine, so their processor test only has to work
       # (production: 4 s per round)
       ProcessorTest__Round: "00:00:00.1"
+      # The simulated nodes share one computer, however fast it is and whatever else it does. So
+      # count little work as much: they always qualify for every tier and have points to spare.
+      ProcessorTest__StepsPerScore: "10000"
       # Notices are also written to the log, as if by email (production: no channel yet)
       Notices__LogChannel: "true"
       # In which country this stack's addresses are (production: DB-IP's list, monthly)
@@ -230,8 +233,6 @@ services:
       Node__PublicIp: 10.20.250.11
       Node__Name: sim-node-1
       Node__Country: NL # as dev/countries.csv says of its address
-      # Fast enough for the Standard tier (benchmark 2500), the default for tenant VMs.
-      Sim__BenchmarkScore: "2500"
       # Over 100 GB, so the node also stores blocks and can host replicated VMs.
       Sim__StorageGb: "120"
       # Enough disk blocks that a few seconds of storing them cost more than
@@ -254,7 +255,6 @@ services:
       Node__PublicIp: 10.20.250.12
       Node__Name: sim-node-2
       Node__Country: NL
-      Sim__BenchmarkScore: "2500"
       Sim__StorageGb: "120"
       Sim__VmDiskBlocks: "2000"
       Sim__FailResizeToCores: "3"

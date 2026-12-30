@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Net;
 using System.Net.WebSockets;
 using System.Text;
@@ -88,17 +89,31 @@ public sealed class LiveAccessTests
 
         foreach (var kind in new[] { "terminal", "sftp" })
         {
-            Assert.Equal(HttpStatusCode.Unauthorized, await RefusedAsync(kind, vmId, token: null));
-            Assert.Equal(HttpStatusCode.NotFound, await RefusedAsync(kind, vmId, stranger.AccessToken));
+            // Without a ticket nothing opens, also not the old way with everything in the address.
+            Assert.Equal(HttpStatusCode.Unauthorized, await RefusedAsync(kind, vmId, $"user=root&password=x&token={owner.AccessToken}"));
+            Assert.Equal(HttpStatusCode.Unauthorized, await RefusedAsync(kind, vmId, $"ticket={new string('0', 32)}"));
         }
+
+        // Only the owner gets one.
+        using var nobodysApi = _stack.NewClient();
+        using var strangersApi = stranger.Api();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await LogInAsync(nobodysApi, vmId)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await LogInAsync(strangersApi, vmId)).StatusCode);
 
         // The owner gets the VM's own SSH, whatever address they ask for.
         string? address = null;
         await Stack.Eventually("the VM's address from its node", VmTimeout, async () =>
             (address = (await owner.GetVmAsync(vmId)).GetProperty("vm").GetProperty("networkConfig")
                 .TryGetProperty("privateIp", out var ip) ? ip.GetString() : null) is not null);
-        foreach (var attempt in new[] { "", "&ip=203.0.113.9&port=2222", "&IP=203.0.113.9&Port=2222", "&x%26ip%3D203.0.113.9%26port%3D2222%26y=1" })
-            Assert.Contains($"@{address}:22.", await FirstTerminalTextAsync(vmId, owner.AccessToken!, attempt));
+        using var api = owner.Api();
+        var ticket = "";
+        foreach (var (user, more) in new[] { ("root", ""), ("root", "&ip=203.0.113.9&port=2222"), ("root", "&IP=203.0.113.9&Port=2222"), ("root&ip=203.0.113.9&port=2222&y=1", "") })
+        {
+            ticket = (await Tenant.ReadAsync(await LogInAsync(api, vmId, user), "login")).GetProperty("data").GetProperty("ticket").GetString()!;
+            Assert.Contains($"@{address}:22.", await FirstTerminalTextAsync(vmId, $"ticket={ticket}{more}"));
+        }
+        // It worked once.
+        Assert.Equal(HttpStatusCode.Unauthorized, await RefusedAsync("terminal", vmId, $"ticket={ticket}"));
 
         await owner.DeleteVmAsync(vmId);
     }
@@ -126,23 +141,24 @@ public sealed class LiveAccessTests
         return () => seen.ToArray();
     }
 
-    private Uri ProxyUrl(string kind, string vmId, string? token, string more = "") => new(
-        $"ws://{_stack.OrchestratorUrl.Authority}/api/{kind}-proxy/{vmId}?user=root&password=x{more}"
-        + (token is null ? "" : $"&token={token}"));
+    private static Task<HttpResponseMessage> LogInAsync(HttpClient api, string vmId, string user = "root") =>
+        api.PostAsJsonAsync($"/api/vms/{vmId}/login", new { user, password = "x" });
 
-    private async Task<HttpStatusCode> RefusedAsync(string kind, string vmId, string? token)
+    private Uri ProxyUrl(string kind, string vmId, string query) => new($"ws://{_stack.OrchestratorUrl.Authority}/api/{kind}-proxy/{vmId}?{query}");
+
+    private async Task<HttpStatusCode> RefusedAsync(string kind, string vmId, string query)
     {
         using var socket = new ClientWebSocket();
         socket.Options.CollectHttpResponseDetails = true;
-        await Assert.ThrowsAsync<WebSocketException>(() => socket.ConnectAsync(ProxyUrl(kind, vmId, token), default));
+        await Assert.ThrowsAsync<WebSocketException>(() => socket.ConnectAsync(ProxyUrl(kind, vmId, query), default));
         return socket.HttpStatusCode;
     }
 
-    private async Task<string> FirstTerminalTextAsync(string vmId, string token, string more)
+    private async Task<string> FirstTerminalTextAsync(string vmId, string query)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var socket = new ClientWebSocket();
-        await socket.ConnectAsync(ProxyUrl("terminal", vmId, token, more), timeout.Token);
+        await socket.ConnectAsync(ProxyUrl("terminal", vmId, query), timeout.Token);
         var buffer = new byte[4096];
         var got = await socket.ReceiveAsync(buffer, timeout.Token);
         return Encoding.UTF8.GetString(buffer, 0, got.Count);

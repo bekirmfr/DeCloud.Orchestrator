@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using DeCloud.Shared;
 using DeCloud.Shared.Contracts;
 using DeCloud.Shared.Models;
+using Orchestrator.Models;
 
 namespace Orchestrator.Services;
 
@@ -16,6 +17,14 @@ public sealed class ProcessorTest(IConfiguration config, ILogger<ProcessorTest> 
 {
     public const string RateLimit = "processor-test";
     public const int MaxCores = 256;
+    /// <summary>How long after the test a node can be evaluated by it. The network test comes in between.</summary>
+    public static readonly TimeSpan GoodFor = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// Steps per second that are worth 1 on the scale where a basic core has 1,000. The VPS node, 1,477
+    /// on that scale, did 380 million steps per second on one core (30 December 2026).
+    /// </summary>
+    private readonly double _stepsPerScore = config.GetValue("ProcessorTest:StepsPerScore", 257_600);
 
     /// <summary>How long one round should take. Short rounds would mostly measure the line.</summary>
     private readonly TimeSpan _round = config.GetValue("ProcessorTest:Round", TimeSpan.FromSeconds(4));
@@ -24,6 +33,12 @@ public sealed class ProcessorTest(IConfiguration config, ILogger<ProcessorTest> 
     private readonly ConcurrentDictionary<string, ProcessorTestRun> _running = new();
     // Checking the answers takes one core of this server. No more than one, whoever tests.
     private readonly SemaphoreSlim _checking = new(1, 1);
+
+    public int Score(long stepsPerSecond) => (int)Math.Round(stepsPerSecond / _stepsPerScore);
+
+    /// <summary>The compute points that this much work is worth.</summary>
+    public double Points(long stepsPerSecond, SchedulingConfig scheduling) =>
+        stepsPerSecond / _stepsPerScore / scheduling.BaselineBenchmark * scheduling.BaselineOvercommitRatio;
 
     /// <summary>Gives the first round. Who starts over has given up on the earlier test.</summary>
     /// <param name="who">The node's id, or what a VM goes by here.</param>

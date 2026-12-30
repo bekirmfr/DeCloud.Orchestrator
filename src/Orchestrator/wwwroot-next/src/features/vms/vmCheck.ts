@@ -29,7 +29,8 @@ export function canCheck(vm: Pick<VmDetail, "status" | "move" | "spec">): boolea
 }
 
 /** The line for the VM's terminal. The code is only hexadecimal digits. */
-export const checkCommand = (origin: string, code: string) => `curl -fsSL ${origin}/vm-check.sh | sh -s ${origin} ${code}`;
+export const checkCommand = (origin: string, code: string, vmId: string) =>
+  `curl -fsSL ${origin}/vm-check.sh | sh -s ${origin} ${code} ${vmId}`;
 
 export const processorText = (c: VmCheck) =>
   c.processorPercent >= 100 ? "all you rent, or more" : `${c.processorPercent} % of what you rent`;
@@ -54,11 +55,14 @@ export function advice(c: VmCheck): string | null {
     : null;
 }
 
+/** A new line. It works once, for 15 minutes. */
+export async function newLine(api: Api, id: string): Promise<string> {
+  const { code } = await api<{ code: string }>(`/api/vms/${id}/check`, { method: "POST" });
+  return checkCommand(window.location.origin, code, id);
+}
+
 export const useNewCheck = (api: Api, id: string) =>
   // Called with the time of the last result, to recognise the new one.
   useMutation<{ command: string }, Error, string | null>({
-    mutationFn: async () => {
-      const { code } = await api<{ code: string }>(`/api/vms/${id}/check`, { method: "POST" });
-      return { command: checkCommand(window.location.origin, code) };
-    },
+    mutationFn: async () => ({ command: await newLine(api, id) }),
   });
