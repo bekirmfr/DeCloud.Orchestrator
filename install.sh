@@ -1241,6 +1241,9 @@ create_env_file() {
             exit 1
         fi
         log_success "Made the key that opens the encrypted copies of VMs"
+        # Here too, not only at the end: the installation may stop before that.
+        log_warn "Keep a spare copy of CopyKeys__PrivateKey ($ENV_FILE) away from this server."
+        log_warn "Without it, no VM can be rebuilt from its copies. Never change it."
     fi
 
     # A new file takes the place of the old one in one step. mktemp makes it readable for
