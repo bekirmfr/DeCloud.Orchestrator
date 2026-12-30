@@ -5,6 +5,7 @@ import { revealPassword } from "./walletPassword";
 import { useVm, useVmAction, useDeleteVm, useVmMetrics, type VmDetail, type VmMetrics } from "./useVms";
 import { allowedActions, normalizeStatus, unpaidStopTime, wasStoppedUnpaid, type BadgeTone, type VmAction } from "./vmStatus";
 import { copySummary } from "./vmCopies";
+import { webAddresses } from "./webAddresses";
 import { ActivityCard } from "./ActivityCard";
 import { canMigrate, isSwitchingOver, vmBadge } from "./migration";
 import { MigrationCard } from "./MigrationCard";
@@ -100,6 +101,19 @@ function MetricsPanel({ metrics }: { metrics: VmMetrics }) {
       <Row k="Net RX / TX" v={`${fmtBytes(metrics.networkRxBytes)} / ${fmtBytes(metrics.networkTxBytes)}`} />
     </Card>
   );
+}
+
+function WebAddresses({ vm }: { vm: VmDetail }) {
+  const running = normalizeStatus(vm.status) === "Running";
+  return webAddresses(vm.ingressConfig).map(({ host, pending }, i) => (
+    <Row key={host} k={i === 0 ? "Web address" : ""} v={
+      <span style={{ overflowWrap: "anywhere" }}>
+        {pending ? <>{host} (<Link to="domains">not set up yet</Link>)</>
+          : running ? <a href={`https://${host}`} target="_blank" rel="noopener noreferrer">{host} ↗</a>
+          : host}
+      </span>
+    } />
+  ));
 }
 
 function CopiesCard({ vm }: { vm: VmDetail }) {
@@ -265,7 +279,8 @@ export function VmDetailPage() {
           <Row k="Disk" v={`${gib(vm.spec.diskBytes)} GB`} />
         </Card>
 
-        <Card title="SSH">
+        <Card title="Connect">
+          <WebAddresses vm={vm} />
           <SshAccess api={api} vmId={id} running={normalizeStatus(vm.status) === "Running"} createdAt={vm.createdAt} keyOnly={!!vm.spec.sshKeyOnly} />
           <Row k="Private IP" v={vm.networkConfig?.privateIp} />
           {vm.networkConfig?.hostname && <Row k="Hostname" v={vm.networkConfig.hostname} />}
