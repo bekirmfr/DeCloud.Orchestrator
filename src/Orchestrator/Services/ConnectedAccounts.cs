@@ -97,7 +97,7 @@ public sealed class ConnectedAccounts
             }
             if (!await ClaimAsync(account.AccountKey, wallet) || !await ClaimAsync(Fingerprint("email", SameAddress(account.Email)), wallet))
                 return $"This {Name(account.Provider)} account was already used to get credits.";
-            await _credits.AddEarnedAsync(wallet, EntryId(wallet), _amount, $"Connected {Name(account.Provider)}");
+            await _credits.AddEarnedAsync(wallet, EntryId(wallet), _amount, $"{Name(account.Provider)} account connected");
         }
         finally
         {
