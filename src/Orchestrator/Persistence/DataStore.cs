@@ -1616,6 +1616,28 @@ public class DataStore
             },
             new VmImage
             {
+                Id = "fedora-45",
+                Name = "Fedora 45",
+                Description = "Fedora 45 Cloud Base Generic",
+                OsFamily = "linux",
+                OsName = "fedora",
+                Version = "45",
+                SizeGb = 5,
+                IsPublic = true,
+                CreatedAt = DateTime.UtcNow,
+                ByArchitecture = new()
+                {
+                    ["amd64"] = new(
+                        "https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2",
+                        "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0"),
+                    ["arm64"] = new(
+                        "https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/aarch64/images/Fedora-Cloud-Base-Generic-45-1.4.aarch64.qcow2",
+                        "1632acc8bc14d45b6c9596a0acc71b070d3748d1abdcf1a519be5c983bb0286c"),
+                },
+            },
+            // No longer offered (no security updates), kept for VMs made with it.
+            new VmImage
+            {
                 Id = "fedora-40",
                 Name = "Fedora 40",
                 Description = "Fedora 40 Cloud Base Generic",
@@ -1623,7 +1645,7 @@ public class DataStore
                 OsName = "fedora",
                 Version = "40",
                 SizeGb = 5,
-                IsPublic = true,
+                IsPublic = false,
                 CreatedAt = DateTime.UtcNow,
                 ByArchitecture = new()
                 {
@@ -1637,6 +1659,28 @@ public class DataStore
             },
             new VmImage
             {
+                Id = "alpine-3.25",
+                Name = "Alpine Linux 3.25",
+                Description = "Alpine Linux 3.25 cloud-init image — small footprint (~160 MB)",
+                OsFamily = "linux",
+                OsName = "alpine",
+                Version = "3.25",
+                SizeGb = 1,
+                IsPublic = true,
+                CreatedAt = DateTime.UtcNow,
+                ByArchitecture = new()
+                {
+                    ["amd64"] = new(
+                        "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/cloud/alpine-3.25.1-x86_64-cloudinit-r0.qcow2",
+                        "d4b629ff291d20b96d4d8a2bd136bdd355faee3e48fe4352926f68c2a8503c58"),
+                    ["arm64"] = new(
+                        "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/cloud/alpine-3.25.1-aarch64-cloudinit-r0.qcow2",
+                        "14f19b593d903232e40f874d28fe63b4f32b726f1ac9ac92887b97c94b00e612"),
+                },
+            },
+            // No longer offered (no security updates), kept for VMs made with it.
+            new VmImage
+            {
                 Id = "alpine-3.19",
                 Name = "Alpine Linux 3.19",
                 Description = "Alpine Linux 3.19 NoCloud cloud-init image — small footprint (~50 MB)",
@@ -1644,7 +1688,7 @@ public class DataStore
                 OsName = "alpine",
                 Version = "3.19",
                 SizeGb = 1,
-                IsPublic = true,
+                IsPublic = false,
                 CreatedAt = DateTime.UtcNow,
                 ByArchitecture = new()
                 {
