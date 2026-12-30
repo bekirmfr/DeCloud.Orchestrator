@@ -496,6 +496,13 @@ recipe_isolation() {
         page_says 403 "$NODE_B" "$member" || die "node B can read the status page on $member"
     done
 
+    # Node B's own have the addresses that belong to node B's (RelaySubnetLayout in Shared).
+    say "Isolation: node B's system VMs are in the private network, each at its own address"
+    local subnet node; IFS=. read -r _ _ subnet node <<<"$TIP"
+    for member in "10.20.$((subnet + 1)).$node" "10.20.$((subnet + 1)).$((node + 128))"; do
+        wait_for 300 "the page on $member to answer the orchestrator" page_says 200 "$ORCH" "$member"
+    done
+
     # The neighbour rents a VM on the same node with another wallet. The node itself
     # reaches both services, so they do run. A closed bridge is not enough: the host and
     # the system VMs could pass a packet on, so the attacker also sends it through them.

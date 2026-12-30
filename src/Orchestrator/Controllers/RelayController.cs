@@ -395,7 +395,7 @@ public class RelayController : ControllerBase
                 relay_id = n.Id,
                 region = n.RelayInfo!.Region,
                 subnet = n.RelayInfo.RelaySubnet,
-                subnet_cidr = $"10.20.{n.RelayInfo.RelaySubnet}.0/24",
+                subnet_cidr = DeCloud.Shared.Models.RelaySubnetLayout.Cidr(n.RelayInfo.RelaySubnet),
                 endpoint = n.RelayInfo.WireGuardEndpoint,
                 public_key_prefix = n.RelayInfo.WireGuardPublicKey?[..16] + "...",
                 connected_nodes = n.RelayInfo.ConnectedNodeIds.Count,
