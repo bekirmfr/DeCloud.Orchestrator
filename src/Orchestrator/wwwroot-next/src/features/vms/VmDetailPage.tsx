@@ -20,6 +20,8 @@ import { useSnapshots } from "./snapshots";
 import { describeRule, useSolutionsOfVm } from "../solutions/solutions";
 import { ConnectionsCard } from "../solutions/ConnectionsCard";
 import { countryName } from "../deploy/constraintNames";
+import { GPU_CHOICES, NO_GPU } from "../deploy/gpuChoice";
+import { enumNum } from "../templates/templateForm";
 import { AddressListCredit, CountryCheck } from "../nodes/Place";
 import { rate } from "../billing/useBalance";
 import type { AppError } from "../../api/errors";
@@ -225,6 +227,7 @@ export function VmDetailPage() {
       </section>
     );
   }
+  const gpu = enumNum(vm.spec.gpuMode, NO_GPU);
   const hostTerms = data.hostNode?.terms;
   const stopTime = unpaidStopTime(vm.status, vm.billingInfo?.unpaidStopAt);
   const switchingOver = isSwitchingOver(vm.move);
@@ -305,6 +308,7 @@ export function VmDetailPage() {
           <Row k="CPU cores" v={vm.spec.virtualCpuCores} />
           <Row k="Memory" v={`${gib(vm.spec.memoryBytes)} GB`} />
           <Row k="Disk" v={`${gib(vm.spec.diskBytes)} GB`} />
+          {gpu !== NO_GPU && <Row k="Graphics card" v={`${GPU_CHOICES[gpu]}${vm.spec.gpuVramBytes ? `, ${gib(vm.spec.gpuVramBytes)} GB` : ""}`} />}
         </Card>
 
         <Card title="Connect">

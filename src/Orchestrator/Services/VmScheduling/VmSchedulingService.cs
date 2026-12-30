@@ -435,7 +435,7 @@ public class VmSchedulingService : IVmSchedulingService
             var availableVram = totalProxiedVram - committedVram;
 
             if (availableVram < spec.GpuVramBytes.Value)
-                return $"Insufficient VRAM: " +
+                return $"Not enough free graphics card memory: " +
                        $"{availableVram / (1024.0 * 1024 * 1024):F1} GB available, " +
                        $"{spec.GpuVramBytes.Value / (1024.0 * 1024 * 1024):F1} GB required";
         }

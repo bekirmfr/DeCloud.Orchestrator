@@ -8,7 +8,7 @@ import { tokenStore } from "./tokenStore";
 import { refreshOnce } from "./refreshOnce";
 import { forgetAccountData } from "./forgetAccountData";
 import { createApi, type Api } from "../api/client";
-import { createWalletAdapter, type WalletAdapter } from "./walletState";
+import { createWalletAdapter, type SocialAccount, type WalletAdapter } from "./walletState";
 import { createDecloudSiweConfig } from "./siwe";
 
 // Same-origin deployment (served at /app by ASP.NET), so requests are relative.
@@ -22,6 +22,9 @@ export interface AuthContextValue {
     /** The access token, renewed first if it has run out. For connections that `api` can't make. */
     getFreshToken(): Promise<string | null>;
     connect(): Promise<void>;
+    /** What people without a wallet can sign in with. Empty until Reown has answered. */
+    socialAccounts: SocialAccount[];
+    connectSocialAccount(account: SocialAccount): Promise<void>;
     disconnect(): Promise<void>;
     signIn(): Promise<void>;
     signOut(): Promise<void>;
@@ -82,6 +85,7 @@ export function AuthProvider({ network, children }: { network: AppKitNetwork; ch
     // Whose data the query cache holds. Outlives an expired session: the next sign-in may be another wallet.
     const cachedForRef = useRef<string | null>(null);
     const [wallet, setWallet] = useState<WalletState>({ kind: "disconnected" });
+    const [socialAccounts, setSocialAccounts] = useState<SocialAccount[]>([]);
     const adapterRef = useRef<WalletAdapter | null>(null);
     // Resolves WITH the restored address, not just void: dispatch schedules a
     // render, so sessionRef is still "anonymous" when this promise settles.
@@ -189,7 +193,8 @@ export function AuthProvider({ network, children }: { network: AppKitNetwork; ch
         // (Re)subscribe every run — StrictMode-safe.
         setWallet(adapterRef.current.getState());
         const unsub = adapterRef.current.subscribe(setWallet);
-        return () => unsub();
+        const unsubSocial = adapterRef.current.subscribeSocialAccounts(setSocialAccounts);
+        return () => { unsub(); unsubSocial(); };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -202,6 +207,8 @@ export function AuthProvider({ network, children }: { network: AppKitNetwork; ch
         api,
         getFreshToken,
         connect: () => adapterRef.current!.connect(),
+        socialAccounts,
+        connectSocialAccount: (account) => adapterRef.current!.connectSocialAccount(account),
         disconnect: () => adapterRef.current!.disconnect(),
         // Opening the AppKit modal drives the SIWE flow (connect → sign → onAuthenticated).
         // For the NEEDS_AUTH / ADDRESS_MISMATCH case (already connected, not signed in),

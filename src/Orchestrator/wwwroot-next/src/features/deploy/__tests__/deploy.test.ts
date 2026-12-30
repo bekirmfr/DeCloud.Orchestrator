@@ -93,7 +93,7 @@ describe("CUSTOMIZE_HINTS — every Customize control has description-card help"
   // is a completeness invariant, not a copy assertion: a future selector added
   // without a hint should fail here rather than ship help-less.
   it("has non-empty, non-trivial help for every customizable field", () => {
-    const fields = ["cpu", "memory", "disk", "replication", "os", "tier", "bandwidth", "gpu"] as const;
+    const fields = ["cpu", "memory", "disk", "replication", "os", "tier", "bandwidth", "gpu", "gpuMemory"] as const;
     for (const f of fields) {
       expect(CUSTOMIZE_HINTS[f], `missing hint for '${f}'`).toBeTruthy();
       expect(CUSTOMIZE_HINTS[f].length).toBeGreaterThan(10);

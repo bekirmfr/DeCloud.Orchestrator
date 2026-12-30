@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using MongoDB.Bson.Serialization.Conventions;
 using MongoDB.Driver;
@@ -25,6 +26,7 @@ using Orchestrator.Services.VmScheduling;
 using Serilog;
 using Serilog.Events;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -97,11 +99,28 @@ if (!string.IsNullOrEmpty(mongoConnectionString))
         mongoDatabase.RunCommand<MongoDB.Bson.BsonDocument>(new MongoDB.Bson.BsonDocument("ping", 1));
 
         Log.Information("✓ MongoDB connected successfully: {Database}", databaseName);
+
+        // For 'decloud secrets replace database', before it changes anything.
+        if (args.Contains("--check-database"))
+        {
+            var check = mongoDatabase.GetCollection<MongoDB.Bson.BsonDocument>("connectionChecks");
+            check.InsertOne(new MongoDB.Bson.BsonDocument("at", DateTime.UtcNow));
+            check.DeleteMany(Builders<MongoDB.Bson.BsonDocument>.Filter.Empty);
+            Console.WriteLine($"nodes: {mongoDatabase.GetCollection<MongoDB.Bson.BsonDocument>("nodes").CountDocuments(Builders<MongoDB.Bson.BsonDocument>.Filter.Empty)}");
+            return;
+        }
     }
     catch (Exception ex)
     {
-        Log.Warning(ex, "MongoDB connection failed - falling back to in-memory storage");
-        mongoDatabase = null;
+        // Not on without it: an Orchestrator that knows no nodes answers each of them that its
+        // login is wrong, and their owners would have to register them again. systemd tries again.
+        // The driver quotes a malformed address, password and all, so that one isn't passed on.
+        var problem = ex is MongoConfigurationException or FormatException
+            ? "ConnectionStrings:MongoDB is not a valid address"
+            : ex.GetBaseException().Message;
+        Log.Fatal("The database can't be used: {Problem}", problem);
+        Log.CloseAndFlush();
+        Environment.Exit(1);
     }
 }
 else
@@ -423,7 +442,7 @@ builder.Services.AddSwaggerGen(c =>
 
 // JWT Authentication
 // IMPORTANT: Jwt:Key MUST be set via appsettings.json or environment variable (Jwt__Key).
-// After rotating the key, all nodes must re-register to receive new JWT tokens.
+// To replace it, use 'sudo decloud secrets replace login' on the server.
 var jwtKey = builder.Configuration["Jwt:Key"];
 if (string.IsNullOrWhiteSpace(jwtKey) || jwtKey.StartsWith("CHANGE_ME"))
 {
@@ -432,6 +451,16 @@ if (string.IsNullOrWhiteSpace(jwtKey) || jwtKey.StartsWith("CHANGE_ME"))
     throw new InvalidOperationException(
         "JWT signing key is not configured. Set Jwt:Key in appsettings.json or via environment variable Jwt__Key.");
 }
+var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey));
+
+// While the key is being replaced: the key from before, good for one thing only, the very
+// tokens that the nodes have now. So they stay online until each has registered again;
+// otherwise all would look dead at once, and their VMs would be moved.
+var oldJwtKey = builder.Configuration["Jwt:OldKeyForNodes"];
+var oldSigningKey = string.IsNullOrWhiteSpace(oldJwtKey) || oldJwtKey == jwtKey
+    ? null
+    : new SymmetricSecurityKey(Encoding.UTF8.GetBytes(oldJwtKey));
+
 var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "orchestrator";
 var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "orchestrator-client";
 
@@ -450,7 +479,7 @@ builder.Services.AddAuthentication(options =>
         ValidateIssuerSigningKey = true,
         ValidIssuer = jwtIssuer,
         ValidAudience = jwtAudience,
-        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey))
+        IssuerSigningKeys = oldSigningKey is null ? [signingKey] : [signingKey, oldSigningKey]
     };
 
     // Allow SignalR and WebSocket proxy to use token from query string
@@ -458,6 +487,14 @@ builder.Services.AddAuthentication(options =>
     {
         OnTokenValidated = async context =>
         {
+            var isNode = context.Principal?.IsInRole("node") == true;
+            var withNewKey = ReferenceEquals(context.SecurityToken.SigningKey, signingKey);
+            if (!withNewKey && !isNode)
+            {
+                context.Fail("The token was made with a key that is no longer used");
+                return;
+            }
+
             // Check JWT revocation list
             var jti = context.Principal?.FindFirst("jti")?.Value;
             if (!string.IsNullOrEmpty(jti))
@@ -477,9 +514,9 @@ builder.Services.AddAuthentication(options =>
             // Node.CurrentJti, so every earlier token for that node (and any
             // token for a node that no longer exists) is refused here. Fails
             // closed: no node_id, no jti, no node record or a different jti.
-            if (context.Principal?.IsInRole("node") == true)
+            if (isNode)
             {
-                var nodeId = context.Principal.FindFirst("node_id")?.Value;
+                var nodeId = context.Principal!.FindFirst("node_id")?.Value;
                 var node = string.IsNullOrEmpty(nodeId)
                     ? null
                     : await context.HttpContext.RequestServices
@@ -490,7 +527,22 @@ builder.Services.AddAuthentication(options =>
                     !string.Equals(node.CurrentJti, jti, StringComparison.Ordinal))
                 {
                     context.Fail("Node token is not the node's current token");
+                    return;
                 }
+
+                if (withNewKey) return;
+
+                // The old key may be known to others, who could write anything into a token
+                // made with it. So it must be, letter for letter, the token we gave this node.
+                var token = (context.SecurityToken as JsonWebToken)?.EncodedToken ?? "";
+                if (node.ApiKeyHash != Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(token))))
+                {
+                    context.Fail("The token was made with a key that is no longer used");
+                    return;
+                }
+
+                // 'decloud secrets' on the server looks for this line.
+                Log.Warning("Node {NodeName} still uses the old login key. On the node: sudo decloud register", node.Name);
             }
         },
         OnMessageReceived = context =>

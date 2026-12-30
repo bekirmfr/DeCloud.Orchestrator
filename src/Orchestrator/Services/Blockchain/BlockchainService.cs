@@ -58,6 +58,7 @@ public class BlockchainService : IBlockchainService
         return (await transfers.GetAllChangesAsync(filter))
             .Where(t => !t.Log.Removed)
             .Where(t => !IsSame(t.Event.From, _config.EscrowContractAddress) && !IsSame(t.Event.From, _config.CompanyWalletAddress))
+            .Where(t => !_config.FormerCompanyWallets.Split(',', StringSplitOptions.TrimEntries).Contains(t.Event.From, StringComparer.OrdinalIgnoreCase))
             .OrderBy(t => (long)t.Log.BlockNumber.Value).ThenBy(t => (long)t.Log.LogIndex.Value)
             .Select(t => new UsdcTransfer(
                 t.Log.TransactionHash, (long)t.Log.LogIndex.Value, (long)t.Log.BlockNumber.Value,

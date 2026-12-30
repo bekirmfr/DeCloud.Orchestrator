@@ -411,7 +411,7 @@ public class VmsController : ControllerBase
             ? parsed
             : QualityTier.Standard;
 
-        // Minimal spec: constraints and tier are all that matter for this preview.
+        // Minimal spec: constraints, tier and GPU are all that matter for this preview.
         // ComputePointCost = 0 (default) means the capacity-points check always
         // passes — resource-based rejections don't mask constraint mismatches.
         var previewSpec = request.Spec ?? new VmSpec
@@ -420,7 +420,8 @@ public class VmsController : ControllerBase
             MemoryBytes = 256L * 1024 * 1024,
             DiskBytes = 1L * 1024 * 1024 * 1024,
             QualityTier = tier,
-            GpuMode = GpuMode.None,
+            GpuMode = request.GpuMode,
+            GpuVramBytes = request.GpuVramBytes,
             ReplicationFactor = 0,
             Constraints = request.Constraints
         };
@@ -471,7 +472,9 @@ public class VmsController : ControllerBase
     public record SchedulingPreviewRequest(
         List<Constraint>? Constraints,
         string? QualityTier,
-        VmSpec? Spec = null);
+        VmSpec? Spec = null,
+        GpuMode GpuMode = GpuMode.None,
+        long? GpuVramBytes = null);
 
     public record SchedulingPreviewResponse(
         int TotalOnline,
