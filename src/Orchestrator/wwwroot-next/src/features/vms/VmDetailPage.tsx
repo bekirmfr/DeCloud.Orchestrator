@@ -7,13 +7,12 @@ import { allowedActions, normalizeStatus, unpaidStopTime, wasStoppedUnpaid, type
 import { copySummary } from "./vmCopies";
 import { CopyReadersNote, OpenCopies } from "./CopyLockCard";
 import "./migration.css";
-import { webAddresses } from "./webAddresses";
+import { ConnectCard } from "./ConnectCard";
 import { ActivityCard } from "./ActivityCard";
 import { canMigrate, isSwitchingOver, vmBadge } from "./migration";
 import { MigrationCard } from "./MigrationCard";
 import { MoreNodesForVm, NewTermsOfNode } from "./VmTerms";
 import { isAccepted } from "../nodes/nodeTerms";
-import { SshAccess } from "../direct-access/SshAccess";
 import { ExportCard } from "./ExportCard";
 import { CheckCard } from "./CheckCard";
 import { DeleteVmQuestion, SnapshotsCard } from "./SnapshotsCard";
@@ -105,19 +104,6 @@ function MetricsPanel({ metrics }: { metrics: VmMetrics }) {
       <Row k="Net RX / TX" v={`${fmtBytes(metrics.networkRxBytes)} / ${fmtBytes(metrics.networkTxBytes)}`} />
     </Card>
   );
-}
-
-function WebAddresses({ vm }: { vm: VmDetail }) {
-  const running = normalizeStatus(vm.status) === "Running";
-  return webAddresses(vm.ingressConfig).map(({ host, pending }, i) => (
-    <Row key={host} k={i === 0 ? "Web address" : ""} v={
-      <span style={{ overflowWrap: "anywhere" }}>
-        {pending ? <>{host} (<Link to="domains">not set up yet</Link>)</>
-          : running ? <a href={`https://${host}`} target="_blank" rel="noopener noreferrer">{host} ↗</a>
-          : host}
-      </span>
-    } />
-  ));
 }
 
 function CopiesCard({ vm, versions }: { vm: VmDetail; versions?: CopyVersions | null }) {
@@ -322,10 +308,7 @@ export function VmDetailPage() {
         </Card>
 
         <Card title="Connect">
-          <WebAddresses vm={vm} />
-          <SshAccess api={api} vmId={id} running={normalizeStatus(vm.status) === "Running"} createdAt={vm.createdAt} keyOnly={!!vm.spec.sshKeyOnly} />
-          <Row k="Private IP" v={vm.networkConfig?.privateIp} />
-          {vm.networkConfig?.hostname && <Row k="Hostname" v={vm.networkConfig.hostname} />}
+          <ConnectCard api={api} vm={vm} />
         </Card>
 
         <Card title="Details">

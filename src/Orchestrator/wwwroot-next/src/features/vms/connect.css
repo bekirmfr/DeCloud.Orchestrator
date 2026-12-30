@@ -1,0 +1,24 @@
+.connect-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--text-sm);
+}
+.connect-row > :first-child { color: var(--text-secondary); white-space: nowrap; }
+.connect-value { font-family: var(--font-mono); font-size: 12.5px; text-align: right; min-width: 0; overflow-wrap: anywhere; }
+.connect-value button { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+.connect-value button:disabled { cursor: default; }
+.connect-open { color: var(--text-accent); }
+.connect-open:hover { text-decoration: underline; }
+
+.connect-copy { color: var(--text-tertiary); margin-right: 8px; vertical-align: -2px; }
+.connect-copy:hover, .connect-copy.is-copied { color: var(--text-accent); }
+
+/* Without a mouse there is no hover: there the icon always shows. */
+@media (hover: hover) {
+  .connect-copy { opacity: 0; transition: opacity var(--dur) var(--ease); }
+  .connect-row:hover .connect-copy, .connect-copy:focus-visible, .connect-copy.is-copied { opacity: 1; }
+}
