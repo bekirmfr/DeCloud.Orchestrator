@@ -172,6 +172,12 @@ public class PaymentConfig
     /// the key stays with the people who run the company.
     /// </summary>
     public string CompanyWalletAddress { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Wallets the company used before, separated by commas. USDC that comes from one of them
+    /// is the company's own money moving house, so it must not count as credits bought.
+    /// </summary>
+    public string FormerCompanyWallets { get; set; } = string.Empty;
     
     // Orchestrator wallet (for signing settlement txs)
     public string OrchestratorWalletAddress { get; set; } = string.Empty;

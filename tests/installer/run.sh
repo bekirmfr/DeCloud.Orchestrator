@@ -16,12 +16,12 @@ work="$(mktemp -d)"
 name="decloud-installer-test"
 
 cleanup() {
-    docker rm -f "$name" "$name-mongo" > /dev/null 2>&1 || true
+    docker rm -f "$name" "$name-mongo" "$name-chain" > /dev/null 2>&1 || true
     docker network rm "$name" > /dev/null 2>&1 || true
     rm -rf "$work"
 }
 trap cleanup EXIT
-docker rm -f "$name" "$name-mongo" > /dev/null 2>&1 || true
+docker rm -f "$name" "$name-mongo" "$name-chain" > /dev/null 2>&1 || true
 docker network rm "$name" > /dev/null 2>&1 || true
 
 step() { echo; echo "── $*"; }
@@ -66,7 +66,9 @@ server="$work/base/app/server"
 cosign_sha="$(sha256sum "$here/cosign" | cut -d' ' -f1)"
 sed -i -E "s|^RELEASES_URL=.*|RELEASES_URL=http://localhost:8000/releases|
     s|^(COSIGN_SHA256_[A-Z0-9]+)=.*|\1=$cosign_sha|" "$server/install.sh"
-sed -i -E 's|^RELEASES_API=.*|RELEASES_API=http://localhost:8000/api|; s|^HEALTH_SECONDS=.*|HEALTH_SECONDS=20|' "$server/decloud"
+sed -i -E 's|^RELEASES_API=.*|RELEASES_API=http://localhost:8000/api|; s|^HEALTH_SECONDS=.*|HEALTH_SECONDS=20|
+    s|^CLOUDFLARE_API=.*|CLOUDFLARE_API=http://localhost:8000/cloudflare|
+    s|^(    \[cloudflare\]=).*|\1'"$(printf secretpart | sha256sum | cut -d' ' -f1)"'|' "$server/decloud"
 [ "$(grep -c "localhost:8000\|$cosign_sha" "$server/install.sh")" = 3 ] || fail "install.sh has changed; so must this test"
 
 signed_by="https://github.com/bekirmfr/DeCloud.Orchestrator/.github/workflows/release.yml@refs/tags"
@@ -95,20 +97,26 @@ newest v1.0.0
 step "Starting the server"
 docker build -q --network host -t "$name" "$here" > /dev/null
 docker network create "$name" > /dev/null
-docker run -d --name "$name-mongo" --network "$name" --network-alias mongo --tmpfs /data/db mongo:7 > /dev/null
+docker run -d --name "$name-mongo" --network "$name" --network-alias mongo --tmpfs /data/db \
+    -e MONGO_INITDB_ROOT_USERNAME=first -e MONGO_INITDB_ROOT_PASSWORD='secretpart:/@%1' mongo:7 > /dev/null
+database_user() {   # name, password, role
+    docker exec "$name-mongo" mongosh --quiet -u first -p 'secretpart:/@%1' admin --eval \
+        "db.createUser({user: '$1', pwd: '$2', roles: [{role: '$3', db: 'DeCloud'}]})" > /dev/null
+}
 docker run -d --name "$name" --network "$name" --privileged --cgroupns=private \
     --tmpfs /run --tmpfs /tmp -v "$work/www:/www:ro" -v "$here:/test:ro" "$name" > /dev/null
 docker exec -d "$name" python3 /test/releases.py /www
 until on curl -fsS -o /dev/null http://localhost:8000/NEWEST 2>/dev/null; do sleep 0.5; done
 docker cp -q "$server/install.sh" "$name:/root/install.sh"
 docker exec -i "$name" bash -c "cat > /root/install.env" <<'SETTINGS'
-MONGODB_URI="mongodb://mongo:27017/DeCloud"
+MONGODB_URI="mongodb://first:secretpart%3A%2F%40%251@mongo:27017/DeCloud?authSource=admin"
 ORCHESTRATOR_WALLET_ADDRESS="0x1111111111111111111111111111111111111111"
 ORCHESTRATOR_PRIVATE_KEY="0x2222222222222222222222222222222222222222222222222222222222222222"
 BLOCKCHAIN_CHAIN_ID="80002"
 BLOCKCHAIN_RPC_URL="http://user:secretpart@localhost:1/secretpart"
 USDC_TOKEN_ADDRESS="0x3333333333333333333333333333333333333333"
 CLOUDFLARE_TOKEN="secretpart"
+CLOUDFLARE_ZONE_ID="zone1"
 GITHUB_CLIENT_ID="github-id"
 GITHUB_CLIENT_SECRET="secretpart"
 SETTINGS
@@ -173,11 +181,12 @@ works on decloud revert v1.1.0; runs v1.1.0
 
 step "A wrong setting: the old ones come back"
 sh_on "cp /etc/decloud/orchestrator.env /root/before.env
+    cp /etc/decloud/install.env /root/before-install.env
     sed -i 's/^MONGODB_URI=.*/MONGODB_URI=\"nonsense\"/' /etc/decloud/install.env"
 refused on decloud install; says "Going back worked"
 runs v1.1.0
 sh_on "cmp /root/before.env /etc/decloud/orchestrator.env" || fail "the settings from before should be back"
-sh_on "sed -i 's|^MONGODB_URI=.*|MONGODB_URI=\"mongodb://mongo:27017/DeCloud\"|' /etc/decloud/install.env"
+sh_on "cp /root/before-install.env /etc/decloud/install.env"
 works on decloud install --orchestrator-domain new.example.com
 sh_on "grep -qx ORCHESTRATOR_DOMAIN=new.example.com /etc/decloud/install.env" || fail "a changed setting should be saved"
 works on decloud config; says "new.example.com"
@@ -201,6 +210,95 @@ works on decloud revert; runs v1.2.0
 works on decloud restart; runs v1.2.0
 [ "$copy_key" = "$(env_value CopyKeys__PrivateKey)" ] || fail "the key for the copies of VMs changed"
 [ "$fingerprint_key" = "$(env_value SocialSignIn__FingerprintKey)" ] || fail "the key for the fingerprints of connected accounts changed"
+
+# ── Secrets ─────────────────────────────────────────────────────────────────
+# Types the lines given on stdin at a terminal, which the questions need.
+typing() { docker exec -i "$name" script -qefc "$1" /dev/null; }
+settings_now() { on sha256sum /etc/decloud/install.env /etc/decloud/orchestrator.env; }
+unchanged() { [ "$(settings_now)" = "$before" ] || fail "no setting should have changed"; }
+
+step "Lists the secrets, and knows the published ones"
+refused on decloud secrets; says "cloudflare  still the published one"; says "database    not the published one"
+! grep -q secretpart <<< "$out" || fail "the list shows a secret"
+refused on decloud secrets replace; says "Say which one: database, cloudflare, wallet, login"
+
+step "Replaces the database's password, but only for one that works"
+database_user second 'n:w/@%2' readWrite; database_user reader reads read
+before="$(settings_now)"
+refused typing "decloud secrets replace database" <<< $'second\nwrong'; says "Nothing was changed"; unchanged
+refused typing "decloud secrets replace database" <<< $'reader\nreads'; says "Nothing was changed"; unchanged
+runs v1.2.0
+works typing "decloud secrets replace database" <<< $'second\nn:w/@%2'; says "The server uses the new database user"
+! grep -q 'n:w' <<< "$out" || fail "the new password was shown"
+runs v1.2.0
+sh_on "grep -q '^ConnectionStrings__MongoDB=mongodb://second:' /etc/decloud/orchestrator.env" || fail "the new user should be in use"
+docker exec "$name-mongo" mongosh --quiet -u first -p 'secretpart:/@%1' admin --eval "db.dropUser('reader')" > /dev/null
+
+step "Without its database the Orchestrator does not run with an empty one"
+docker stop "$name-mongo" > /dev/null
+refused on decloud restart
+refused sh_on "curl -s http://localhost:5050/health | grep ."
+docker start "$name-mongo" > /dev/null; sleep 3   # with an empty disk: it was in memory
+docker exec "$name-mongo" bash -c "until mongosh --quiet -u first -p 'secretpart:/@%1' admin --eval 1 > /dev/null 2>&1; do sleep 1; done"
+database_user second 'n:w/@%2' readWrite
+works on decloud restart; runs v1.2.0
+
+step "Replaces the Cloudflare token, but only for one that may change records"
+before="$(settings_now)"
+refused typing "decloud secrets replace cloudflare" <<< reads; says "does not let this token change DNS records"; unchanged
+refused typing "decloud secrets replace cloudflare" <<< other; says "does not let this token see the domain"; unchanged
+works typing "decloud secrets replace cloudflare" <<< good; says "use the new token"
+env_has "Cloudflare__ApiToken=good"; env_has "CentralIngress__DnsApiToken=good"
+[ "$(on curl -fsS http://localhost:8000/cloudflare/records-left | jq .result)" = 0 ] || fail "the test record was left behind"
+runs v1.2.0
+
+step "Replaces the login key while a node stays online"
+node_says() { on node /test/node.mjs "$1"; }
+works node_says register
+works typing "decloud secrets replace login" <<< yes; says "sudo decloud register"
+runs v1.2.0
+works node_says heartbeat; says "accepted"
+refused on decloud secrets; says "'sudo decloud register': test-node"
+refused typing "decloud secrets finish login" <<< yes; says "These nodes have not registered again"
+works node_says register
+works node_says old; says "refused"
+sleep 71   # what the node said with its old login is forgotten
+refused on decloud secrets; says "No online node needs it any more"
+works typing "decloud secrets finish login" <<< yes; says "not good for anything any more"
+works node_says heartbeat; says "accepted"
+env_has "Jwt__OldKeyForNodes="
+works on decloud secrets
+
+step "Moves the money and the payout contract to a new wallet"
+docker build -q --build-context contracts="$repo/contracts" -t decloud-devchain:dev "$repo/dev/chain" > /dev/null
+docker run -d --name "$name-chain" --network "$name" --network-alias chain decloud-devchain:dev > /dev/null
+cast() { docker exec "$name-chain" cast "$@"; }
+until cast chain-id > /dev/null 2>&1; do sleep 0.5; done
+old_key="0x$(openssl rand -hex 32)" new_key="0x$(openssl rand -hex 32)"
+old_wallet="$(cast wallet address "$old_key")" new_wallet="$(cast wallet address "$new_key")"
+docker exec -e DEPLOYER_PRIVATE_KEY="$old_key" -e ORCHESTRATOR_ADDRESS="$old_wallet" -e OUT_FILE=/tmp/deployed.env \
+    "$name-chain" ./deploy.sh > /dev/null
+eval "$(docker exec "$name-chain" cat /tmp/deployed.env)"
+sh_on "sed -i -E '/^(ORCHESTRATOR_WALLET_ADDRESS|ORCHESTRATOR_PRIVATE_KEY|BLOCKCHAIN_RPC_URL|USDC_TOKEN_ADDRESS|REQUIRED_CONFIRMATIONS)=/d' /etc/decloud/install.env
+    printf '%s\n' ORCHESTRATOR_WALLET_ADDRESS=$old_wallet ORCHESTRATOR_PRIVATE_KEY=$old_key BLOCKCHAIN_RPC_URL=http://chain:8545 \
+        USDC_TOKEN_ADDRESS=$USDC_ADDRESS REQUIRED_CONFIRMATIONS=2 >> /etc/decloud/install.env
+    sed -i 's/^Payment__PayoutContractAddress=.*/Payment__PayoutContractAddress=$PAYOUTS_ADDRESS/' /etc/decloud/orchestrator.env"
+works on decloud install
+before="$(settings_now)"
+refused typing "decloud secrets replace wallet" <<< nonsense; says "not a wallet's private key"; unchanged
+works typing "decloud secrets replace wallet" <<< "$new_key"$'\nyes'; says "The server uses the new wallet: $new_wallet"
+! grep -q "${new_key#0x}" <<< "$out" || fail "the new key was shown"
+runs v1.2.0
+for what in owner serverKey; do
+    [ "$(cast call "$PAYOUTS_ADDRESS" "$what()(address)")" = "$new_wallet" ] || fail "the new wallet should be the contract's $what"
+done
+[ "$(cast call "$USDC_ADDRESS" 'balanceOf(address)(uint256)' "$old_wallet")" = 0 ] || fail "the old wallet should be empty"
+env_has "Payment__CompanyWalletAddress=$new_wallet"; env_has "Payment__FormerCompanyWallets=$old_wallet"
+sleep 40   # by now the server has read the blocks in which the money moved
+admins="$(docker exec "$name-mongo" mongosh --quiet -u first -p 'secretpart:/@%1' 'mongodb://localhost/DeCloud?authSource=admin' \
+    --eval "print(db.users.find({Roles: 'Admin'}).map(u => u.WalletAddress).join(), db.creditEntries.countDocuments())")"
+[ "$admins" = "$new_wallet 0" ] || fail "only the new wallet should be admin, and the move is no purchase of credits: $admins"
+[ "$copy_key" = "$(env_value CopyKeys__PrivateKey)" ] || fail "the key for the copies of VMs changed"
 
 step "Says so when the Orchestrator is down"
 on systemctl stop decloud-orchestrator

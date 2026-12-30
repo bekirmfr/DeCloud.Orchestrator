@@ -15,7 +15,7 @@ KEEP=3                                         # versions on the disk
 HEALTH_SECONDS=120
 RELEASES_API="https://api.github.com/repos/bekirmfr/DeCloud.Orchestrator/releases"
 
-COMMANDS="update revert install version status nodes logs restart config help"
+COMMANDS="update revert install version status nodes logs restart config secrets help"
 
 if [ -t 1 ]; then
     RED=$'\033[31m' GREEN=$'\033[32m' YELLOW=$'\033[33m' BOLD=$'\033[1m' NC=$'\033[0m'
@@ -334,7 +334,7 @@ cmd_config() {
     require_install
     need_root config
     local harmless=' ASPNETCORE_ENVIRONMENT OrchestratorClient__BaseUrl Cloudflare__ZoneId Payment__ChainId
-        Payment__CompanyWalletAddress Payment__UsdcTokenAddress Payment__OrchestratorWalletAddress
+        Payment__CompanyWalletAddress Payment__FormerCompanyWallets Payment__UsdcTokenAddress Payment__OrchestratorWalletAddress
         Payment__RequiredConfirmations Payment__MinSettlementAmount Payment__SettlementInterval
         Payment__PayoutContractAddress ' name value
     echo "${BOLD}$ENV_FILE${NC}"
@@ -354,6 +354,276 @@ cmd_config() {
            "  Listens on:      \(.Urls)"' "$CURRENT/appsettings.Production.json"
     echo
     echo "To change a setting: sudo nano $SETTINGS, then sudo decloud install"
+}
+
+# ── Secrets ─────────────────────────────────────────────────────────────────
+# Four secrets of the live server were once published with the source code. These are the
+# SHA-256 sums of the published values, so that 'decloud secrets' can say whether one of them
+# is still in use without knowing it.
+
+SECRETS="database cloudflare wallet login"
+CLOUDFLARE_API="https://api.cloudflare.com/client/v4"
+declare -A PUBLISHED=(
+    [database]=097942bdb921e4dd7e902dab96859d0c5162412caf54abc3153407d22416889b
+    [cloudflare]=b0fd615c621961e1f492d302977a3ec814bbe925cc08889e253cb2e62059c3a5
+    [wallet]=c4bb5ce952a4ff3dff21b7312763565798eb7a6030e6f4c7403fe161da2f8c5c
+    [login]=c7bfcb6f8fd2aaa6bca8309777c685450083364b877315bf652dad760fc510d7
+)
+
+in_use()  { sed -n "s/^$1=//p" "$ENV_FILE" | tail -1; }
+DATABASE_ADDRESS='^(mongodb(\+srv)?://)([^:@/]*):([^@/]*)@(.+)$'   # 1 start, 3 user, 4 password, 5 the rest
+
+secret_in_use() {
+    local value
+    case "$1" in
+        database)
+            value="$(in_use ConnectionStrings__MongoDB)"
+            [[ "$value" =~ $DATABASE_ADDRESS ]] || return 0
+            value="${BASH_REMATCH[4]//\\/\\\\}"
+            printf '%b' "${value//%/\\x}" ;;
+        cloudflare) in_use Cloudflare__ApiToken | tr -d '\n' ;;
+        wallet) value="$(in_use Payment__OrchestratorPrivateKey)"; value="${value,,}"; printf '%s' "${value#0x}" ;;
+        login) in_use Jwt__Key | tr -d '\n' ;;
+    esac
+}
+is_published() { [ "$(secret_in_use "$1" | sha256sum | cut -d' ' -f1)" = "${PUBLISHED[$1]}" ]; }
+
+# Nodes whose login still needs the old key. Each of them calls every 15 seconds.
+nodes_with_old_login() {
+    journalctl -u "$SERVICE" --since "-70 seconds" --no-pager -o cat 2>/dev/null \
+        | sed -n 's/.*Node "\{0,1\}\([^"]*\)"\{0,1\} still uses the old login key.*/\1/p' | sort -u
+}
+
+ask_secret() {   # question; the answer goes to $answer
+    read -rsp "$1: " answer || true
+    echo
+    [ -n "$answer" ] || die "Nothing was typed. Nothing was changed."
+}
+ask_yes() {
+    local reply
+    read -rp "$1 Type yes to go on: " reply || true
+    [ "${reply,,}" = yes ] || die "Nothing was changed."
+}
+
+# use_settings <name> <value> ...: writes them into the settings file and restarts with them,
+# as 'decloud install' does. If the Orchestrator isn't healthy, all is as before.
+use_settings() {
+    local new
+    SETTINGS_BEFORE="$(mktemp -d /run/decloud-secrets.XXXXXX)"   # in memory, for root alone
+    cp -p "$SETTINGS" "$SETTINGS_BEFORE/install.env"
+    trap 'install -m 600 "$SETTINGS_BEFORE/install.env" "$SETTINGS"; rm -rf "$SETTINGS_BEFORE"' EXIT
+    new="$(mktemp "$SETTINGS.XXXXXX")"   # mktemp makes it readable for root alone
+    cat "$SETTINGS" > "$new"
+    while [ $# -gt 0 ]; do
+        sed -i -E "/^(export )?$1=/d" "$new"
+        printf '%s=%q\n' "$1" "$2" >> "$new"
+        shift 2
+    done
+    mv "$new" "$SETTINGS"
+    bash "$INSTALLER" --yes --release "$(current)" || return 1
+    trap - EXIT
+    rm -rf "$SETTINGS_BEFORE"
+}
+
+cmd_secrets() {
+    require_install
+    need_root secrets
+    local answer
+    case "${1:-list}" in
+        list) [ $# -le 1 ] || die "See: decloud help secrets"; list_secrets; return ;;
+        replace|finish) ;;
+        *) die "secrets doesn't know '$1'. See: decloud help secrets" ;;
+    esac
+    [ $# -eq 2 ] && [[ " $SECRETS " == *" $2 "* ]] || die "Say which one: ${SECRETS// /, }. See: decloud help secrets"
+    is_version "$(current)" || die "The version that runs is from before there were releases. Use: sudo decloud update"
+    [ -f "$SETTINGS" ] || die "$SETTINGS is missing."
+    if [ "$1" = finish ]; then
+        [ "$2" = login ] || die "Only login has a second part. See: decloud help secrets"
+        finish_login
+    else
+        "replace_$2"
+    fi
+}
+
+list_secrets() {
+    local name problems=0 old
+    for name in $SECRETS; do
+        if [ -z "$(secret_in_use "$name")" ]; then
+            warn "$(printf '%-11s' "$name") not set"
+        elif is_published "$name"; then
+            bad "$(printf '%-11s' "$name") still the published one. To replace it: sudo decloud secrets replace $name"
+            problems=1
+        else
+            good "$(printf '%-11s' "$name") not the published one"
+        fi
+    done
+    if [ -n "$(in_use Jwt__OldKeyForNodes)" ]; then
+        problems=1
+        old="$(nodes_with_old_login | paste -sd, | sed 's/,/, /g')"
+        warn "The old login key is still accepted for nodes that have not registered again."
+        if [ -n "$old" ]; then echo "  Still to do on these nodes, 'sudo decloud register': $old"
+        else echo "  No online node needs it any more. To end this: sudo decloud secrets finish login"; fi
+    fi
+    return "$problems"
+}
+
+replace_database() {
+    local address user password found known
+    address="$(in_use ConnectionStrings__MongoDB)"
+    [[ "$address" =~ $DATABASE_ADDRESS ]] || die "The database address in the settings has no user and password."
+    local start="${BASH_REMATCH[1]}" old_user="${BASH_REMATCH[3]}" rest="${BASH_REMATCH[5]}"
+    cat <<TEXT
+First make a second user for the database, so that the old one keeps working until the end:
+  1. https://cloud.mongodb.com > your project > Database Access > Add New Database User
+  2. Password, choose a name other than $old_user, and let it make a password. Copy it.
+  3. Give it the same rights as $old_user, and save. It works after about a minute.
+
+TEXT
+    read -rp "Name of the new user: " user || true
+    [ -n "$user" ] || die "Nothing was typed. Nothing was changed."
+    ask_secret "Its password (it stays invisible)"; password="$answer"
+    address="$start$(jq -rn --arg v "$user" '$v|@uri'):$(jq -rn --arg v "$password" '$v|@uri')@$rest"
+
+    echo "Trying it, while the server still uses the old one ..."
+    if ! found="$(cd "$CURRENT" && ConnectionStrings__MongoDB="$address" timeout 90 dotnet Orchestrator.dll --check-database 2>&1)"; then
+        grep -o "The database can't be used.*" <<< "$found" | head -1 | sed 's/^/  /' || true
+        die "The database does not accept it, or the new user may not write. Nothing was changed."
+    fi
+    found="$(sed -n 's/^nodes: //p' <<< "$found")"
+    known="$(get /api/system/stats | jq -r '.data.totalNodes // 0' || echo 0)"
+    [ "${found:-0}" -ge "$known" ] || die "The new user sees $found nodes and the server knows $known. Is that the same database? Nothing was changed."
+    good "It works."
+
+    use_settings MONGODB_URI "$address" || die "The server still uses the old password."
+    echo
+    good "The server uses the new database user."
+    echo "Now delete the old one: https://cloud.mongodb.com > Database Access > $old_user > Delete"
+    echo "Then look once more: decloud status"
+}
+
+# cloudflare <token> <method> <path> [body]. The token goes through stdin, not the command line.
+cloudflare() {
+    curl -sS --max-time 20 -X "$2" -K - ${4:+-H "Content-Type: application/json" --data "$4"} "$CLOUDFLARE_API$3" \
+        <<< "header = \"Authorization: Bearer $1\""
+}
+replace_cloudflare() {
+    local zone domain record reply old
+    zone="$(in_use Cloudflare__ZoneId)" old="$(secret_in_use cloudflare)"
+    [ -n "$zone" ] || die "The settings have no Cloudflare zone (CLOUDFLARE_ZONE_ID)."
+    cat <<'TEXT'
+First make a new token:
+  1. https://dash.cloudflare.com/profile/api-tokens > Create Token > "Edit zone DNS"
+  2. Permissions: Zone / DNS / Edit, and add Zone / Zone / Read
+  3. Zone Resources: Include / Specific zone / your domain. Create it and copy it.
+
+TEXT
+    ask_secret "The new token (it stays invisible)"
+    [[ "$answer" =~ ^[A-Za-z0-9_-]+$ ]] || die "That does not look like a Cloudflare token. Nothing was changed."
+    [ "$answer" != "$old" ] || die "That is the token the server already uses."
+
+    echo "Trying it: a DNS record is made and removed again ..."
+    reply="$(cloudflare "$answer" GET "/zones/$zone")" || die "Can't reach Cloudflare. Nothing was changed."
+    domain="$(jq -r '.result.name // empty' <<< "$reply" 2>/dev/null || true)"
+    [ -n "$domain" ] || die "Cloudflare does not let this token see the domain (Zone / Zone / Read). Nothing was changed."
+    reply="$(cloudflare "$answer" POST "/zones/$zone/dns_records" \
+        "{\"type\":\"TXT\",\"name\":\"_decloud-check.$domain\",\"content\":\"\\\"check\\\"\",\"ttl\":60}")" || true
+    record="$(jq -r '.result.id // empty' <<< "$reply" 2>/dev/null || true)"
+    [ -n "$record" ] || die "Cloudflare does not let this token change DNS records (Zone / DNS / Edit). Nothing was changed."
+    cloudflare "$answer" DELETE "/zones/$zone/dns_records/$record" > /dev/null \
+        || warn "The record _decloud-check.$domain could not be removed. Remove it at Cloudflare."
+    good "It works."
+
+    use_settings CLOUDFLARE_TOKEN "$answer" || die "The server still uses the old token."
+    echo
+    # The Orchestrator hands the token to Caddy after its start.
+    local give_up=$((SECONDS + 60))
+    while [ -n "$old" ] && curl -fsS --max-time 5 http://localhost:2019/config/ 2>/dev/null | grep -qF -- "$old"; do
+        [ "$SECONDS" -lt "$give_up" ] \
+            || die "The server uses the new token, but Caddy still has the old one. Don't delete the old one yet. See: decloud logs"
+        sleep 3
+    done
+    good "The server and Caddy use the new token."
+    echo "Now delete the old one: https://dash.cloudflare.com/profile/api-tokens"
+}
+
+replace_wallet() {
+    local script="$CURRENT/server/tools/replace-wallet.mjs" old new former blocks late
+    command -v node > /dev/null || die "This needs Node.js 20 or newer: https://nodejs.org/en/download"
+    old="$(in_use Payment__OrchestratorWalletAddress)"
+    cat <<TEXT
+The wallet $old
+receives the customers' payments, pays suppliers, and is the website's admin. All of that
+moves to a new wallet.
+
+First make a new wallet:
+  1. In your wallet app, make a new account from a new secret phrase, not a second account of
+     the phrase you have. Write the phrase down on paper.
+  2. Copy its private key. In MetaMask: Account details > Private keys.
+Until this is done, don't buy credits.
+
+TEXT
+    ask_secret "The new wallet's private key (it stays invisible)"
+    new="$(DECLOUD_NEW_KEY="$answer" node "$script" address)" || die "Nothing was changed."
+    blocks="$(mktemp /run/decloud-secrets.XXXXXX)"
+    DECLOUD_NEW_KEY="$answer" DECLOUD_BLOCK_FILE="$blocks" node "$script" move \
+        || die "The server still uses the old wallet. To go on where it stopped, run this again with the same new wallet."
+
+    former="$(in_use Payment__FormerCompanyWallets)"
+    local change=(ORCHESTRATOR_WALLET_ADDRESS "$new" ORCHESTRATOR_PRIVATE_KEY "$answer" COMPANY_WALLET_ADDRESS "$new"
+        FORMER_COMPANY_WALLETS "${former:+$former,}$old")
+    use_settings "${change[@]}" \
+        || die "The money and the contract are with the new wallet, but the server still uses the old one. Run this again with the same new wallet."
+    echo
+    good "The server uses the new wallet: $new"
+    late="$(node "$script" late "$(cat "$blocks")" || echo "  (could not look for them)")"
+    rm -f "$blocks"
+    if [ -n "$late" ]; then
+        warn "These payments went to the old wallet during the change and gave no credits:"
+        echo "$late"
+    fi
+    echo "Sign in to the website with the new wallet: it is the admin now, and the old one is not."
+    echo "Never use the old wallet again. Whatever is sent to it can be taken by others."
+}
+
+replace_login() {
+    [ -z "$(in_use Jwt__OldKeyForNodes)" ] || die "This is already under way. See: sudo decloud secrets"
+    if is_published database; then
+        warn "Replace the database's password first: who can read the database can use the old login key longer."
+        ask_yes "Replace the login key all the same?"
+    fi
+    cat <<'TEXT'
+The server makes the new key itself. Afterwards:
+  - Everybody has to sign in to the website again.
+  - The nodes stay online with their old login, and nothing happens to the VMs.
+  - On every node you run 'sudo decloud register', and then here 'sudo decloud secrets finish login'.
+
+TEXT
+    ask_yes "Make the new key now?"
+    use_settings JWT_SECRET_KEY "$(openssl rand -base64 32)" OLD_JWT_KEY_FOR_NODES "$(secret_in_use login)" \
+        || die "The server still uses the old key."
+    echo
+    good "The server uses the new login key."
+    echo "Now, on every node:            sudo decloud register"
+    echo "To see which are still to do:  sudo decloud secrets"
+    echo "When all are done, here:       sudo decloud secrets finish login"
+}
+
+finish_login() {
+    local old away
+    [ -n "$(in_use Jwt__OldKeyForNodes)" ] || die "There is nothing to finish."
+    old="$(nodes_with_old_login)"
+    [ -z "$old" ] || die "These nodes have not registered again. Without the old key they would look dead, and their VMs would be moved:
+$(sed 's/^/  /' <<< "$old")
+On each of them: sudo decloud register. If you did that just now, wait a minute."
+    away="$(get /api/nodes/search | jq -r '.data[]? | select(.isOnline | not) | .operatorName' || true)"
+    if [ -n "$away" ]; then
+        warn "These nodes are offline. When they are back, they need 'sudo decloud register':"
+        sed 's/^/  /' <<< "$away"
+        ask_yes "End it without them?"
+    fi
+    use_settings OLD_JWT_KEY_FOR_NODES "" || die "The old key is still accepted for nodes."
+    echo
+    good "The old login key is not good for anything any more."
 }
 
 # ── Help ────────────────────────────────────────────────────────────────────
@@ -379,6 +649,7 @@ Every day
 Settings
   config            Show the settings, with every secret hidden
   install           Use changed settings
+  secrets           Replace passwords, keys and tokens that others know
 
 Help
   help <command>    Everything about one command, with examples
@@ -618,6 +889,52 @@ Examples
     sudo decloud install
 
 See also: decloud help install
+HELP
+    ;;
+    secrets) cat <<'HELP'
+sudo decloud secrets
+sudo decloud secrets replace <name>
+sudo decloud secrets finish login
+
+Shows whether the server still uses a secret that was once published with the
+source code, and replaces it. No secret is ever shown, and what you type stays
+invisible. Do one at a time, in this order:
+
+  database      The password of the MongoDB database
+  cloudflare    The token for the DNS records and the VMs' certificates
+  wallet        The wallet that takes payments, pays suppliers and is the admin
+  login         The key behind every sign-in, of people and of nodes
+
+What happens
+  1. It says what to prepare, and asks for the new value.
+  2. It tries the new value. If it doesn't work, nothing changes.
+  3. The Orchestrator restarts with it. The website is away for a moment.
+     Running VMs keep running. If the Orchestrator is not healthy, the old
+     value comes back.
+  4. It says what to delete, so that the old value is worth nothing.
+
+  The wallet's money and its payout contract move to the new wallet before
+  step 3. If that is interrupted, run it again with the same new wallet.
+
+  For login the nodes keep working with their old login until you have run
+  'sudo decloud register' on each. 'finish login' then ends the old key.
+
+One key is not in the list and must never change: CopyKeys__PrivateKey opens
+the encrypted copies of all VMs.
+
+Examples
+  What is still to do?
+    sudo decloud secrets
+
+  A new password for the database:
+    sudo decloud secrets replace database
+
+  A new login key, from start to end:
+    sudo decloud secrets replace login
+    sudo decloud register                  (on every node)
+    sudo decloud secrets finish login
+
+See also: decloud help config, decloud help status
 HELP
     ;;
     help) cat <<'HELP'

@@ -35,7 +35,7 @@ done
 server="$app/server"
 mkdir -p "$server/tools" "$server/contracts" "$server/src/Orchestrator/wwwroot-next/node_modules/ethers"
 install -m 755 "$repo/install.sh" "$repo/cli/decloud" "$server/"
-cp "$repo/tools/deploy-payouts.mjs" "$server/tools/"
+cp "$repo/tools/deploy-payouts.mjs" "$repo/tools/replace-wallet.mjs" "$server/tools/"
 cp "$repo/contracts/DeCloudPayouts.bin" "$server/contracts/"
 cp "$src/appsettings.json" "$server/src/Orchestrator/"
 echo '{}' > "$server/src/Orchestrator/wwwroot-next/package.json"

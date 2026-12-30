@@ -99,11 +99,28 @@ if (!string.IsNullOrEmpty(mongoConnectionString))
         mongoDatabase.RunCommand<MongoDB.Bson.BsonDocument>(new MongoDB.Bson.BsonDocument("ping", 1));
 
         Log.Information("✓ MongoDB connected successfully: {Database}", databaseName);
+
+        // For 'decloud secrets replace database', before it changes anything.
+        if (args.Contains("--check-database"))
+        {
+            var check = mongoDatabase.GetCollection<MongoDB.Bson.BsonDocument>("connectionChecks");
+            check.InsertOne(new MongoDB.Bson.BsonDocument("at", DateTime.UtcNow));
+            check.DeleteMany(Builders<MongoDB.Bson.BsonDocument>.Filter.Empty);
+            Console.WriteLine($"nodes: {mongoDatabase.GetCollection<MongoDB.Bson.BsonDocument>("nodes").CountDocuments(Builders<MongoDB.Bson.BsonDocument>.Filter.Empty)}");
+            return;
+        }
     }
     catch (Exception ex)
     {
-        Log.Warning(ex, "MongoDB connection failed - falling back to in-memory storage");
-        mongoDatabase = null;
+        // Not on without it: an Orchestrator that knows no nodes answers each of them that its
+        // login is wrong, and their owners would have to register them again. systemd tries again.
+        // The driver quotes a malformed address, password and all, so that one isn't passed on.
+        var problem = ex is MongoConfigurationException or FormatException
+            ? "ConnectionStrings:MongoDB is not a valid address"
+            : ex.GetBaseException().Message;
+        Log.Fatal("The database can't be used: {Problem}", problem);
+        Log.CloseAndFlush();
+        Environment.Exit(1);
     }
 }
 else
