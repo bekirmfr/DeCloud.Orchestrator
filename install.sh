@@ -1,42 +1,22 @@
 #!/bin/bash
 #
-# DeCloud Orchestrator Installation Script v3.1.0
+# Installs, updates and reconfigures the DeCloud Orchestrator on an Ubuntu or Debian server.
 #
-# Production-ready installation with:
-# - .NET 8 Runtime
-# - Node.js 20 LTS for frontend build  
-# - MongoDB connection
-# - WireGuard tunnel interface (peers added dynamically during relay registration)
-# - Caddy central ingress with golden master config persistence
-# - Payment system with blockchain integration (NEW v3.0)
-# - Automatic recovery and backup timers
-# - fail2ban SSH protection
+# First install: put install.sh from the newest release and your settings on the server
+# (install.env.example shows them), then:
 #
-# MAJOR CHANGES IN v3.0:
-# - Payment/blockchain configuration with secure secret management
-# - Environment variable file for sensitive data (NEVER in config files)
-# - Pre-deployment validation with helpful error messages
-# - Support for production blockchain integration (Polygon)
+#   sudo bash install.sh --env-file install.env
 #
-# Version: 3.1.0
+# Afterwards 'sudo decloud update' and 'sudo decloud install' run this script.
 #
-# Usage:
-#   sudo ./install.sh \
-#       --mongodb "mongodb+srv://..." \
-#       --orchestrator-wallet "0x..." \
-#       --orchestrator-private-key "0x..." \
-#       --blockchain-rpc "https://polygon-mainnet.g.alchemy.com/v2/..." \
-#       --usdc-token "0x..." \
-#       --ingress-domain vms.stackfi.tech \
-#       --caddy-email admin@stackfi.tech \
-#       --cloudflare-token YOUR_CF_TOKEN \
-#       --cloudflare-zone-id YOUR_ZONE_ID \
-#       --enable-wireguard
+# What it does:
+#   1. Downloads a release and checks its signature. Nothing on the server changes before that.
+#   2. Hands over to the install.sh inside that release, so a release always installs itself.
+#   3. Sets up .NET, WireGuard, Caddy, fail2ban and the firewall, and writes the settings.
+#   4. Lets the decloud command start the version. If it isn't healthy in time, the version
+#      from before runs again, with its settings.
 #
-
 set -e
-
-VERSION="3.1.0"
 
 # Colors
 RED='\033[0;31m'
@@ -56,30 +36,34 @@ log_step() { echo -e "${CYAN}[STEP]${NC} $1"; }
 # Configuration
 # ============================================================
 
-# Paths
 INSTALL_DIR="/opt/decloud"
 CONFIG_DIR="/etc/decloud"
 LOG_DIR="/var/log/decloud"
 CADDY_BACKUP_DIR="/etc/decloud/caddy-backups"
-ENV_FILE="/etc/decloud/orchestrator.env"  # NEW: Environment variables file
-REPO_URL="https://github.com/bekirmfr/DeCloud.Orchestrator.git"
-
-# Cosign — verifies system VM binary release manifests at seed time.
-# Pinned to match CI (release-binaries.yml) and node agent install.sh.
-COSIGN_VERSION="v2.4.1"
-
-# Logging
+ENV_FILE="/etc/decloud/orchestrator.env"      # what the Orchestrator reads
+SETTINGS_FILE="/etc/decloud/install.env"      # what this script reads
 INSTALL_LOG="$LOG_DIR/install.log"
 ENABLE_LOGGING=true
+INSTALLER_COPY="/usr/local/share/decloud/install.sh"   # what the decloud command runs
 
-# Ports
-API_PORT=5050
+# Releases. The signature must come from the release workflow of this repository, run for
+# exactly the version that is asked for.
+RELEASES_URL="https://github.com/bekirmfr/DeCloud.Orchestrator/releases"
+SIGNED_BY="https://github.com/bekirmfr/DeCloud.Orchestrator/.github/workflows/release.yml@refs/tags"
+RELEASE=""            # --release: this version instead of the newest one
+RELEASE_DIR=""        # --release-dir: set by the first half of this script for the second
+ASSUME_YES=false      # --yes: ask nothing
 
-# MongoDB
+# cosign checks signatures: of releases here, and of the system VMs' programs in the
+# Orchestrator. Same version and checksums as in the Dockerfile.
+COSIGN_VERSION="v2.4.1"
+COSIGN_SHA256_AMD64="8b24b946dd5809c6bd93de08033bcf6bc0ed7d336b7785787c080f574b89249b"
+COSIGN_SHA256_ARM64="3b2e2e3854d0356c45fe6607047526ccd04742d20bd44afb5be91fa2a6e7cb4a"
+
 MONGODB_URI=""
 
 # ============================================================
-# Payment/Blockchain Configuration (v3.0)
+# Payment/Blockchain Configuration
 # ============================================================
 
 # Blockchain network
@@ -134,180 +118,168 @@ PRICING_BW_STANDARD=0.005               # Standard (50 Mbps)
 PRICING_BW_PERFORMANCE=0.0201           # Performance (200 Mbps)
 PRICING_BW_UNMETERED=0.002              # Unmetered
 
-# Central Ingress (Caddy)
+# Settings below that are empty get their value in complete_settings.
+API_PORT=""
+
+# Central Ingress (Caddy): on when INGRESS_DOMAIN is set
 INSTALL_CADDY=false
-INGRESS_DOMAIN=""
-ORCHESTRATOR_DOMAIN="decloud.stackfi.tech" # e.g. decloud.stackfi.tech
-ORCHESTRATOR_URL_OVERRIDE=""               # optional: explicit URL override; defaults to https://$ORCHESTRATOR_DOMAIN
 ENABLE_INGRESS="false"
+INGRESS_DOMAIN=""
+ORCHESTRATOR_DOMAIN=""
+ORCHESTRATOR_URL_OVERRIDE=""               # default: https://$ORCHESTRATOR_DOMAIN
 CADDY_EMAIL=""
-CADDY_STAGING=false
 CADDY_DATA_DIR="/var/lib/caddy"
 CADDY_LOG_DIR="/var/log/caddy"
 DNS_PROVIDER="cloudflare"
 CLOUDFLARE_TOKEN=""
 CLOUDFLARE_ZONE_ID=""
 
-# WireGuard (Dynamic Peer Management)
-ENABLE_WIREGUARD=false
+# WireGuard (peers are added by the Orchestrator)
+ENABLE_WIREGUARD=""
 WIREGUARD_INTERFACE="wg-relay-client"
 WIREGUARD_PORT=51821
-TUNNEL_IP="10.20.0.1"
+TUNNEL_IP=""
 TUNNEL_NETWORK="10.20.0.0/16"
 
-# fail2ban
-INSTALL_FAIL2BAN=false
 SKIP_FAIL2BAN=false
 
-# Update mode
-UPDATE_MODE=false
-FORCE_REBUILD=false
+# ============================================================
+# Settings: the file, then the flags, then what runs today
+# ============================================================
 
-# ============================================================
-# Argument Parsing
-# ============================================================
+ENV_FILE_GIVEN=""
+FROM_FLAGS=()        # names of settings to save in the settings file
+
+setting() { printf -v "$1" '%s' "$2"; FROM_FLAGS+=("$1"); }
+value_of() { [ $# -ge 2 ] && [ -n "$2" ] || { log_error "$1 needs a value"; exit 1; }; }
+
+load_settings() {
+    # The file comes first, wherever --env-file stands, so that flags win over it.
+    local args=("$@") i
+    for ((i = 0; i < ${#args[@]}; i++)); do
+        [ "${args[i]}" != --env-file ] || ENV_FILE_GIVEN="${args[i+1]:-}"
+    done
+    if [ -n "$ENV_FILE_GIVEN" ] && [ ! -f "$ENV_FILE_GIVEN" ]; then
+        log_error "--env-file: file not found: $ENV_FILE_GIVEN"
+        exit 1
+    fi
+    if [ -n "$ENV_FILE_GIVEN" ] && [ -f "$SETTINGS_FILE" ] && ! cmp -s "$ENV_FILE_GIVEN" "$SETTINGS_FILE"; then
+        log_error "This server already has its settings in $SETTINGS_FILE."
+        log_error "Change them there and leave --env-file out."
+        exit 1
+    fi
+    local file="${ENV_FILE_GIVEN:-$SETTINGS_FILE}"
+    if [ -f "$file" ]; then
+        # shellcheck disable=SC1090
+        source "$file"
+    fi
+}
+
 parse_args() {
     while [[ $# -gt 0 ]]; do
         case $1 in
-            --no-log)
-                ENABLE_LOGGING=false
-                shift
-                ;;
-            --env-file)
-                # Load secrets/config from a root-only file so they never appear
-                # on the command line (shell history, ps, chat logs). The file sets
-                # the same variables the flags below would. Explicit flags still
-                # override, because parse_args processes them after this sources.
-                if [[ ! -f "$2" ]]; then
-                    log_error "--env-file: file not found: $2"
-                    exit 1
-                fi
-                # shellcheck disable=SC1090
-                set -a; source "$2"; set +a
+            --release)                  value_of "$@"; RELEASE="$2"; shift 2 ;;
+            --release-dir)              value_of "$@"; RELEASE_DIR="$2"; shift 2 ;;
+            --yes|-y)                   ASSUME_YES=true; shift ;;
+            --no-log)                   ENABLE_LOGGING=false; shift ;;
+            --env-file)                 value_of "$@"; shift 2 ;;   # read by load_settings
+            --port)                     value_of "$@"; setting API_PORT "$2"; shift 2 ;;
+            --mongodb)                  value_of "$@"; setting MONGODB_URI "$2"; shift 2 ;;
+            --blockchain-chain-id)      value_of "$@"; setting BLOCKCHAIN_CHAIN_ID "$2"; shift 2 ;;
+            --blockchain-rpc)           value_of "$@"; setting BLOCKCHAIN_RPC_URL "$2"; shift 2 ;;
+            --company-wallet)           value_of "$@"; setting COMPANY_WALLET_ADDRESS "$2"; shift 2 ;;
+            --usdc-token)               value_of "$@"; setting USDC_TOKEN_ADDRESS "$2"; shift 2 ;;
+            --orchestrator-wallet)      value_of "$@"; setting ORCHESTRATOR_WALLET_ADDRESS "$2"; shift 2 ;;
+            --orchestrator-private-key) value_of "$@"; setting ORCHESTRATOR_PRIVATE_KEY "$2"; shift 2 ;;
+            --jwt-secret)               value_of "$@"; setting JWT_SECRET_KEY "$2"; shift 2 ;;
+            --confirmations)            value_of "$@"; setting REQUIRED_CONFIRMATIONS "$2"; shift 2 ;;
+            --min-settlement)           value_of "$@"; setting MIN_SETTLEMENT_AMOUNT "$2"; shift 2 ;;
+            --ingress-domain)           value_of "$@"; setting INGRESS_DOMAIN "$2"; shift 2 ;;
+            --orchestrator-domain)      value_of "$@"; setting ORCHESTRATOR_DOMAIN "$2"; shift 2 ;;
+            --orchestrator-url)         value_of "$@"; setting ORCHESTRATOR_URL_OVERRIDE "$2"; shift 2 ;;
+            --caddy-email)              value_of "$@"; setting CADDY_EMAIL "$2"; shift 2 ;;
+            --cloudflare-token)         value_of "$@"; setting CLOUDFLARE_TOKEN "$2"; shift 2 ;;
+            --cloudflare-zone-id)       value_of "$@"; setting CLOUDFLARE_ZONE_ID "$2"; shift 2 ;;
+            --enable-wireguard)         setting ENABLE_WIREGUARD true; shift ;;
+            --tunnel-ip)                value_of "$@"; setting TUNNEL_IP "$2"; shift 2 ;;
+            --skip-fail2ban)            setting SKIP_FAIL2BAN true; shift ;;
+            --force)                    shift ;;   # nothing is built here any more
+            --escrow-contract|--platform-fee)
+                log_warn "$1 is ignored: it is a setting in appsettings.json"
                 shift 2
                 ;;
-            --port)
-                API_PORT="$2"
-                shift 2
-                ;;
-            --mongodb)
-                MONGODB_URI="$2"
-                shift 2
-                ;;
-                
-            # =====================================================
-            # Blockchain/Payment Arguments (v3.0)
-            # =====================================================
-            --blockchain-chain-id)
-                BLOCKCHAIN_CHAIN_ID="$2"
-                shift 2
-                ;;
-            --blockchain-rpc)
-                BLOCKCHAIN_RPC_URL="$2"
-                shift 2
-                ;;
-            --escrow-contract)
-                log_warn "--escrow-contract is ignored: the old contract is Payment:EscrowContractAddress in appsettings.json"
-                shift 2
-                ;;
-            --company-wallet)
-                COMPANY_WALLET_ADDRESS="$2"
-                shift 2
-                ;;
-            --usdc-token)
-                USDC_TOKEN_ADDRESS="$2"
-                shift 2
-                ;;
-            --orchestrator-wallet)
-                ORCHESTRATOR_WALLET_ADDRESS="$2"
-                shift 2
-                ;;
-            --orchestrator-private-key)
-                ORCHESTRATOR_PRIVATE_KEY="$2"
-                shift 2
-                ;;
-            --jwt-secret)
-                JWT_SECRET_KEY="$2"
-                shift 2
-                ;;
-            --confirmations)
-                REQUIRED_CONFIRMATIONS="$2"
-                shift 2
-                ;;
-            --platform-fee)
-                log_warn "--platform-fee is ignored: it is Payment:PlatformFeeRatio in appsettings.json"
-                shift 2
-                ;;
-            --min-settlement)
-                MIN_SETTLEMENT_AMOUNT="$2"
-                shift 2
-                ;;
-                
-            # =====================================================
-            # Existing Arguments
-            # =====================================================
-            --ingress-domain)
-                INGRESS_DOMAIN="$2"
-                INSTALL_CADDY=true
-                ENABLE_INGRESS="true"
-                shift 2
-                ;;
-            --orchestrator-domain)
-                ORCHESTRATOR_DOMAIN="$2"
-                shift 2
-                ;;
-            --orchestrator-url)
-                ORCHESTRATOR_URL_OVERRIDE="$2"
-                shift 2
-                ;;
-            --caddy-email)
-                CADDY_EMAIL="$2"
-                shift 2
-                ;;
-            --caddy-staging)
-                CADDY_STAGING=true
-                shift
-                ;;
-            --cloudflare-token)
-                CLOUDFLARE_TOKEN="$2"
-                shift 2
-                ;;
-            --cloudflare-zone-id)
-                CLOUDFLARE_ZONE_ID="$2"
-                shift 2
-                ;;
-            --enable-wireguard)
-                ENABLE_WIREGUARD=true
-                shift
-                ;;
-            --tunnel-ip)
-                TUNNEL_IP="$2"
-                shift 2
-                ;;
-            --skip-fail2ban)
-                SKIP_FAIL2BAN=true
-                shift
-                ;;
-            --force)
-                FORCE_REBUILD=true
-                shift
-                ;;
-            --help|-h)
-                show_help
-                exit 0
-                ;;
+            --help|-h)                  show_help; exit 0 ;;
             *)
                 log_error "Unknown option: $1"
-                show_help
+                log_error "All options: bash $0 --help"
                 exit 1
                 ;;
         esac
     done
 }
 
-# ============================================================
-# Initialize Logging
-# ============================================================
+# Settings that used to be given as flags on every update are not in the settings file of an
+# older server. The running version knows them; from now on the file does.
+complete_settings() {
+    local running="$INSTALL_DIR/publish/appsettings.Production.json"
+    if [ -f "$running" ]; then
+        from_running INGRESS_DOMAIN '.CentralIngress | select(.Enabled) | .BaseDomain'
+        from_running ORCHESTRATOR_DOMAIN '.CentralIngress.OrchestratorDomain'
+        from_running CADDY_EMAIL '.CentralIngress.AcmeEmail'
+        from_running ENABLE_WIREGUARD '.WireGuard.Enabled | select(.) | tostring'
+        from_running API_PORT '.Urls | capture(":(?<p>[0-9]+)$").p | select(. != "5050")'
+    fi
+    if [ -z "$TUNNEL_IP" ] && [ -f "/etc/wireguard/${WIREGUARD_INTERFACE}.conf" ]; then
+        TUNNEL_IP=$(sed -n 's|^Address = \([0-9.]*\)/24$|\1|p' "/etc/wireguard/${WIREGUARD_INTERFACE}.conf")
+    fi
+
+    API_PORT="${API_PORT:-5050}"
+    ORCHESTRATOR_DOMAIN="${ORCHESTRATOR_DOMAIN:-decloud.stackfi.tech}"
+    ENABLE_WIREGUARD="${ENABLE_WIREGUARD:-false}"
+    TUNNEL_IP="${TUNNEL_IP:-10.20.0.1}"
+    if [ -n "$INGRESS_DOMAIN" ]; then
+        INSTALL_CADDY=true
+        ENABLE_INGRESS="true"
+    else
+        INSTALL_CADDY=false
+        ENABLE_INGRESS="false"
+    fi
+    ORCHESTRATOR_URL_EFFECTIVE="${ORCHESTRATOR_URL_OVERRIDE:-https://${ORCHESTRATOR_DOMAIN}}"
+}
+
+from_running() {
+    [ -z "${!1}" ] || return 0
+    local value
+    value=$(jq -r "$2 // empty" "$INSTALL_DIR/publish/appsettings.Production.json" 2>/dev/null) || true
+    [ -n "$value" ] || return 0
+    setting "$1" "$value"
+    log_info "$1 is not in the settings file yet, taken from the running version: $value"
+}
+
+# Only after the new version has proved healthy, so a wrong setting is not kept.
+save_settings() {
+    local name new
+    if [ ! -f "$SETTINGS_FILE" ]; then
+        install -m 600 "${ENV_FILE_GIVEN:-/dev/null}" "$SETTINGS_FILE"
+    fi
+    [ ${#FROM_FLAGS[@]} -gt 0 ] || return 0
+    new=$(mktemp "$SETTINGS_FILE.XXXXXX")   # mktemp makes it readable for root alone
+    cat "$SETTINGS_FILE" > "$new"
+    for name in "${FROM_FLAGS[@]}"; do
+        sed -i -E "/^(export )?$name=/d" "$new"
+        printf '%s=%q\n' "$name" "${!name}" >> "$new"
+    done
+    mv "$new" "$SETTINGS_FILE"
+    log_success "Saved in $SETTINGS_FILE: $(printf '%s\n' "${FROM_FLAGS[@]}" | sort -u | paste -sd' ')"
+}
+
+ask() {   # yes when --yes was given
+    [ "$ASSUME_YES" = false ] || return 0
+    local reply
+    read -r -p "$1 (y/N): " reply || true
+    [[ "$reply" =~ ^[Yy]$ ]]
+}
+
 init_logging() {
     if [ "$ENABLE_LOGGING" = false ]; then
         return 0
@@ -319,105 +291,205 @@ init_logging() {
     chmod 644 "$INSTALL_LOG"
     
     # Redirect all output to both terminal and log file
-    exec 1> >(tee -a "$INSTALL_LOG")
+    exec 1> >(tee -a "$INSTALL_LOG" 9>&-)   # not holding the lock
     exec 2>&1
     
     echo "==================================================================="
-    echo "DeCloud Orchestrator Installation v${VERSION}"
+    echo "DeCloud Orchestrator installation"
     echo "Started: $(date '+%Y-%m-%d %H:%M:%S')"
-    echo "Version: $VERSION"
-    echo "Command: $0 $@"
     echo "Log: $INSTALL_LOG"
     echo "==================================================================="
     echo ""
 }
 
-# ============================================================
-# Help Text
-# ============================================================
 show_help() {
-    cat << EOF
-DeCloud Orchestrator Installer v${VERSION}
-With blockchain payment integration
+    cat << 'EOF'
+Installs, updates and reconfigures the DeCloud Orchestrator.
 
-Usage: $0 --mongodb <uri> --orchestrator-wallet <address> --orchestrator-private-key <key> [options]
+First install:
+  sudo bash install.sh --env-file install.env
 
-${GREEN}Required:${NC}
-  --mongodb <uri>                    MongoDB connection string
-  --orchestrator-wallet <address>    Orchestrator's wallet address (0x...)
-  --orchestrator-private-key <key>   Orchestrator's private key (0x...) ${RED}KEEP SECURE!${NC}
+Afterwards:
+  sudo decloud update       the newest release
+  sudo decloud install      changed settings
+  decloud help
 
-${CYAN}Blockchain Configuration (Required for production):${NC}
-  --blockchain-chain-id <id>         Chain ID (80002=Amoy testnet, 137=Polygon mainnet)
-  --blockchain-rpc <url>             RPC endpoint (Alchemy/Infura)
-  --company-wallet <address>         Wallet customers pay to (default: the orchestrator wallet; required on mainnet)
-  --usdc-token <address>             USDC token address on selected chain
+The settings live in /etc/decloud/install.env. install.env.example in the repository
+explains each one. A setting given as a flag is saved there too. Don't give secrets as
+flags: they stay in the shell's history.
 
-${CYAN}Blockchain Configuration (Optional):${NC}
-  --jwt-secret <key>                 JWT secret key (auto-generated if not provided)
-  --confirmations <n>                Block confirmations (default: 12 testnet, 20+ mainnet)
-  --min-settlement <amount>          Min total for a settlement run, in USDC (default: 1.0)
+Options:
+  --env-file <file>                  Your settings, for the first install
+  --release <version>                Install this release instead of the newest one
+  --yes, -y                          Ask nothing
+  --no-log                           Write no log in /var/log/decloud/install.log
 
-${CYAN}Ingress (Recommended):${NC}
-  --ingress-domain <domain>          Domain for VM ingress (e.g., vms.stackfi.tech)
-  --caddy-email <email>              Email for Let's Encrypt certificates
-  --cloudflare-token <token>         Cloudflare API token for DNS-01 challenge
-  --cloudflare-zone-id <id>          Cloudflare Zone ID for DNS management
-  --caddy-staging                    Use Let's Encrypt staging (for testing)
+Required settings:
+  --mongodb <uri>                    MONGODB_URI, secret
+  --orchestrator-wallet <address>    ORCHESTRATOR_WALLET_ADDRESS
+  --orchestrator-private-key <key>   ORCHESTRATOR_PRIVATE_KEY, secret
 
-${CYAN}WireGuard (For CGNAT support):${NC}
-  --enable-wireguard                 Enable WireGuard tunnel interface
-  --tunnel-ip <ip>                   Orchestrator's tunnel IP (default: 10.20.0.1)
+Payments:
+  --blockchain-chain-id <id>         80002 = Polygon Amoy (test money), 137 = Polygon
+  --blockchain-rpc <url>             Address of a blockchain server (Alchemy, Infura, ...)
+  --company-wallet <address>         Wallet customers pay to. Default: the orchestrator
+                                     wallet. Required on Polygon.
+  --usdc-token <address>             The USDC contract on that chain
+  --confirmations <n>                Blocks to wait for a payment (default 12, 20 or more on Polygon)
+  --min-settlement <amount>          Smallest payout run in USDC (default 1.0)
 
-${CYAN}Other:${NC}
-  --port <port>                      API port (default: 5050)
-  --skip-fail2ban                    Skip fail2ban installation
-  --force                            Force clean rebuild
-  --help, -h                         Show this help
+Website:
+  --orchestrator-domain <domain>     Domain of the website
+  --orchestrator-url <url>           Its full address, if it isn't https://<domain>
+  --ingress-domain <domain>          VMs get addresses under this domain. Sets up Caddy.
+  --caddy-email <email>              For the certificates
+  --cloudflare-token <token>         CLOUDFLARE_TOKEN, secret
+  --cloudflare-zone-id <id>          Cloudflare zone of the domain
+  --port <port>                      Port of the Orchestrator itself (default 5050)
 
-${YELLOW}Examples:${NC}
+Other:
+  --enable-wireguard                 The tunnel to nodes behind a home router
+  --tunnel-ip <ip>                   Address of this server in it (default 10.20.0.1)
+  --jwt-secret <key>                 JWT_SECRET_KEY, secret. Made for you if left out.
+  --skip-fail2ban                    Don't install fail2ban
 
-  ${CYAN}# Minimal testnet installation (Polygon Amoy)${NC}
-  $0 \\
-     --mongodb "mongodb+srv://..." \\
-     --orchestrator-wallet "0xYOUR_WALLET" \\
-     --orchestrator-private-key "0xYOUR_PRIVATE_KEY" \\
-     --blockchain-chain-id "80002" \\
-     --blockchain-rpc "https://polygon-amoy.g.alchemy.com/v2/YOUR_KEY" \\
-     --usdc-token "0xUSDC_TOKEN"
+Examples:
+  First install with your settings:
+    sudo bash install.sh --env-file install.env
 
-  ${CYAN}# Full production deployment (Polygon mainnet with ingress and CGNAT)${NC}
-  $0 \\
-     --mongodb "mongodb+srv://..." \\
-     --orchestrator-wallet "0xYOUR_WALLET" \\
-     --orchestrator-private-key "0xYOUR_PRIVATE_KEY" \\
-     --blockchain-chain-id "137" \\
-     --blockchain-rpc "https://polygon-mainnet.g.alchemy.com/v2/YOUR_KEY" \\
-     --usdc-token "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174" \\
-     --confirmations 20 \\
-     --ingress-domain vms.stackfi.tech \\
-     --caddy-email admin@stackfi.tech \\
-     --cloudflare-token YOUR_CF_TOKEN \\
-     --cloudflare-zone-id YOUR_ZONE_ID \\
-     --enable-wireguard
-
-${RED}Security Notes:${NC}
-  - Private key is stored in /etc/decloud/orchestrator.env with 600 permissions
-  - Never commit private key to source control
-  - Use environment variables in production
-  - Rotate keys periodically, except CopyKeys__PrivateKey (it opens the encrypted copies of VMs)
-  - Use separate wallets for testnet and mainnet
-
-${GREEN}Payment System:${NC}
-  - Blockchain integration for deposits and settlements
-  - Automatic deposit monitoring
-  - Billing pauses when a node's heartbeat goes stale
-  - Suppliers withdraw their earnings from a contract themselves
+  A particular release:
+    sudo bash install.sh --env-file install.env --release v1.2.0
 EOF
 }
 
 # ============================================================
-# Security Validation Functions (v3.0)
+# First half: download a release and hand over to it
+# ============================================================
+
+check_machine() {
+    if [ "$EUID" -ne 0 ]; then
+        log_error "This script must be run as root (use sudo)"
+        exit 1
+    fi
+    . /etc/os-release 2>/dev/null || true
+    if [[ "$ID" != "ubuntu" && "$ID" != "debian" ]]; then
+        log_error "Only Ubuntu and Debian are supported, this is: ${PRETTY_NAME:-unknown}"
+        exit 1
+    fi
+    # Both use /opt/decloud/publish and the decloud command.
+    if [ -e /etc/systemd/system/decloud-node-agent.service ]; then
+        log_error "This machine is a DeCloud node. The Orchestrator needs a machine of its own."
+        exit 1
+    fi
+}
+
+take_lock() {
+    [ -z "${DECLOUD_LOCKED:-}" ] || return 0
+    exec 9>/run/lock/decloud.lock
+    if ! flock -n 9; then
+        log_error "Another decloud command is changing the server. Try again when it is done."
+        exit 1
+    fi
+    export DECLOUD_LOCKED=1
+}
+
+# Runs a command and shows what it said only when it fails.
+quiet() {
+    local out
+    if ! out=$("$@" 2>&1); then
+        echo "$out" | tail -30
+        log_error "This failed: $*"
+        return 1
+    fi
+}
+
+install_dependencies() {
+    local package missing=()
+    for package in ca-certificates curl gnupg iproute2 jq openssl ufw; do
+        dpkg -s "$package" > /dev/null 2>&1 || missing+=("$package")
+    done
+    [ ${#missing[@]} -gt 0 ] || return 0
+    log_step "Installing ${missing[*]} ..."
+    export DEBIAN_FRONTEND=noninteractive
+    quiet apt-get update -qq
+    quiet apt-get install -y -qq "${missing[@]}"
+}
+
+install_cosign() {
+    local dest="/usr/local/bin/cosign" arch sha
+    case "$(uname -m)" in
+        x86_64|amd64)  arch="amd64" sha="$COSIGN_SHA256_AMD64" ;;
+        aarch64|arm64) arch="arm64" sha="$COSIGN_SHA256_ARM64" ;;
+        *) log_error "Unsupported processor: $(uname -m)"; exit 1 ;;
+    esac
+    ! echo "$sha  $dest" | sha256sum -c --status 2>/dev/null || return 0
+
+    log_step "Installing cosign ${COSIGN_VERSION} (checks signatures) ..."
+    curl -fsSL --retry 3 --retry-delay 2 -o "$dest.tmp" \
+        "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-${arch}"
+    if ! echo "$sha  $dest.tmp" | sha256sum -c --status; then
+        rm -f "$dest.tmp"
+        log_error "The downloaded cosign has the wrong checksum"
+        exit 1
+    fi
+    chmod 755 "$dest.tmp"
+    mv "$dest.tmp" "$dest"
+}
+
+# Sets RELEASE_DIR to the unpacked release. Everything is checked before it is unpacked.
+get_release() {
+    if [ -z "$RELEASE" ]; then
+        RELEASE=$(curl -fsSLI --retry 3 -o /dev/null -w '%{url_effective}' "$RELEASES_URL/latest") || true
+        RELEASE="${RELEASE##*/}"
+        if [[ "$RELEASE" != v* ]]; then
+            log_error "Found no release at $RELEASES_URL"
+            exit 1
+        fi
+    fi
+    if ! [[ "$RELEASE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+        log_error "Not a release: $RELEASE (a release looks like v1.2.0)"
+        exit 1
+    fi
+
+    mkdir -p "$INSTALL_DIR"
+    rm -rf "$INSTALL_DIR"/.release-*   # left by an attempt that was cut off
+    if [ -s "$INSTALL_DIR/publish.$RELEASE/server/install.sh" ]; then
+        RELEASE_DIR="$INSTALL_DIR/publish.$RELEASE"   # checked when it was unpacked
+        log_success "$RELEASE is on the disk already"
+        return 0
+    fi
+
+    log_step "Downloading $RELEASE ..."
+    local dir tarball="decloud-orchestrator-$RELEASE.tar.gz" file
+    dir=$(mktemp -d "$INSTALL_DIR/.release-XXXXXX")
+    trap 'rm -rf "$INSTALL_DIR"/.release-*' EXIT
+    for file in manifest.json manifest.json.sig manifest.json.pem "$tarball"; do
+        if ! curl -fsSL --retry 3 --retry-delay 2 -o "$dir/$file" "$RELEASES_URL/download/$RELEASE/$file"; then
+            log_error "Can't download $file of $RELEASE. Does that release exist? See $RELEASES_URL"
+            exit 1
+        fi
+    done
+
+    if ! quiet /usr/local/bin/cosign verify-blob \
+        --signature "$dir/manifest.json.sig" --certificate "$dir/manifest.json.pem" \
+        --certificate-identity "$SIGNED_BY/$RELEASE" \
+        --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+        "$dir/manifest.json"; then
+        log_error "The signature of $RELEASE is not right. Nothing was changed."
+        exit 1
+    fi
+    if [ "$(jq -r .version "$dir/manifest.json")" != "$RELEASE" ] \
+        || ! echo "$(jq -r --arg f "$tarball" '.sha256[$f]' "$dir/manifest.json")  $dir/$tarball" | sha256sum -c --status; then
+        log_error "The download is not what was signed as $RELEASE. Nothing was changed."
+        exit 1
+    fi
+    tar -xzf "$dir/$tarball" -C "$dir" --no-same-owner
+    RELEASE_DIR="$dir/app"
+    log_success "$RELEASE is downloaded and its signature is right"
+}
+
+# ============================================================
+# Checks of the settings
 # ============================================================
 
 validate_wallet_address() {
@@ -438,9 +510,7 @@ validate_wallet_address() {
     # Check format (0x followed by 40 hex characters)
     if ! [[ "$wallet" =~ ^0x[a-fA-F0-9]{40}$ ]]; then
         log_warn "$name format may be invalid (expected: 0x + 40 hex chars)"
-        read -p "Continue anyway? (y/N): " -n 1 -r
-        echo
-        if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+        if ! ask "Continue anyway?"; then
             return 1
         fi
     fi
@@ -453,23 +523,21 @@ validate_private_key() {
     
     if [ -z "$key" ]; then
         log_error "Orchestrator private key is required"
-        log_error "Use: --orchestrator-private-key \"0x...\""
+        log_error "Set ORCHESTRATOR_PRIVATE_KEY in the settings file"
         return 1
     fi
     
     # Check for placeholder
     if [ "$key" == "_NEVER_COMMIT_THIS_USE_ENV_VAR_" ]; then
         log_error "Cannot use placeholder private key value"
-        log_error "Provide actual private key via --orchestrator-private-key"
+        log_error "Set ORCHESTRATOR_PRIVATE_KEY in the settings file"
         return 1
     fi
     
     # Check format (0x followed by 64 hex characters)
     if ! [[ "$key" =~ ^0x[a-fA-F0-9]{64}$ ]]; then
         log_warn "Private key format may be invalid (expected: 0x + 64 hex chars)"
-        read -p "Continue anyway? (y/N): " -n 1 -r
-        echo
-        if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+        if ! ask "Continue anyway?"; then
             return 1
         fi
     fi
@@ -537,70 +605,22 @@ check_blockchain_config() {
         fi
         log_success "RPC URL validated"
     fi
-    
-    # Security warning
-    echo ""
-    log_warn "SECURITY REMINDER:"
-    log_warn "  • Private key will be stored in $ENV_FILE with 600 permissions"
-    log_warn "  • Only root can read this file"
-    log_warn "  • Never commit this file to version control"
-    log_warn "  • Rotate keys periodically, but never CopyKeys__PrivateKey"
-    log_warn "  • CopyKeys__PrivateKey opens the encrypted copies of all VMs. If it is lost or changed,"
-    log_warn "    VMs can't be rebuilt from those copies. Keep a spare copy away from this server."
-    log_warn "    The end of this installation shows the command to see it."
-    echo ""
-    
-    read -p "Continue with installation? (y/N): " -n 1 -r
-    echo
-    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-        log_info "Installation cancelled by user"
-        exit 0
-    fi
 }
 
-generate_jwt_secret() {
+choose_jwt_secret() {
+    # A new key signs everyone out and makes every node register again, so the key stays
+    # unless the settings name another one.
     if [ -z "$JWT_SECRET_KEY" ]; then
-        log_info "Generating JWT secret key..."
+        JWT_SECRET_KEY=$(sed -n 's/^Jwt__Key=//p' "$ENV_FILE" 2>/dev/null | tail -1) || true
+    fi
+    if [ -z "$JWT_SECRET_KEY" ]; then
         JWT_SECRET_KEY=$(openssl rand -base64 32)
-        log_success "JWT secret key generated"
-    else
-        log_info "Using provided JWT secret key"
+        log_success "Made a key for logins"
     fi
-    
-    # Validate length
     if [ ${#JWT_SECRET_KEY} -lt 32 ]; then
-        log_error "JWT secret key too short (minimum 32 characters)"
+        log_error "JWT_SECRET_KEY is too short (at least 32 characters)"
         exit 1
     fi
-}
-
-# ============================================================
-# Requirement Checks
-# ============================================================
-
-check_root() {
-    if [ "$EUID" -ne 0 ]; then
-        log_error "This script must be run as root (use sudo)"
-        exit 1
-    fi
-}
-
-check_os() {
-    log_step "Checking operating system..."
-    
-    if [ ! -f /etc/os-release ]; then
-        log_error "Cannot detect OS. Only Ubuntu/Debian supported."
-        exit 1
-    fi
-    
-    . /etc/os-release
-    
-    if [[ "$ID" != "ubuntu" ]] && [[ "$ID" != "debian" ]]; then
-        log_error "Unsupported OS: $ID. Only Ubuntu/Debian supported."
-        exit 1
-    fi
-    
-    log_success "OS: $PRETTY_NAME"
 }
 
 check_resources() {
@@ -634,22 +654,7 @@ check_resources() {
     fi
     
     if [ $issues -gt 0 ]; then
-        log_warn "$issues resource warnings detected. Continue? (y/N)"
-        read -r response
-        if [[ ! "$response" =~ ^[Yy]$ ]]; then
-            exit 1
-        fi
-    fi
-}
-
-check_network() {
-    log_step "Checking network connectivity..."
-    
-    if curl -s --max-time 5 https://github.com > /dev/null 2>&1; then
-        log_success "Internet connectivity OK"
-    else
-        log_error "Cannot reach github.com. Check internet connection."
-        exit 1
+        ask "$issues resource warnings. Continue?" || exit 1
     fi
 }
 
@@ -658,7 +663,7 @@ check_mongodb() {
     
     if [ -z "$MONGODB_URI" ]; then
         log_error "MongoDB URI is required"
-        log_info "Use: --mongodb 'mongodb+srv://...'"
+        log_info "Set MONGODB_URI in the settings file"
         exit 1
     fi
     
@@ -669,11 +674,7 @@ check_cloudflare_token() {
     if [ "$INSTALL_CADDY" = true ] && [ -z "$CLOUDFLARE_TOKEN" ]; then
         log_warn "No Cloudflare token provided"
         log_warn "Wildcard SSL certificates will not be provisioned"
-        log_warn "Continue without SSL? (y/N)"
-        read -r response
-        if [[ ! "$response" =~ ^[Yy]$ ]]; then
-            exit 1
-        fi
+        ask "Continue without SSL?" || exit 1
     fi
 }
 
@@ -696,58 +697,29 @@ check_wireguard_params() {
 }
 
 # ============================================================
-# Installation Functions
+# Programs the server needs
 # ============================================================
 
-install_dependencies() {
-    log_step "Installing system dependencies..."
-    
-    export DEBIAN_FRONTEND=noninteractive
-    
-    apt-get update -qq > /dev/null 2>&1
-    apt-get install -y -qq \
-        curl wget git jq \
-        apt-transport-https \
-        ca-certificates \
-        gnupg \
-        lsb-release \
-        ufw \
-        > /dev/null 2>&1
-    
-log_success "System dependencies installed"
-}
-
-install_cosign() {
-    if command -v cosign &>/dev/null; then
-        local cosign_ver
-        cosign_ver=$(cosign version 2>/dev/null | awk '/GitVersion/{print $NF; exit}')
-        log_success "cosign already installed: ${cosign_ver:-installed}"
+install_dotnet() {
+    if dotnet --list-runtimes 2>/dev/null | grep -q "^Microsoft.AspNetCore.App 8\."; then
+        log_success ".NET 8 is installed"
         return 0
     fi
-
-    log_step "Installing cosign ${COSIGN_VERSION}..."
-
-    local cosign_arch
-    case "$(uname -m)" in
-        x86_64|amd64)  cosign_arch="amd64" ;;
-        aarch64|arm64) cosign_arch="arm64" ;;
-        *)
-            log_error "Unsupported architecture for cosign: $(uname -m)"
-            return 1
-            ;;
-    esac
-
-    local url="https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-${cosign_arch}"
-    local dest="/usr/local/bin/cosign"
-
-    if ! curl -fsSL --retry 3 --retry-delay 2 "$url" -o "${dest}.tmp"; then
-        log_error "Failed to download cosign from $url"
-        rm -f "${dest}.tmp"
-        return 1
+    log_step "Installing .NET 8 ..."
+    export DEBIAN_FRONTEND=noninteractive
+    quiet apt-get update -qq
+    if ! apt-get install -y -qq aspnetcore-runtime-8.0 > /dev/null 2>&1; then
+        # Not in this system's own packages: take it from Microsoft's.
+        local deb
+        deb=$(mktemp)
+        ( . /etc/os-release && quiet curl -fsSL -o "$deb" \
+            "https://packages.microsoft.com/config/$ID/$VERSION_ID/packages-microsoft-prod.deb" )
+        quiet dpkg -i "$deb"
+        rm -f "$deb"
+        quiet apt-get update -qq
+        quiet apt-get install -y -qq aspnetcore-runtime-8.0
     fi
-    chmod +x "${dest}.tmp"
-    mv "${dest}.tmp" "$dest"
-    log_success "cosign ${COSIGN_VERSION} installed"
+    log_success ".NET 8 installed"
 }
 
 install_nodejs() {
@@ -762,32 +734,14 @@ install_nodejs() {
     log_step "Installing Node.js 20 LTS..."
     
     curl -fsSL https://deb.nodesource.com/setup_20.x | bash - > /dev/null 2>&1
-    apt-get install -y -qq nodejs > /dev/null 2>&1
+    quiet apt-get install -y -qq nodejs
     
     log_success "Node.js installed ($(node --version))"
 }
 
-install_dotnet() {
-    if command -v dotnet &> /dev/null; then
-        log_success ".NET SDK already installed"
-        return
-    fi
-    
-    log_step "Installing .NET 8 SDK..."
-    
-    wget -q https://packages.microsoft.com/config/ubuntu/$(lsb_release -rs)/packages-microsoft-prod.deb
-    dpkg -i packages-microsoft-prod.deb > /dev/null 2>&1
-    rm packages-microsoft-prod.deb
-    
-    apt-get update -qq > /dev/null 2>&1
-    apt-get install -y -qq dotnet-sdk-8.0 > /dev/null 2>&1
-    
-    log_success ".NET 8 SDK installed"
-}
-
 install_wireguard() {
     if [ "$ENABLE_WIREGUARD" = false ]; then
-        log_info "WireGuard not enabled (use --enable-wireguard)"
+        log_info "WireGuard not enabled (ENABLE_WIREGUARD in the settings file)"
         log_warn "CGNAT nodes will NOT be reachable without WireGuard"
         return 0
     fi
@@ -802,10 +756,10 @@ install_wireguard() {
     fi
     
     # Determine OS version for optimization
-    local os_version=$(lsb_release -rs)
+    local os_version=$(. /etc/os-release && echo "$VERSION_ID")
     local os_version_major=$(echo "$os_version" | cut -d'.' -f1)
     
-    log_info "Detected Ubuntu $os_version"
+    log_info "Detected version $os_version"
     
     # Update package cache (CRITICAL - prevents 404 errors)
     log_info "Updating package cache..."
@@ -957,12 +911,12 @@ install_caddy() {
     fi
     
     # Install Caddy with Cloudflare DNS plugin
-    apt-get install -y -qq debian-keyring debian-archive-keyring apt-transport-https > /dev/null 2>&1
+    quiet apt-get install -y -qq debian-keyring debian-archive-keyring apt-transport-https
     curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg > /dev/null 2>&1
     curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | tee /etc/apt/sources.list.d/caddy-stable.list > /dev/null 2>&1
     
-    apt-get update -qq > /dev/null 2>&1
-    apt-get install -y -qq caddy > /dev/null 2>&1
+    quiet apt-get update -qq
+    quiet apt-get install -y -qq caddy
     
     log_success "Caddy installed"
 }
@@ -999,7 +953,6 @@ EOF
     # Create Caddyfile
     cat > /etc/caddy/Caddyfile << EOF
 # DeCloud Central Ingress Gateway
-# Version: ${VERSION}
 
 {
     # Enable admin API (localhost only)
@@ -1206,15 +1159,11 @@ install_fail2ban() {
     # The package's own SSH jail is all we need. No jail for the API: it logs to
     # the journal and sees every client as Caddy's localhost address, and a jail
     # whose log file is missing stops fail2ban from starting at all.
-    apt-get install -y -qq fail2ban > /dev/null 2>&1
+    quiet apt-get install -y -qq fail2ban
     systemctl enable --now fail2ban --quiet 2>/dev/null || true
 
     log_success "fail2ban installed (SSH protection)"
 }
-
-# ============================================================
-# Orchestrator Setup
-# ============================================================
 
 create_directories() {
     log_step "Creating directories..."
@@ -1223,6 +1172,7 @@ create_directories() {
     mkdir -p "$CONFIG_DIR"
     mkdir -p "$LOG_DIR"
     mkdir -p "$CADDY_BACKUP_DIR"
+    mkdir -p "$(dirname "$INSTALLER_COPY")"
     
     chmod 755 "$INSTALL_DIR"
     chmod 755 "$CONFIG_DIR"
@@ -1231,125 +1181,41 @@ create_directories() {
     log_success "Directories created"
 }
 
-download_orchestrator() {
-    log_step "Downloading Orchestrator source..."
-    
-    if [ -d "$INSTALL_DIR/DeCloud.Orchestrator/.git" ]; then
-        cd "$INSTALL_DIR/DeCloud.Orchestrator"
-        
-        if [ "$UPDATE_MODE" = true ] || [ "$FORCE_REBUILD" = true ]; then
-            log_info "Updating source code..."
-            git fetch origin --quiet 2>/dev/null
-            
-            local current_commit=$(git rev-parse HEAD 2>/dev/null)
-            local remote_commit=$(git rev-parse origin/main 2>/dev/null || git rev-parse origin/master 2>/dev/null)
-            
-            if [ "$current_commit" = "$remote_commit" ]; then
-                log_success "Source code is up to date"
-            else
-                git pull origin main --quiet 2>/dev/null || git pull origin master --quiet 2>/dev/null
-                log_success "Source code updated"
-            fi
-        else
-            log_success "Source code already present"
-        fi
-    else
-        log_info "Cloning repository..."
-        cd "$INSTALL_DIR"
-        git clone "$REPO_URL" DeCloud.Orchestrator --quiet
-        log_success "Repository cloned"
-    fi
-}
-
-download_shared_library() {
-    log_step "Downloading DeCloud.Shared..."
-
-    local shared_dir="$INSTALL_DIR/Decloud.Shared"
-    local shared_url="https://github.com/bekirmfr/DeCloud.Shared.git"
-
-    if [ -d "$shared_dir/.git" ]; then
-        log_info "Updating DeCloud.Shared..."
-        git -C "$shared_dir" pull --quiet origin main 2>/dev/null \
-            || git -C "$shared_dir" pull --quiet origin master 2>/dev/null \
-            || log_warn "DeCloud.Shared pull failed — using existing checkout"
-    else
-        rm -rf "$shared_dir"
-        cd "$INSTALL_DIR"
-        git clone --depth 1 "$shared_url" Decloud.Shared --quiet
-    fi
-
-    local commit
-    commit=$(git -C "$shared_dir" rev-parse --short HEAD 2>/dev/null || echo "unknown")
-    log_success "DeCloud.Shared ready (commit: $commit)"
-}
-
-build_orchestrator() {
-    log_step "Building Orchestrator..."
-    
-    cd "$INSTALL_DIR/DeCloud.Orchestrator/src/Orchestrator"
-    
-    # Clean if needed
-    if [ "$UPDATE_MODE" = true ] || [ "$FORCE_REBUILD" = true ]; then
-        log_info "Cleaning previous build artifacts..."
-        rm -rf bin/ obj/
-        
-        if [ -d "wwwroot" ]; then
-            # Both: the publish lists files from the last build, then looks for them after
-            # Vite has rebuilt the folder with new names.
-            rm -rf wwwroot/dist/ wwwroot/dist-app/
-            rm -rf wwwroot/node_modules/.vite/
-        fi
-        
-        dotnet nuget locals all --clear > /dev/null 2>&1
-        log_success "Build artifacts cleaned"
-    fi
-    
-    # Restore and build backend
-    log_info "Restoring .NET packages..."
-    dotnet restore --verbosity minimal > /dev/null 2>&1 || dotnet restore
-    
-    # Frontend .env must exist BEFORE the build, because the csproj BuildFrontend
-    # target (BeforeTargets=Build) runs `npm run build` during publish. Creating
-    # .env afterward would ship a dist with a missing WalletConnect project ID.
-    if [ -f "wwwroot/.env.example" ] && [ ! -f "wwwroot/.env" ]; then
-        cp wwwroot/.env.example wwwroot/.env
-        log_info "Frontend .env created from .env.example"
-    fi
-
-    # Publish, don't build-in-place. Publish assembles a self-contained runtime
-    # content root (Orchestrator.dll, appsettings, wwwroot/dist) under
-    # $INSTALL_DIR/publish. The csproj already excludes wwwroot/node_modules from
-    # published content, so the runtime content root contains none of the ~8k npm
-    # directories the ASP.NET Core file watcher was recursing into. The service
-    # runs from here — never from the source checkout. The BuildFrontend MSBuild
-    # target runs during publish (with .env now present), producing wwwroot/dist.
-    #
-    # The build goes into publish.new, beside the running app, which keeps
-    # serving until start_services swaps the folders and restarts it. A failed
-    # build stops here and leaves the running app untouched.
-    local publish_dir="$INSTALL_DIR/publish.new"
-    log_info "Publishing Orchestrator to $publish_dir (takes several minutes on a slow server; output below) ..."
-    rm -rf "$publish_dir"   # never mix in files from an earlier attempt
-    if ! dotnet publish --configuration Release --no-restore --output "$publish_dir" \
-        --verbosity minimal; then
-        log_error "Publish failed (see the output above). The running Orchestrator was not touched."
-        exit 1
-    fi
-
-    if [ ! -f "$publish_dir/Orchestrator.dll" ]; then
-        log_error "Publish failed — Orchestrator.dll not found in $publish_dir"
-        exit 1
-    fi
-    if [ ! -f "$publish_dir/wwwroot/dist/index.html" ]; then
-        log_warn "Published tree missing wwwroot/dist/index.html — frontend may not have built"
-    fi
-    
-    log_success "Orchestrator published to $publish_dir (goes live at the restart)"
-}
-
 # ============================================================
-# Environment File Creation (v3.0)
+# The version and its settings
 # ============================================================
+
+# Every version has its own folder, and $INSTALL_DIR/publish points at the one that runs.
+place_release() {
+    RELEASE=$(jq -r .version "$RELEASE_DIR/release.json")
+    VERSION_DIR="$INSTALL_DIR/publish.$RELEASE"
+    if [ ! -d "$VERSION_DIR" ]; then
+        mv -T "$RELEASE_DIR" "$VERSION_DIR"
+        rm -rf "$INSTALL_DIR"/.release-*
+    fi
+
+    # Before there were releases, publish was a folder. Its path stays the same for the
+    # Orchestrator that runs from it now.
+    if [ -d "$INSTALL_DIR/publish" ] && [ ! -L "$INSTALL_DIR/publish" ]; then
+        rm -rf "$INSTALL_DIR/publish.before-releases"
+        mv "$INSTALL_DIR/publish" "$INSTALL_DIR/publish.before-releases"
+        ln -s publish.before-releases "$INSTALL_DIR/publish"
+    fi
+
+    install -m 755 "$VERSION_DIR/server/decloud" /usr/local/bin/decloud
+    install -m 755 "$VERSION_DIR/server/install.sh" "$INSTALLER_COPY"
+    /usr/local/bin/decloud _can-run "$RELEASE"
+}
+
+# What the decloud command puts back if the version isn't healthy with the new settings.
+keep_old_settings() {
+    OLD_SETTINGS=$(mktemp -d /run/decloud-settings.XXXXXX)   # in memory, for root alone
+    trap 'rm -rf "$OLD_SETTINGS"' EXIT
+    local file
+    for file in "$ENV_FILE" "$VERSION_DIR/appsettings.Production.json"; do
+        [ ! -f "$file" ] || cp -p "$file" "$OLD_SETTINGS/"
+    done
+}
 
 create_env_file() {
     log_step "Creating secure environment file..."
@@ -1377,8 +1243,11 @@ create_env_file() {
         log_success "Made the key that opens the encrypted copies of VMs"
     fi
 
-    # Create environment file with restrictive permissions
-    cat > "$ENV_FILE" << EOF
+    # A new file takes the place of the old one in one step. mktemp makes it readable for
+    # root alone.
+    local new
+    new=$(mktemp "$ENV_FILE.XXXXXX")
+    cat > "$new" << EOF
 # =====================================================
 # DeCloud Orchestrator Environment Variables
 # =====================================================
@@ -1420,6 +1289,7 @@ OrchestratorClient__BaseUrl=${ORCHESTRATOR_URL_EFFECTIVE}
 # =====================================================
 Cloudflare__ApiToken=$CLOUDFLARE_TOKEN
 Cloudflare__ZoneId=$CLOUDFLARE_ZONE_ID
+CentralIngress__DnsApiToken=$CLOUDFLARE_TOKEN
 
 # =====================================================
 # PAYMENT SYSTEM (CRITICAL - KEEP SECURE)
@@ -1449,43 +1319,43 @@ Payment__SettlementInterval=$(printf '%d.%02d:00:00' $((SETTLEMENT_INTERVAL_HOUR
 # - Rotate credentials periodically, except the key for the copies of VMs
 EOF
     if [ -n "$payout_contract" ]; then
-        printf '\n# Where suppliers withdraw their earnings (tools/deploy-payouts.mjs)\nPayment__PayoutContractAddress=%s\n' \
-            "$payout_contract" >> "$ENV_FILE"
+        printf '\n# Where suppliers withdraw their earnings (server/tools/deploy-payouts.mjs)\nPayment__PayoutContractAddress=%s\n' \
+            "$payout_contract" >> "$new"
     fi
-    
-    # Set restrictive permissions (owner read/write only)
-    chmod 600 "$ENV_FILE"
-    chown root:root "$ENV_FILE"
-    
-    log_success "Environment file created: $ENV_FILE"
-    log_info "Permissions: 600 (root read/write only)"
+
+    # Settings that this version doesn't write but the old file has stay, so that an older
+    # version still finds them after a revert.
+    local name value kept=""
+    while IFS='=' read -r name value; do
+        [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && [ -n "$value" ] || continue
+        [ "$name" != Payment__PayoutContractAddress ] || continue   # decided above
+        grep -q "^$name=" "$new" || kept+="$name=$value"$'\n'
+    done < <(cat "$ENV_FILE" 2>/dev/null)
+    [ -z "$kept" ] || printf '\n# From the file before\n%s' "$kept" >> "$new"
+    mv "$new" "$ENV_FILE"
+    log_success "Wrote $ENV_FILE (only root can read it)"
 }
 
-# ============================================================
-# Payout contract: suppliers withdraw their earnings from it
-# ============================================================
-
+# Suppliers withdraw their earnings from the payout contract. It is deployed once.
 setup_payout_contract() {
-    log_step "Payout contract..."
+    ! grep -q "^Payment__PayoutContractAddress=0x" "$ENV_FILE" || return 0
 
-    # Asks before it deploys anything, and does nothing when the server has a contract.
-    local script="$INSTALL_DIR/DeCloud.Orchestrator/tools/deploy-payouts.mjs"
-    if ! DECLOUD_ENV_FILE="$ENV_FILE" node "$script"; then
-        log_warn "The server has no payout contract. Everything else works, but suppliers are"
-        log_warn "not paid: what they earn stays owed to them. To deploy one later:"
-        log_warn "  sudo node $script && sudo systemctl restart decloud-orchestrator"
+    if [ "$ASSUME_YES" = false ] && [ -t 0 ]; then
+        log_step "Payout contract ..."
+        install_nodejs
+        # Asks before it deploys anything.
+        ! DECLOUD_ENV_FILE="$ENV_FILE" node "$VERSION_DIR/server/tools/deploy-payouts.mjs" || return 0
     fi
+    log_warn "The server has no payout contract. Everything else works, but suppliers are"
+    log_warn "not paid: what they earn stays owed to them. To deploy one later (needs Node.js 20):"
+    log_warn "  sudo node $INSTALL_DIR/publish/server/tools/deploy-payouts.mjs && sudo decloud restart"
 }
-
-# ============================================================
-# Updated Configuration Creation (v3.0)
-# ============================================================
 
 create_configuration() {
     log_step "Creating configuration..."
     
     # Create appsettings.Production.json (NO SECRETS)
-    cat > "$INSTALL_DIR/DeCloud.Orchestrator/src/Orchestrator/appsettings.Production.json" << EOF
+    cat > "$VERSION_DIR/appsettings.Production.json" << EOF
 {
   "Logging": {
     "LogLevel": {
@@ -1523,7 +1393,6 @@ create_configuration() {
     "CaddyAdminUrl": "http://localhost:2019",
     "AcmeEmail": "${CADDY_EMAIL}",
     "DnsProvider": "${DNS_PROVIDER}",
-    "DnsApiToken": "${CLOUDFLARE_TOKEN}",
     "DefaultTargetPort": 80,
     "SubdomainPattern": "{name}",
     "AutoRegisterOnStart": true,
@@ -1564,16 +1433,9 @@ create_configuration() {
 }
 EOF
     
-    chmod 640 "$INSTALL_DIR/DeCloud.Orchestrator/src/Orchestrator/appsettings.Production.json"
-    
-    log_success "Configuration created (secrets in environment file)"
-    log_info "Configuration file: appsettings.Production.json"
-    log_info "Environment file: $ENV_FILE (contains secrets)"
+    chmod 640 "$VERSION_DIR/appsettings.Production.json"
+    log_success "Wrote the settings of $RELEASE"
 }
-
-# ============================================================
-# Updated Systemd Service (v3.0)
-# ============================================================
 
 create_systemd_service() {
     log_step "Creating systemd service..."
@@ -1612,8 +1474,8 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=$LOG_DIR
-ReadWritePaths=/var/lib/caddy
-ReadWritePaths=/etc/wireguard
+ReadWritePaths=-/var/lib/caddy
+ReadWritePaths=-/etc/wireguard
 
 [Install]
 WantedBy=multi-user.target
@@ -1628,17 +1490,15 @@ configure_firewall() {
     
     if ! command -v ufw &> /dev/null; then
         log_info "Installing UFW..."
-        apt-get install -y -qq ufw > /dev/null 2>&1
+        quiet apt-get install -y -qq ufw
     fi
     
-    # Enable if not active
-    if ! ufw status | grep -q "Status: active"; then
-        ufw --force enable > /dev/null 2>&1
-    fi
-    
-    # Configure rules
+    # SSH first, or switching it on would shut you out
     ufw allow ssh > /dev/null 2>&1
-    
+    if ! ufw status | grep -q "Status: active"; then
+        quiet ufw --force enable
+    fi
+
     # With Caddy, clients use HTTPS on 443 and Caddy reaches the API on localhost,
     # so the API port stays closed. Without Caddy it is the only way in.
     if [ "$INSTALL_CADDY" = true ]; then
@@ -1657,8 +1517,8 @@ configure_firewall() {
     log_success "Firewall configured"
 }
 
-start_services() {
-    log_step "Starting services..."
+start_network() {
+    log_step "Starting Caddy and WireGuard..."
     
     # Start Caddy first. Not a restart: Caddy starts from the Caddyfile, which
     # has no central_ingress, so a restart would drop every live route. The
@@ -1684,309 +1544,81 @@ start_services() {
             log_info "WireGuard interface will activate when first peer is added"
         fi
     fi
-    
-    # Put the new build in place, keeping the previous one as publish.old,
-    # then restart. The running app is only replaced here, seconds before its
-    # restart, so the site is down for the restart alone, not the build.
-    if [ -d "$INSTALL_DIR/publish.new" ]; then
-        if [ -d "$INSTALL_DIR/publish" ]; then
-            rm -rf "$INSTALL_DIR/publish.old"
-            mv "$INSTALL_DIR/publish" "$INSTALL_DIR/publish.old"
-            log_info "Previous build kept in $INSTALL_DIR/publish.old"
-        fi
-        mv "$INSTALL_DIR/publish.new" "$INSTALL_DIR/publish"
-        log_success "New build in place"
-    fi
-
-    # Start Orchestrator
-    systemctl enable decloud-orchestrator --quiet 2>/dev/null || true
-    systemctl restart decloud-orchestrator
-    
-    sleep 5
-    
-    if systemctl is-active --quiet decloud-orchestrator; then
-        log_success "Orchestrator started"
-    else
-        log_error "Orchestrator failed to start"
-        log_error "Check logs: journalctl -u decloud-orchestrator -n 50"
-        exit 1
-    fi
 }
-
-# ============================================================
-# NEW: Post-Installation Validation (v3.0)
-# ============================================================
-
-validate_installation() {
-    log_step "Validating installation..."
-    
-    # Check if orchestrator is running
-    if ! systemctl is-active --quiet decloud-orchestrator; then
-        log_error "Orchestrator service is not running"
-        log_error "Check logs: journalctl -u decloud-orchestrator -n 100"
-        return 1
-    fi
-    
-    # The first start after an update can take a while on a small server.
-    local health_url="http://localhost:${API_PORT}/health"
-    local give_up=$((SECONDS + 120))
-    until curl -s --max-time 5 "$health_url" | grep -q "Healthy"; do
-        if [ "$SECONDS" -ge "$give_up" ]; then
-            log_error "The Orchestrator does not answer as healthy after 2 minutes ($health_url)"
-            log_error "Check: journalctl -u decloud-orchestrator -n 100"
-            return 1
-        fi
-        sleep 2
-    done
-    log_success "Health check passed"
-    
-    # Check for configuration errors in logs
-    if journalctl -u decloud-orchestrator --since "5 minutes ago" | grep -qi "configuration.*invalid\|configuration.*error"; then
-        log_error "Configuration validation errors detected in logs"
-        log_error "Check: journalctl -u decloud-orchestrator -n 100"
-        return 1
-    fi
-    
-    # Check for billing service startup
-    if journalctl -u decloud-orchestrator --since "5 minutes ago" | grep -q "Billing.*started"; then
-        log_success "Billing system started"
-    else
-        log_warn "Billing system may not have started"
-    fi
-    
-    log_success "Installation validation completed"
-}
-
-# ============================================================
-# Updated Summary (v3.0)
-# ============================================================
 
 print_summary() {
-    local public_ip=$(curl -s --max-time 5 https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')
-    local site_url="http://${public_ip}:${API_PORT}"
-    [ "$INSTALL_CADDY" = true ] && site_url="$ORCHESTRATOR_URL_EFFECTIVE"
-    
+    local site_url="$ORCHESTRATOR_URL_EFFECTIVE"
+    [ "$INSTALL_CADDY" = true ] || site_url="http://$(hostname -I | awk '{print $1}'):${API_PORT}"
+
     echo ""
-    echo "╔══════════════════════════════════════════════════════════════╗"
-    echo "║    DeCloud Orchestrator - Installation Complete! v${VERSION}    ║"
-    echo "╚══════════════════════════════════════════════════════════════╝"
+    log_success "DeCloud Orchestrator $RELEASE is running at $site_url"
     echo ""
-    echo "  Dashboard:       ${site_url}/"
-    echo "  API Endpoint:    ${site_url}/api"
-    echo "  Health Check:    ${site_url}/health"
+    echo "  decloud status          what works and what does not"
+    echo "  decloud update --check  is there something new?"
+    echo "  decloud help            all commands, with examples"
     echo ""
-    
-    # Payment system info
-    echo "  ─────────────────────────────────────────────────────────────"
-    echo "  ${GREEN}Payment System (Blockchain Integration):${NC}"
-    echo "  ─────────────────────────────────────────────────────────────"
-    if [ -n "$BLOCKCHAIN_CHAIN_ID" ]; then
-        local network_name="Unknown"
-        if [ "$BLOCKCHAIN_CHAIN_ID" == "137" ]; then
-            network_name="Polygon Mainnet"
-        elif [ "$BLOCKCHAIN_CHAIN_ID" == "80002" ]; then
-            network_name="Polygon Amoy Testnet"
-        fi
-        echo "    Network:         $network_name (Chain ID: $BLOCKCHAIN_CHAIN_ID)"
-    fi
-    echo "    Wallet:          ${ORCHESTRATOR_WALLET_ADDRESS}"
-    echo "    Company wallet:  ${COMPANY_WALLET_ADDRESS:-Not configured}"
-    echo "    USDC Token:      ${USDC_TOKEN_ADDRESS:-Not configured}"
-    echo "    Confirmations:   ${REQUIRED_CONFIRMATIONS} blocks"
+    echo "  Settings:  $SETTINGS_FILE (then: sudo decloud install)"
     echo ""
-    echo "    ${GREEN}✓ Deposit monitoring active${NC}"
-    echo ""
-    
-    # Billing model info
-    echo "  ─────────────────────────────────────────────────────────────"
-    echo "  ${GREEN}Billing Model:${NC}"
-    echo "  ─────────────────────────────────────────────────────────────"
-    echo "    Mode:            Heartbeat-based"
-    echo "    Pause threshold: 90s of stale heartbeat"
-    echo ""
-    echo "    ${GREEN}✓ Billing pauses when a node's heartbeat goes stale${NC}"
-    echo "    ${GREEN}✓ Resumes automatically when the heartbeat returns${NC}"
-    echo ""
-    
-    if [ "$INSTALL_CADDY" = true ] && [ -n "$INGRESS_DOMAIN" ]; then
-        echo "  ─────────────────────────────────────────────────────────────"
-        echo "  Central Ingress (Caddy):"
-        echo "  ─────────────────────────────────────────────────────────────"
-        echo "    Wildcard Domain: *.${INGRESS_DOMAIN}"
-        echo "    Example VM URL:  https://myapp.${INGRESS_DOMAIN}"
-        echo "    Admin API:       http://localhost:2019"
+    log_warn "CopyKeys__PrivateKey in $ENV_FILE opens the encrypted copies of all VMs."
+    log_warn "If it is lost or changed, no VM can be rebuilt from the copies made with it. Keep a"
+    log_warn "spare copy in a safe place away from this server, and share it with nobody. To see it:"
+    log_warn "  sudo grep CopyKeys__PrivateKey $ENV_FILE"
+    if [ -d "$INSTALL_DIR/DeCloud.Orchestrator" ]; then
         echo ""
-    fi
-    
-    if [ "$ENABLE_WIREGUARD" = true ]; then
-        echo "  ─────────────────────────────────────────────────────────────"
-        echo "  WireGuard Tunnel (CGNAT Support):"
-        echo "  ─────────────────────────────────────────────────────────────"
-        echo "    Interface:       ${WIREGUARD_INTERFACE}"
-        echo "    Tunnel IP:       ${TUNNEL_IP}"
-        echo "    Tunnel Network:  ${TUNNEL_NETWORK}"
-        echo ""
-        
-        if [ -f /etc/wireguard/orchestrator-public.key ]; then
-            local pubkey=$(cat /etc/wireguard/orchestrator-public.key)
-            echo "    ${CYAN}Public Key:${NC}"
-            echo "    ${pubkey}"
-            echo ""
-        fi
-    fi
-    
-    echo "  ─────────────────────────────────────────────────────────────"
-    echo "  ${YELLOW}Security & Configuration:${NC}"
-    echo "  ─────────────────────────────────────────────────────────────"
-    echo "    Environment:     $ENV_FILE"
-    echo "    Permissions:     600 (root only)"
-    echo "    Config File:     appsettings.Production.json"
-    echo ""
-    echo "    ${YELLOW}⚠ IMPORTANT: Never commit $ENV_FILE to git${NC}"
-    echo "    ${YELLOW}⚠ Backup $ENV_FILE securely (encrypted)${NC}"
-    echo "    ${YELLOW}⚠ Rotate the other private keys periodically, but never CopyKeys__PrivateKey${NC}"
-    echo ""
-    echo "    ${YELLOW}⚠ CopyKeys__PrivateKey opens the encrypted copies of all VMs. If it is lost or${NC}"
-    echo "    ${YELLOW}  changed, this server can't rebuild a VM from the copies made with it.${NC}"
-    echo "    ${YELLOW}  Keep a spare copy in a safe place away from this server, and share it with${NC}"
-    echo "    ${YELLOW}  nobody. To see it:${NC}"
-    echo "      sudo grep CopyKeys__PrivateKey $ENV_FILE"
-    echo ""
-    
-    echo "  ─────────────────────────────────────────────────────────────"
-    echo "  Commands:"
-    echo "  ─────────────────────────────────────────────────────────────"
-    echo "    Status:          sudo systemctl status decloud-orchestrator"
-    echo "    Logs:            sudo journalctl -u decloud-orchestrator -f"
-    echo "    Restart:         sudo systemctl restart decloud-orchestrator"
-    echo "    Health:          curl http://localhost:${API_PORT}/health"
-    echo ""
-    echo "    View env vars:   sudo cat $ENV_FILE"
-    echo "    Edit env vars:   sudo nano $ENV_FILE"
-    echo "                     sudo systemctl restart decloud-orchestrator"
-    echo ""
-    
-    if [ "$INSTALL_CADDY" = true ]; then
-        echo "    Caddy status:    sudo systemctl status caddy"
-        echo "    Caddy logs:      sudo journalctl -u caddy -f"
-        echo ""
-    fi
-    
-    if [ "$ENABLE_WIREGUARD" = true ]; then
-        echo "    WireGuard:       sudo wg show ${WIREGUARD_INTERFACE}"
-        echo "    View peers:      sudo wg show ${WIREGUARD_INTERFACE} peers"
-        echo ""
-    fi
-    
-    echo "  ─────────────────────────────────────────────────────────────"
-    echo "  ${GREEN}Admin User & Marketplace:${NC}"
-    echo "  ─────────────────────────────────────────────────────────────"
-    echo "    Admin Wallet:    ${ORCHESTRATOR_WALLET_ADDRESS}"
-    echo ""
-    echo "    ${GREEN}✓ Admin user auto-created on startup${NC}"
-    echo "    ${GREEN}✓ VM Template Marketplace enabled${NC}"
-    echo ""
-    echo "    ${CYAN}To seed marketplace templates:${NC}"
-    echo "    1. Connect with admin wallet: ${ORCHESTRATOR_WALLET_ADDRESS}"
-    echo "    2. Call: POST http://localhost:${API_PORT}/api/marketplace/seed"
-    echo "    3. Browse marketplace: ${site_url}/#marketplace-templates"
-    echo ""
-    
-    echo "  ─────────────────────────────────────────────────────────────"
-    echo "  Next Steps:"
-    echo "  ─────────────────────────────────────────────────────────────"
-    echo "    1. Open dashboard: ${site_url}/"
-    echo "    2. Connect wallet to start using DeCloud"
-    echo "    3. Seed marketplace templates (admin only)"
-    echo "    4. Monitor logs for any errors"
-    echo "    5. Test deposit flow with small amount"
-    echo ""
-    
-    if [ -n "$BLOCKCHAIN_CHAIN_ID" ] && [ "$BLOCKCHAIN_CHAIN_ID" == "137" ]; then
-        echo "    ${RED}⚠ MAINNET DEPLOYMENT - PRODUCTION SECURITY CRITICAL:${NC}"
-        echo "    ${RED}  • Verify contract addresses are correct${NC}"
-        echo "    ${RED}  • Test with small amounts first${NC}"
-        echo "    ${RED}  • Monitor blockchain transactions${NC}"
-        echo "    ${RED}  • Keep wallet funded for gas fees${NC}"
-        echo ""
+        log_info "The server no longer builds the source code. Unless you keep something of your own"
+        log_info "there, you can remove it:"
+        log_info "  sudo rm -r $INSTALL_DIR/DeCloud.Orchestrator $INSTALL_DIR/Decloud.Shared"
     fi
 }
 
 # ============================================================
-# Main (Updated for v3.0)
+# Main
 # ============================================================
 main() {
-    echo ""
-    echo "╔══════════════════════════════════════════════════════════════╗"
-    echo "║      DeCloud Orchestrator Installer v${VERSION}               ║"
-    echo "╚══════════════════════════════════════════════════════════════╝"
-    echo ""
-    
+    load_settings "$@"
     parse_args "$@"
+    check_machine
+    take_lock
 
-    # Resolve the effective orchestrator URL after flag parsing.
-    # Used by both create_env_file (env-file write) and
-    # create_configuration (heredoc that generates appsettings.Production.json).
-    # Must run AFTER parse_args so --orchestrator-domain / --orchestrator-url
-    # flags take effect.
-    ORCHESTRATOR_URL_EFFECTIVE="${ORCHESTRATOR_URL_OVERRIDE:-https://${ORCHESTRATOR_DOMAIN}}"
-    
-    # Initialize logging
-    init_logging
-    
-    # Checks
-    check_root
-    check_os
+    if [ -z "$RELEASE_DIR" ]; then
+        init_logging
+        install_dependencies
+        install_cosign
+        get_release
+        exec bash "$RELEASE_DIR/server/install.sh" "$@" --release-dir "$RELEASE_DIR"
+    fi
+
+    trap 'rm -rf "$INSTALL_DIR"/.release-*' EXIT
+    install_dependencies
+    complete_settings
     check_resources
-    check_network
     check_mongodb
     check_cloudflare_token
     check_wireguard_params
-    
-    # NEW: Blockchain/payment validation (v3.0)
     check_blockchain_config
-    generate_jwt_secret
-    
-    echo ""
-    log_info "All requirements met. Starting installation..."
-    echo ""
-    
-    # Install dependencies
-    install_dependencies
+    choose_jwt_secret
+
     install_cosign
-    install_nodejs
     install_dotnet
     install_wireguard
-    
-    # Configure WireGuard
+    create_directories
+    place_release
     configure_wireguard_interface
-    
-    # Central ingress
     install_caddy
     configure_caddy
     install_fail2ban
-    
-    # Orchestrator
-    create_directories
-    download_orchestrator
-    download_shared_library
-    # The build copies appsettings.Production.json, so the file must be written first.
-    # Otherwise the server runs with the settings of the update before.
+
+    keep_old_settings
     create_configuration
-    build_orchestrator
-    
-    # Create secure environment file
     create_env_file
     setup_payout_contract
-    
     create_systemd_service
     configure_firewall
-    start_services
-    
-    # NEW: Validate installation (v3.0)
-    validate_installation
-    
-    # Done
+    start_network
+    systemctl enable decloud-orchestrator --quiet 2>/dev/null || true
+    /usr/local/bin/decloud _activate "$RELEASE" "$OLD_SETTINGS"
+
+    save_settings
     print_summary
 }
 

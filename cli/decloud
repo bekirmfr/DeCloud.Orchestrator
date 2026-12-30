@@ -1,0 +1,685 @@
+#!/usr/bin/env bash
+# The decloud command of an Orchestrator server. install.sh puts it in /usr/local/bin.
+# (Nodes have their own decloud command, from DeCloud.NodeAgent. One machine is never both.)
+#
+# Every command needs a page in help_page with an example; tests/installer/run.sh checks that.
+set -euo pipefail
+
+ROOT=/opt/decloud
+CURRENT="$ROOT/publish"                        # points at the version that runs
+ENV_FILE=/etc/decloud/orchestrator.env
+SETTINGS=/etc/decloud/install.env
+INSTALLER=/usr/local/share/decloud/install.sh
+SERVICE=decloud-orchestrator
+KEEP=3                                         # versions on the disk
+HEALTH_SECONDS=120
+RELEASES_API="https://api.github.com/repos/bekirmfr/DeCloud.Orchestrator/releases"
+
+COMMANDS="update revert install version status nodes logs restart config help"
+
+if [ -t 1 ]; then
+    RED=$'\033[31m' GREEN=$'\033[32m' YELLOW=$'\033[33m' BOLD=$'\033[1m' NC=$'\033[0m'
+else
+    RED='' GREEN='' YELLOW='' BOLD='' NC=''
+fi
+good() { echo "${GREEN}✓${NC} $*"; }
+warn() { echo "${YELLOW}!${NC} $*"; }
+bad()  { echo "${RED}✗${NC} $*"; }
+die()  { bad "$*" >&2; exit 1; }
+
+need_root() { [ "$EUID" -eq 0 ] || die "This needs root. Try: sudo decloud $*"; }
+
+# An update, a revert and a restart never run at the same time. install.sh holds the lock
+# while it calls _activate.
+lock() {
+    [ -z "${DECLOUD_LOCKED:-}" ] || return 0
+    exec 9>/run/lock/decloud.lock
+    flock -n 9 || die "Another decloud command is changing the server. Try again when it is done."
+}
+
+# ── Versions ────────────────────────────────────────────────────────────────
+
+is_version() { [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; }
+current()  { local dir; dir="$(readlink -f "$CURRENT")" && [ -L "$CURRENT" ] && echo "${dir##*/publish.}"; }
+folder()   { echo "$ROOT/publish.$1"; }
+installed() { [ -s "$(folder "$1")/Orchestrator.dll" ]; }
+previous() { cat "$(folder "$1")/previous" 2>/dev/null || true; }
+release()  { jq -r ".$2 // empty" "$(folder "$1")/release.json" 2>/dev/null || true; }
+short()    { echo "${1:0:8}"; }
+
+require_install() {
+    [ -n "$(current || true)" ] || die "No Orchestrator release is installed on this machine."
+}
+
+# What form the saved data has. An older version can only run on data of its own form.
+data_version() { cat "$(folder "$1")/data-version" 2>/dev/null || true; }
+can_run_after() {   # target, version that has saved data until now
+    local target from
+    target="$(data_version "$1")" from="$(data_version "$2")"
+    [ -n "$target" ] && [ "$target" -ge "${from:-0}" ]
+}
+
+check_can_run() {
+    local now; now="$(current || true)"
+    [ -z "$now" ] || [ "$now" = "$1" ] || can_run_after "$1" "$now" \
+        || die "$1 can't read what $now has saved, so it would not start. Nothing was changed."
+}
+
+port() {
+    local urls
+    urls="$(jq -r '.Urls // empty' "$CURRENT/appsettings.Production.json" 2>/dev/null || true)"
+    [[ "$urls" =~ :([0-9]+)$ ]] && echo "${BASH_REMATCH[1]}" || echo 5050
+}
+get() { curl -fsS --max-time 10 "http://localhost:$(port)$1" 2>/dev/null; }
+healthy() { [ "$(get /health)" = Healthy ]; }
+wait_healthy() {
+    local give_up=$((SECONDS + HEALTH_SECONDS))
+    until healthy; do
+        [ "$SECONDS" -lt "$give_up" ] || return 1
+        sleep 2
+    done
+}
+
+# Points at the version and restarts. The old one is stopped first, so that it never loads
+# a file of the other version.
+run_version() {
+    systemctl stop "$SERVICE" 2>/dev/null || true
+    ln -sfn "publish.$1" "$ROOT/publish.link"
+    mv -T "$ROOT/publish.link" "$CURRENT"
+    systemctl reset-failed "$SERVICE" 2>/dev/null || true
+    systemctl start "$SERVICE" || true
+    wait_healthy
+}
+
+prune() {
+    local keep name now
+    now="$(current)" keep=" $now $(previous "$now") "
+    while read -r name; do
+        [ "$(wc -w <<< "$keep")" -lt "$KEEP" ] || break
+        [[ "$keep" == *" $name "* ]] || keep+="$name "
+    done < <(ls -1dt "$ROOT"/publish.*/ | sed 's|.*/publish\.||; s|/$||')
+    for name in "$ROOT"/publish.*/; do
+        name="${name%/}" name="${name##*/publish.}"
+        [[ "$keep" == *" $name "* ]] || rm -rf "$(folder "$name")"
+    done
+}
+
+# Runs a version that is on the disk. If it isn't healthy in time, the version before runs
+# again, with the settings it had: install.sh leaves those in the folder $2.
+activate() {
+    local target="$1" settings="${2:-}" from
+    from="$(current || true)"
+
+    check_can_run "$target"
+
+    echo "Starting $target. The website is away for a moment ..."
+    if run_version "$target"; then
+        [ -z "$from" ] || [ "$from" = "$target" ] || echo "$from" > "$(folder "$target")/previous"
+        prune
+        good "The Orchestrator runs $target and is healthy."
+        return 0
+    fi
+
+    bad "$target is not healthy after $HEALTH_SECONDS seconds. Its last messages:"
+    journalctl -u "$SERVICE" -n 25 --no-pager -o cat | sed 's/^/    /' || true
+
+    if [ -n "$settings" ] && [ -s "$settings/orchestrator.env" ]; then
+        install -m 600 "$settings/orchestrator.env" "$ENV_FILE"
+    elif [ "$from" = "$target" ]; then
+        from=""   # same version and same settings: nothing to go back to
+    fi
+    if [ -z "$from" ]; then
+        die "There is no earlier version or setting to go back to."
+    elif [ "$from" != "$target" ] && ! can_run_after "$from" "$target"; then
+        die "$from can't read what $target may have saved, so I did not go back to it. The Orchestrator is down."
+    fi
+    if [ "$from" = "$target" ] && [ -s "$settings/appsettings.Production.json" ]; then
+        cp -p "$settings/appsettings.Production.json" "$(folder "$from")/appsettings.Production.json"
+    fi
+
+    warn "Going back to $from with the settings from before ..."
+    if run_version "$from"; then
+        die "Going back worked: the Orchestrator runs $from again and is healthy. $target was not installed."
+    fi
+    die "$from is not healthy either. The Orchestrator is down. See: decloud logs"
+}
+
+# ── Commands ────────────────────────────────────────────────────────────────
+
+fetch_releases() {
+    curl -fsSL --max-time 20 "$RELEASES_API?per_page=50" || die "Can't reach GitHub to look for releases."
+}
+# The plain releases as {tag, title, notes}, newest version first. Test releases don't count:
+# they are only installed by name.
+sorted() {
+    jq -c '[.[] | select(.draft or .prerelease | not) | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))]
+        | sort_by(.tag_name[1:] | split(".") | map(tonumber)) | reverse
+        | map({tag: .tag_name, title: (.name // .tag_name), notes: (.body // "")})' <<< "$1"
+}
+
+cmd_update() {
+    local check=false version=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --check) check=true; shift ;;
+            --version) version="${2:-}"; is_version "$version" || die "--version needs a release such as v1.2.0"; shift 2 ;;
+            *) die "update doesn't know '$1'. See: decloud help update" ;;
+        esac
+    done
+    require_install
+    [ "$check" = true ] || need_root update
+    local now releases newest
+    now="$(current)"
+
+    if [ -z "$version" ] || [ "$check" = true ]; then
+        releases="$(sorted "$(fetch_releases)")"
+        newest="$(jq -r '.[0].tag // empty' <<< "$releases")"
+        [ -n "$newest" ] || die "There is no release yet."
+    fi
+    if [ "$check" = true ]; then
+        echo "Installed: $now"
+        echo "Newest:    $newest"
+        echo
+        if ! newer "$newest" "$now"; then
+            good "Nothing to update."
+            return 0
+        fi
+        echo "What is new:"
+        jq -c '.[]' <<< "$releases" | show_newer_than "$now"
+        echo
+        echo "To install it: sudo decloud update"
+        return 0
+    fi
+    if [ -z "$version" ]; then
+        newer "$newest" "$now" || { good "Nothing to update: the newest release is $newest, and $now runs here."; return 0; }
+        version="$newest"
+    elif [ "$version" = "$now" ]; then
+        good "$now is already running."
+        return 0
+    fi
+    exec bash "$INSTALLER" --yes --release "$version"
+}
+
+# v1.2.0-rc1 comes before v1.2.0. A legacy build without a version is older than any release.
+newer() {
+    is_version "$2" || return 0
+    [ "$1" != "$2" ] && [ "$(printf '%s\n' "${1/-/\~}" "${2/-/\~}" | sort -V | tail -1)" = "${1/-/\~}" ]
+}
+show_newer_than() {
+    local release
+    while read -r release; do
+        newer "$(jq -r .tag <<< "$release")" "$1" || continue
+        printf '\n  %s%s%s\n' "$BOLD" "$(jq -r .title <<< "$release")" "$NC"
+        jq -r .notes <<< "$release" | tr -d '\r' | sed '/^$/d; s/^/  /'
+    done
+}
+
+cmd_revert() {
+    [ $# -le 1 ] || die "revert takes one version at most. See: decloud help revert"
+    require_install
+    need_root revert
+    lock
+    local now target
+    now="$(current)" target="${1:-$(previous "$now")}"
+    [ -n "$target" ] || die "No earlier version is known. On the disk: $(on_disk)"
+    [ "$target" != "$now" ] || die "$now is already running."
+    installed "$target" || die "$target is not on the disk. There is: $(on_disk)
+  To download it: sudo decloud update --version $target"
+    local before; before="$(previous "$target")"
+    activate "$target"
+    # Going back again goes one further back, not forward to the version we just left.
+    if [ -n "$before" ] && [ "$before" != "$now" ]; then echo "$before" > "$(folder "$target")/previous"
+    else rm -f "$(folder "$target")/previous"; fi
+    echo "To go forward again: sudo decloud revert $now"
+}
+on_disk() { ls -1dt "$ROOT"/publish.*/ | sed 's|.*/publish\.||; s|/$||' | paste -sd' '; }
+
+cmd_install() {
+    require_install
+    need_root install
+    is_version "$(current)" || die "The version that runs is from before there were releases. Use: sudo decloud update"
+    exec bash "$INSTALLER" --yes --release "$(current)" "$@"
+}
+
+cmd_version() {
+    require_install
+    local now before
+    now="$(current)" before="$(previous "$now")"
+    echo "Orchestrator $now"
+    if [ -n "$(release "$now" built)" ]; then
+        echo "  Built:              $(release "$now" built)"
+        echo "  Orchestrator code:  $(short "$(release "$now" orchestrator)")"
+        echo "  Shared code:        $(short "$(release "$now" shared)")"
+    fi
+    echo "  Goes back to:       ${before:-no earlier version}"
+    echo "  On the disk:        $(on_disk)"
+}
+
+cmd_status() {
+    require_install
+    local problems=0 stats
+    echo "${BOLD}Orchestrator $(current)${NC}"
+    if ! systemctl is-active --quiet "$SERVICE"; then
+        bad "The Orchestrator is not running. See: decloud logs"
+        problems=1
+    elif healthy; then
+        good "The Orchestrator runs and is healthy, since $(systemctl show "$SERVICE" -p ActiveEnterTimestamp --value)"
+        if stats="$(get /api/system/stats)" && jq -e .data.totalNodes > /dev/null <<< "$stats"; then
+            good "The database answers"
+            jq -r '.data | "  Nodes: \(.onlineNodes) of \(.totalNodes) online\n  VMs:   \(.runningVms) of \(.totalVms) running"' <<< "$stats"
+        else
+            bad "The Orchestrator can't say how many nodes and VMs there are; the database may be away"
+            problems=1
+        fi
+    else
+        bad "The Orchestrator runs but is not healthy. See: decloud logs"
+        problems=1
+    fi
+    if [ "$(jq -r '.CentralIngress.Enabled // false' "$CURRENT/appsettings.Production.json" 2>/dev/null)" = true ]; then
+        if systemctl is-active --quiet caddy && curl -fsS --max-time 5 -o /dev/null \
+            http://localhost:2019/config/apps/http/servers/central_ingress/listen 2>/dev/null; then
+            good "Caddy serves the website and the VMs' addresses"
+        else
+            bad "Caddy is not serving. See: sudo journalctl -u caddy -n 50"
+            problems=1
+        fi
+    fi
+    if [ "$(jq -r '.WireGuard.Enabled // false' "$CURRENT/appsettings.Production.json" 2>/dev/null)" = true ]; then
+        if [ -d /sys/class/net/wg-relay-client ]; then
+            good "The WireGuard tunnel is up"
+        else
+            bad "The WireGuard tunnel is down. Try: sudo systemctl restart wg-quick@wg-relay-client"
+            problems=1
+        fi
+    fi
+    return "$problems"
+}
+
+cmd_nodes() {
+    require_install
+    local nodes
+    nodes="$(get /api/nodes/search)" || die "The Orchestrator does not answer. See: decloud status"
+    jq -r '.data | if length == 0 then "No nodes." else
+        (["NAME","ONLINE","PLACE","CPU","FREE POINTS","FREE MEMORY","ID"],
+         (.[] | [.operatorName // "-", (if .isOnline then "yes" else "no" end), .country // .region // "-",
+                 "\(.capabilities.cpuCores // "-") cores", .availableComputePoints // 0,
+                 "\((.availableMemoryBytes // 0) / 1073741824 * 10 | floor / 10) GB", .nodeId])) | @tsv end' <<< "$nodes" \
+        | column -t -s $'\t'
+}
+
+cmd_logs() {
+    local args=(-u "$SERVICE" --no-pager -o short-iso) lines=100
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -f|--follow) args+=(-f); shift ;;
+            -n|--lines) [[ "${2:-}" =~ ^[0-9]+$ ]] || die "-n needs a number"; lines="$2"; shift 2 ;;
+            *) die "logs doesn't know '$1'. See: decloud help logs" ;;
+        esac
+    done
+    exec journalctl "${args[@]}" -n "$lines"
+}
+
+cmd_restart() {
+    require_install
+    need_root restart
+    lock
+    echo "Restarting. The website is away for a moment ..."
+    systemctl restart "$SERVICE" || true
+    wait_healthy || die "The Orchestrator is not healthy after $HEALTH_SECONDS seconds. See: decloud logs"
+    good "The Orchestrator runs $(current) and is healthy."
+}
+
+# Names every setting, but shows a value only where it is known to be harmless.
+cmd_config() {
+    require_install
+    need_root config
+    local harmless=' ASPNETCORE_ENVIRONMENT OrchestratorClient__BaseUrl Cloudflare__ZoneId Payment__ChainId
+        Payment__CompanyWalletAddress Payment__UsdcTokenAddress Payment__OrchestratorWalletAddress
+        Payment__RequiredConfirmations Payment__MinSettlementAmount Payment__SettlementInterval
+        Payment__PayoutContractAddress ' name value
+    echo "${BOLD}$ENV_FILE${NC}"
+    while IFS='=' read -r name value; do
+        [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+        if [ -z "$value" ]; then value="(empty)"
+        elif [ "$name" = Payment__RpcUrl ]; then value="$(sed -E 's|^(https?://)([^/@]*@)?([^/?]+).*|\1\3/...|' <<< "$value")"
+        elif [[ ! "$harmless" =~ [[:space:]]"$name"[[:space:]] ]]; then value="(hidden)"
+        fi
+        printf '  %-38s %s\n' "$name" "$value"
+    done < "$ENV_FILE"
+    echo
+    echo "${BOLD}Website and network${NC}"
+    jq -r '"  Website:         \(.CentralIngress.OrchestratorDomain // "-")",
+           "  VM addresses:    \(if .CentralIngress.Enabled then "*." + .CentralIngress.BaseDomain else "off" end)",
+           "  WireGuard:       \(if .WireGuard.Enabled then "on" else "off" end)",
+           "  Listens on:      \(.Urls)"' "$CURRENT/appsettings.Production.json"
+    echo
+    echo "To change a setting: sudo nano $SETTINGS, then sudo decloud install"
+}
+
+# ── Help ────────────────────────────────────────────────────────────────────
+
+help_all() {
+    cat <<'HELP'
+decloud: runs this Orchestrator server
+
+Usage: decloud <command> [options]
+
+Versions
+  update            Install the newest release
+  update --check    See what is new, without changing anything
+  revert            Go back to the version before
+  version           Which version runs, and which are on the disk
+
+Every day
+  status            What works and what does not
+  nodes             Which nodes are online
+  logs              What the Orchestrator says
+  restart           Restart the Orchestrator
+
+Settings
+  config            Show the settings, with every secret hidden
+  install           Use changed settings
+
+Help
+  help <command>    Everything about one command, with examples
+
+Examples
+  See what is new, then install it:
+    decloud update --check
+    sudo decloud update
+
+  Something is wrong after an update:
+    decloud status
+    decloud logs
+    sudo decloud revert
+
+  Change a setting:
+    sudo nano /etc/decloud/install.env
+    sudo decloud install
+HELP
+}
+
+help_page() {
+    case "$1" in
+    update) cat <<'HELP'
+sudo decloud update [options]
+
+Installs the newest release of the Orchestrator.
+
+Options
+  --check               Only show what is new. Changes nothing, needs no sudo.
+  --version <version>   Install this release instead of the newest one.
+                        Test releases (such as v1.3.0-rc1) only come this way.
+
+What happens
+  1. Downloads the release and checks its signature. If the signature is
+     wrong, it stops here and nothing changes.
+  2. Restarts the Orchestrator. The website is away for a moment.
+     Running VMs keep running.
+  3. Waits up to 2 minutes until it is healthy. If it is not, the version
+     from before is started again, with the settings it had.
+
+Examples
+  See what is new before you update:
+    decloud update --check
+
+  Update to the newest release:
+    sudo decloud update
+
+  Try a test release:
+    sudo decloud update --version v1.3.0-rc1
+
+If something is wrong afterwards
+  decloud status          What works and what does not
+  decloud logs            The last messages of the Orchestrator
+  sudo decloud revert     Back to the version before
+
+See also: decloud help revert, decloud help version
+HELP
+    ;;
+    revert) cat <<'HELP'
+sudo decloud revert [version]
+
+Goes back to the version that ran before the last update. It is still on the
+disk, so nothing is downloaded. The last 3 versions are kept.
+
+What happens
+  The Orchestrator restarts with the older version. The website is away for a
+  moment. Running VMs keep running.
+
+What it does not undo
+  - The data stays as it is. Something only the newer version knows, such as a
+    new setting of a VM, can be lost when the older version saves it again. Use
+    revert soon after a bad update, not to go back weeks.
+  - The settings stay as they are.
+  - The nodes keep their version.
+
+  If the newer version has rewritten the data in a new form, the older one
+  can't read it. Then revert says so and changes nothing.
+
+Examples
+  Go back to the version before:
+    sudo decloud revert
+
+  Go back to one particular version on the disk:
+    decloud version
+    sudo decloud revert v1.2.0
+
+If it fails
+  The version you came from is started again. See: decloud logs
+
+See also: decloud help version, decloud help update
+HELP
+    ;;
+    install) cat <<'HELP'
+sudo decloud install [options]
+
+Uses the settings in /etc/decloud/install.env after you have changed them. The
+version stays the same. If the Orchestrator is not healthy with the new
+settings, the old ones come back.
+
+The website is away for a moment. Running VMs keep running.
+
+Options
+  Every setting can also be given here, for example --confirmations 20. It is
+  then saved in the settings file too. Secrets belong in the file only: what
+  you type here stays in the shell's history.
+  For the full list: bash /usr/local/share/decloud/install.sh --help
+
+Examples
+  Change a setting:
+    sudo nano /etc/decloud/install.env
+    sudo decloud install
+
+  Change the domain of the website:
+    sudo decloud install --orchestrator-domain cloud.example.com
+
+If it fails
+  The message says which setting is missing or wrong. See also: decloud logs
+
+See also: decloud help config
+HELP
+    ;;
+    version) cat <<'HELP'
+decloud version
+
+Shows the release that runs, the exact code it was built from, the version that
+'sudo decloud revert' goes back to, and the versions on the disk. Changes
+nothing.
+
+Examples
+  Which version runs here?
+    decloud version
+
+  Is there a newer one?
+    decloud update --check
+
+See also: decloud help update, decloud help revert
+HELP
+    ;;
+    status) cat <<'HELP'
+decloud status
+
+Shows whether the Orchestrator, its database, Caddy and the WireGuard tunnel
+work, and how many nodes and VMs there are. Changes nothing.
+
+It ends with exit code 0 if everything works and 1 if something does not, so a
+script can use it too.
+
+Examples
+  Look once:
+    decloud status
+
+  Keep looking, every 5 seconds:
+    watch -n 5 decloud status
+
+  Use it in a script:
+    decloud status > /dev/null || echo "The Orchestrator has a problem"
+
+If something is wrong
+  Each line that starts with ✗ says what to look at next.
+
+See also: decloud help logs, decloud help nodes
+HELP
+    ;;
+    nodes) cat <<'HELP'
+decloud nodes
+
+Lists the nodes: online or not, country, processor cores, and the points and
+memory still free for VMs. Changes nothing.
+
+Examples
+  List all nodes:
+    decloud nodes
+
+  Only the ones that are offline:
+    decloud nodes | awk 'NR == 1 || $2 == "no"'
+
+If a node is offline
+  On that machine, run: decloud status
+
+See also: decloud help status
+HELP
+    ;;
+    logs) cat <<'HELP'
+decloud logs [options]
+
+Shows the last 100 messages of the Orchestrator. If you see nothing, use sudo.
+
+Options
+  -f, --follow       Keep showing new messages. Stop with Ctrl+C.
+  -n, --lines <n>    Show the last <n> messages.
+
+Examples
+  The last 100 messages:
+    decloud logs
+
+  Watch it live:
+    decloud logs -f
+
+  Only errors, in the last 2000 messages:
+    decloud logs -n 2000 | grep -E 'ERR|FTL'
+
+See also: decloud help status
+HELP
+    ;;
+    restart) cat <<'HELP'
+sudo decloud restart
+
+Restarts the Orchestrator and waits up to 2 minutes until it is healthy. The
+website is away for a moment. Running VMs keep running.
+
+After a change in /etc/decloud/install.env use 'sudo decloud install' instead:
+a restart does not read that file.
+
+Examples
+  Restart it:
+    sudo decloud restart
+
+If it fails
+  decloud logs            Why it does not start
+  sudo decloud revert     Back to the version before
+
+See also: decloud help install, decloud help logs
+HELP
+    ;;
+    config) cat <<'HELP'
+sudo decloud config
+
+Shows the settings in use. Passwords, keys and tokens show as (hidden), so you
+can share the output when you ask for help. Changes nothing.
+
+Examples
+  Show the settings:
+    sudo decloud config
+
+  Change one:
+    sudo nano /etc/decloud/install.env
+    sudo decloud install
+
+See also: decloud help install
+HELP
+    ;;
+    help) cat <<'HELP'
+decloud help [command]
+
+Shows all commands, or everything about one of them. It works without sudo,
+without internet and while the Orchestrator is down.
+
+Examples
+  All commands:
+    decloud help
+
+  Everything about update; both do the same:
+    decloud help update
+    decloud update --help
+HELP
+    ;;
+    *) return 1 ;;
+    esac
+}
+
+# The command that needs the fewest changed letters, if it is close enough.
+closest() {
+    awk -v typed="$1" -v all="$COMMANDS" '
+        function min(a, b) { return a < b ? a : b }
+        function distance(a, b,   i, j, d) {
+            for (i = 0; i <= length(a); i++) d[i, 0] = i
+            for (j = 0; j <= length(b); j++) d[0, j] = j
+            for (i = 1; i <= length(a); i++) for (j = 1; j <= length(b); j++)
+                d[i, j] = min(min(d[i-1, j] + 1, d[i, j-1] + 1), d[i-1, j-1] + (substr(a, i, 1) != substr(b, j, 1)))
+            return d[length(a), length(b)]
+        }
+        BEGIN {
+            best = 3; n = split(all, c, " ")
+            for (i = 1; i <= n; i++) if ((x = distance(typed, c[i])) < best) { best = x; name = c[i] }
+            print name
+        }'
+}
+unknown() {
+    local guess; guess="$(closest "$1")"
+    bad "There is no command '$1'.${guess:+ Did you mean '$guess'?}" >&2
+    echo "All commands: decloud help" >&2
+    exit 1
+}
+
+# ── Start ───────────────────────────────────────────────────────────────────
+
+command="${1:-help}"
+[ $# -eq 0 ] || shift
+case "$command" in -h|--help) command=help ;; -v|--version) command=version ;; esac
+
+case "$command" in   # only for install.sh
+    _can-run) check_can_run "$1"; exit ;;
+    _activate) need_root; lock; activate "$@"; exit ;;
+esac
+[[ " $COMMANDS " == *" $command "* ]] || unknown "$command"
+if [ "$command" = help ]; then
+    [ $# -gt 0 ] || { help_all; exit; }
+    help_page "$1" || unknown "$1"
+    exit
+fi
+for arg in "$@"; do
+    case "$arg" in -h|--help) help_page "$command"; exit ;; esac
+done
+"cmd_$command" "$@"
