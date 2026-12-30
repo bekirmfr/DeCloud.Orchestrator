@@ -141,9 +141,17 @@ export interface HostNodeSummary {
   terms?: NodeTerms | null;
 }
 
+/** Which version of the VM's disk is the newest, and which one its copies hold (0: none is complete). */
+export interface CopyVersions {
+  newest: number;
+  newestSince: string;
+  complete: number;
+}
+
 export interface VmDetailResponse {
   vm: VmDetail;
   hostNode?: HostNodeSummary | null;
+  copies?: CopyVersions | null; // null: no copies, or no version was made yet
 }
 
 export function useVm(api: Api, id: string) {

@@ -24,6 +24,10 @@ public sealed class ReplicationTests
         await tenant.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.FromMinutes(3));
         await Stack.Eventually("the copy to be confirmed", TimeSpan.FromMinutes(3), () => IsConfirmedAsync(vmId));
 
+        // Its owner sees which version the copies hold.
+        var versions = (await tenant.GetVmAsync(vmId)).GetProperty("copies");
+        Assert.InRange(versions.GetProperty("complete").GetInt32(), 1, versions.GetProperty("newest").GetInt32());
+
         // The block store next to the VM is lost. The node sets up a new, empty one,
         // which signs in to the orchestrator. The copy on the other node is untouched.
         var host = await HostOfAsync(vmId);
