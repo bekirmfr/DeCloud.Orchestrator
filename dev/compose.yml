@@ -137,7 +137,6 @@ services:
         set -eu
         . /run/decloud/deployed.env
         export Payment__ChainId="$$CHAIN_ID"
-        export Payment__EscrowContractAddress="$$ESCROW_ADDRESS"
         export Payment__PayoutContractAddress="$$PAYOUTS_ADDRESS"
         export Payment__UsdcTokenAddress="$$USDC_ADDRESS"
         export Payment__CompanyWalletAddress="$$COMPANY_WALLET_ADDRESS"

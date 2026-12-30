@@ -152,17 +152,21 @@ public sealed class Tenant
     }
 
     /// <summary>
-    /// With the company wallet: put USDC into the old escrow contract and take it out again,
-    /// as when that contract is retired. The company's own money comes back; nobody buys anything.
+    /// USDC comes out of the contract used before credits (Payment:EscrowContractAddress in
+    /// appsettings.json) into the company wallet. Anvil sends it as that address, without a key.
     /// </summary>
-    public async Task TakeBackFromOldEscrowAsync(decimal usdc)
+    public async Task TakeBackFromOldContractAsync(decimal usdc)
     {
-        const string escrowAbi = """[{"type":"function","name":"deposit","stateMutability":"nonpayable","inputs":[{"name":"amount","type":"uint256"}],"outputs":[]},{"type":"function","name":"withdrawBalance","stateMutability":"nonpayable","inputs":[{"name":"amount","type":"uint256"}],"outputs":[]}]""";
+        const string oldContract = "0x628F413e7dD058d337D93B4444332dADC9E3F94f";
         var amount = Web3.Convert.ToWei(usdc, 6);
-        var escrow = _web3.Eth.GetContract(escrowAbi, _stack.EscrowAddress);
-        await SendAsync(_web3.Eth.GetContract(UsdcAbi, _stack.UsdcAddress).GetFunction("approve"), "approve", _stack.EscrowAddress, amount);
-        await SendAsync(escrow.GetFunction("deposit"), "deposit", amount);
-        await SendAsync(escrow.GetFunction("withdrawBalance"), "withdrawBalance", amount);
+        var token = _web3.Eth.GetContract(UsdcAbi, _stack.UsdcAddress);
+        await SendAsync(token.GetFunction("faucet"), "faucet", oldContract, amount);
+
+        await FundGasAsync(oldContract);
+        await _web3.Client.SendRequestAsync<object>("anvil_impersonateAccount", null, oldContract);
+        var receipt = await new Web3(_stack.RpcUrl).Eth.GetContract(UsdcAbi, _stack.UsdcAddress).GetFunction("transfer")
+            .SendTransactionAndWaitForReceiptAsync(oldContract, new HexBigInteger(100_000), null, null, _stack.CompanyWallet, amount);
+        Assert.Equal(1, (int)receipt.Status.Value);
     }
 
     /// <summary>As a payee: withdraw earnings from the payout contract to this wallet.</summary>
@@ -216,8 +220,8 @@ public sealed class Tenant
     }
 
     /// <summary>Gas money. anvil_setBalance exists only on Anvil (checked by Stack).</summary>
-    private Task FundGasAsync() => _web3.Client.SendRequestAsync<object>("anvil_setBalance", null,
-        Address, "0x" + BigInteger.Pow(10, 21).ToString("x"));
+    private Task FundGasAsync(string? address = null) => _web3.Client.SendRequestAsync<object>("anvil_setBalance", null,
+        address ?? Address, "0x" + BigInteger.Pow(10, 21).ToString("x"));
 
     /// <summary>
     /// With the orchestrator's key (<see cref="Admin"/>), as a thief would: add earnings

@@ -46,6 +46,6 @@ export type DerivedStatus =
   | "READY" // connected + authenticated + address matches + right chain
   | "NEEDS_CONNECT" // no wallet connected
   | "NEEDS_AUTH" // wallet present, but no valid session — sign in (SIWE)
-  | "WRONG_NETWORK" // authed, but wrong chain — blocks fund/escrow only
+  | "WRONG_NETWORK" // authed, but wrong chain — blocks payment only
   | "ADDRESS_MISMATCH" // wallet address ≠ session address — fail closed, re-auth as new address
   | "UNCERTAIN"; // last-known session, unverifiable — keep showing, degraded, retry

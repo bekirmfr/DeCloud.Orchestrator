@@ -85,7 +85,7 @@ public class VmTemplate
 
     /// <summary>
     /// Wallet address for template revenue payouts.
-    /// Used by the escrow contract to credit earnings from paid template deployments.
+    /// Earnings from paid template deployments are added to it in the payout contract.
     /// </summary>
     public string? AuthorRevenueWallet { get; set; }
 
@@ -357,7 +357,7 @@ public class VmTemplate
     /// <summary>
     /// One-time fee charged per deployment (USDC).
     /// Only applies when PricingModel == PerDeploy.
-    /// Settled via escrow reportUsage() on successful VM boot.
+    /// Charged once the VM boots successfully.
     /// </summary>
     public decimal TemplatePrice { get; set; }
 
@@ -635,7 +635,7 @@ public enum TemplatePricingModel
     Free,
 
     /// <summary>
-    /// One-time fee per deployment, settled via escrow on VM boot success.
+    /// One-time fee per deployment, charged once the VM boots successfully.
     /// 85% to template author, 15% platform fee.
     /// </summary>
     PerDeploy

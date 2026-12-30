@@ -64,7 +64,7 @@ public static class PaymentExtensions
 
                 if (string.IsNullOrWhiteSpace(config.EscrowContractAddress))
                 {
-                    throw new ArgumentException("EscrowContractAddress is required");
+                    throw new ArgumentException("EscrowContractAddress is required: without it, USDC from the old contract would count as credits bought");
                 }
 
                 if (string.IsNullOrWhiteSpace(config.UsdcTokenAddress))

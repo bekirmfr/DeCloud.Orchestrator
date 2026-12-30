@@ -75,7 +75,7 @@ GOAL: World's largest decentralized compute network
 
 #### 4. **Economic Foundation** ✅
 ```
-- USDC payments on Polygon with escrow smart contract
+- Prepaid credits, bought with USDC on Polygon; suppliers withdraw USDC from a payout contract
 - Hybrid pricing: platform floor rates + node operator custom pricing
 - Bandwidth-aware billing with tier multipliers
 - Per-hour compute point pricing across quality tiers
@@ -187,7 +187,7 @@ Needed: Trust badges, review prompts after VM termination, node operator dashboa
 - 5 seed categories: AI & ML, Databases, Dev Tools, Web Apps, Privacy & Security
 - 6 seed templates: Stable Diffusion, PostgreSQL, VS Code Server, Private Browser (Neko), Shadowsocks, Web Proxy Browser (Ultraviolet)
 - Cloud-init variable substitution (${DECLOUD_VM_ID}, ${DECLOUD_PASSWORD}, etc.)
-- Paid templates with PerDeploy pricing (85/15 author/platform split via escrow)
+- Paid templates with PerDeploy pricing (85/15 author/platform split)
 - Draft → publish workflow for community submissions
 - Security validation (fork bombs, rm -rf, untrusted curl|bash detection)
 - Frontend: marketplace-templates.js, my-templates.js, template-detail.js
@@ -477,7 +477,7 @@ async function showNodeDetails(nodeId) {
 ### Phase 5: Advanced Economics (Weeks 17-20) — ⚠️ 15% COMPLETE
 
 **Goal:** Create specialized roles and economic differentiation
-**Status:** Static pricing and USDC escrow exist. Dynamic pricing, relay revenue sharing, and staking/slashing are not implemented.
+**Status:** Static pricing, credits, the payout contract and relay revenue sharing exist. Dynamic pricing and staking/slashing are not implemented.
 
 #### Feature 5.1: Node Specialization Pricing
 
@@ -689,7 +689,7 @@ Economic differentiation: Not competing on price, competing on capability
 - [ ] Dynamic pricing engine — Only static floor + operator pricing exists
 - [x] Relay revenue sharing — 5% of what the nodes behind the relay earn (`Payment:RelayShareRatio`)
 - [ ] Node staking system — Deferred until XDE token launch + 50 nodes + 3 months data
-- [x] Settlement automation — `DeCloudEscrow.sol` + `OnChainSettlementService.cs`
+- [x] Settlement automation — `contracts/DeCloudPayouts.sol` + `Services/Settlement`
 
 ---
 
@@ -790,7 +790,7 @@ These significant features were implemented but were NOT in the original Minecra
 | **Web Proxy Browser (Ultraviolet)** | Production | Privacy browsing template with Cross-Origin Isolation fix |
 | **ARM Architecture Support** | Production | Raspberry Pi support with dual-arch domain XML |
 | **CLI Tool** | Production | `decloud` v1.3.0 — wallet auth, VM management, diagnostics |
-| **USDC Escrow Contract** | Production | `DeCloudEscrow.sol` on Polygon — deposits, settlement, payouts |
+| **USDC Payout Contract** | Test network | `contracts/DeCloudPayouts.sol` on Polygon Amoy — suppliers withdraw their earnings themselves |
 | **GPU Proxy** | Production (single-tenant-per-GPU) | CUDA virtualization over TCP RPC — Ollama 436 tok/s; PyTorch inference + full training + LoRA confirmed (2026-03-13); 1,252 tok/s full fine-tune, 1,038 tok/s LoRA at 1,360MB VRAM. Multi-tenant sharing gated by SEC-1 (shared primary context) until fork-per-VM daemon workers ship |
 
 ---

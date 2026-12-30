@@ -8,14 +8,6 @@
 		<UserSecretsId>orchestrator-dev-secrets</UserSecretsId>
 	</PropertyGroup>
 
-	<!-- ABI files for blockchain contract interactions -->
-	<!-- Embedded in assembly — works regardless of build/publish/run mode -->
-	<ItemGroup>
-		<EmbeddedResource Include="..\..\contracts\DeCloudEscrow.abi.json">
-			<LogicalName>DeCloudEscrow.abi.json</LogicalName>
-		</EmbeddedResource>
-	</ItemGroup>
-
 	<!-- Terms of Service — embedded so its SHA-256 is pinned to the build and
 	     loadable via Assembly.GetManifestResourceStream regardless of run mode. -->
 	<ItemGroup>
@@ -176,7 +168,7 @@
 	<!--
 	  Locality reference data — country list, region taxonomy, adjacency graph,
 	  country-region defaults. Embedded in assembly so LocalityService can load
-	  them via Assembly.GetManifestResourceStream. Same pattern as DeCloudEscrow.
+	  them via Assembly.GetManifestResourceStream.
 	-->
 	<ItemGroup>
 		<EmbeddedResource Include="Resources\countries.json">

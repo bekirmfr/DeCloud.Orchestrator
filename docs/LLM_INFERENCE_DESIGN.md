@@ -160,7 +160,7 @@ the model's tokenizer and configuration (a few MB), not the weights.
 - Runs `llama.cpp` client against the assembled RPC chain
 - Streams tokens back as they are generated
 - Pins the session to a specific route (sticky routing for KV cache continuity)
-- Splits the per-token cost across layer hosts on the route, via the escrow
+- Splits the per-token cost across layer hosts on the route
 
 ### 3.3 Layer Graph
 
@@ -205,7 +205,7 @@ A community front-door may specialize: a particular model (a fine-tune the
 DeCloud catalog does not carry), a particular region or zone, a particular
 user base (Discord community, research lab, business), a particular pricing
 tier (premium high-availability, or aggressive low-cost). Community front-
-doors consume the same DHT layer graph, settle through the same escrow,
+doors consume the same DHT layer graph, settle the same way,
 and pay the same platform fee on settlement.
 
 Both patterns are first-class. The platform does not privilege the
@@ -543,7 +543,7 @@ actual serving. The split is intentional.
 LoRA adapter creators publish adapters to the block store as
 `lora-adapter` manifest type (256 KB chunks). A user requesting inference
 with a specific adapter pays a per-token royalty to the adapter creator,
-distributed via the existing escrow settlement mechanism.
+distributed via the existing settlement.
 
 ```
 adapter_royalty_per_token = adapter_rate (set by creator, discoverable in catalog)
@@ -560,7 +560,7 @@ regardless of its rate.
 ### 7.4 Settlement Flow
 
 ```
-User escrow (USDC, locked at session start)
+User credits (reserved at session start)
     │
     ├─→ Availability pool (pre-settled hourly per zone)
     │       ↓ distributed to all layer hosts in zone by VRAM-hours
@@ -572,7 +572,7 @@ User escrow (USDC, locked at session start)
             ↓ to adapter creator wallet
 ```
 
-The existing `DeCloudEscrow.sol` contract and `OnChainSettlementService.cs`
+The existing settlement (credits, `contracts/DeCloudPayouts.sol`)
 handle the mechanics. The new primitives are: availability pool accounting
 (hourly, zone-scoped) and per-route compute split (per-session, per-node).
 
@@ -673,7 +673,7 @@ are the platform's differentiated offer.
 | `NodeLocality` (region/zone) | Hard constraint on route assembly. `region` must match across all route members. Same-LAN sub-zone affinity used by §6.4 cluster scoring. |
 | `IObligationEligibility` | Extended with `CheckLlm()` — GPU-capable host (CUDA or Metal/MLX), public IP (or LAN-cluster ingress via existing relay), VRAM ≥ minimum per-stage size. |
 | Reputation / trust score | Primary routing signal. High-trust nodes are preferred; low-trust nodes are deprioritized without being blocked. |
-| `DeCloudEscrow.sol` | Settlement. Extended for availability pool accounting and per-route compute splits. |
+| Settlement (credits, `DeCloudPayouts.sol`) | Extended for availability pool accounting and per-route compute splits. |
 | `VmType` enum | New value: `LlmLayer`, `InferenceFrontDoor`. |
 | `SystemVmRole` enum | `LlmLayer` added as optional (not obligated) role. |
 | `TemplateSeederService` | New seed templates: `system-llm-layer`, `inference-frontend`. |
@@ -827,7 +827,6 @@ pipeline required on the user's side.
 
 - Availability pool accounting (hourly, zone-scoped, VRAM-weighted)
 - Per-token compute split across route nodes (session-close settlement)
-- Escrow extension in `DeCloudEscrow.sol`
 - `OnChainSettlementService` extension for new settlement types
 - Operator earnings dashboard in node marketplace UI
 

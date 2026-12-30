@@ -8,7 +8,7 @@ implemented + tested; the pieces needing live wiring are typed skeletons.
 
 | File | What it is | Status | Spec |
 |---|---|---|---|
-| `app/resolveShellView.ts` | **pure** DerivedStatus → which surface (+ escrowBlocked) | ✅ done | §2/§4 |
+| `app/resolveShellView.ts` | **pure** DerivedStatus → which surface (+ paymentsBlocked) | ✅ done | §2/§4 |
 | `app/guards.ts` | **pure** `canAccessAdmin` (UX only; server enforces) | ✅ done | §3/§10 |
 | `features/ssh-keys/AddKeyModal.ts` | **pure** `validateSshKey` (+ modal stub) | ✅ done* | §7 |
 | `app/StatusGate.tsx` | renders connect / reauth / app from the gate | stub | §4 |
@@ -21,7 +21,7 @@ implemented + tested; the pieces needing live wiring are typed skeletons.
 `*` the validation rule is done + tested; the Radix modal itself is a stub.
 
 ## The gate mapping (resolveShellView)
-| DerivedStatus | Surface | Banner | Escrow |
+| DerivedStatus | Surface | Banner | Payments |
 |---|---|---|---|
 | READY | app | — | allowed |
 | UNCERTAIN | app | stale | allowed (keep last-known) |
@@ -31,7 +31,7 @@ implemented + tested; the pieces needing live wiring are typed skeletons.
 | NEEDS_CONNECT | connect | — | — |
 
 ## Runnable tests now — `vitest run`
-- `app/__tests__/resolveShellView.test.ts` (7) — every status → surface; only WRONG_NETWORK blocks escrow.
+- `app/__tests__/resolveShellView.test.ts` (7) — every status → surface; only WRONG_NETWORK blocks payments.
 - `app/__tests__/guards.test.ts` (3) — admin predicate.
 - `features/ssh-keys/__tests__/validateKey.test.ts` (4) — key validation.
 Combined with Phase 1: **48 passing | 5 todo**.

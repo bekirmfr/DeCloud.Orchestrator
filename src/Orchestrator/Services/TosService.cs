@@ -116,8 +116,7 @@ public sealed class TosService : ITosService
     private string CacheKey(string wallet) => $"{wallet}:{_version}:{_hash}";
 
     // Embedded as a resource (LogicalName "terms-of-service.md") in
-    // Orchestrator.csproj — same pattern as the DeCloudEscrow ABI and the locality
-    // JSON. Pins the document's SHA-256 to the build; no disk-path dependency.
+    // Orchestrator.csproj — same pattern as the locality JSON. Pins the document's SHA-256 to the build; no disk-path dependency.
     private string LoadEmbeddedDocument()
     {
         var asm = System.Reflection.Assembly.GetExecutingAssembly();

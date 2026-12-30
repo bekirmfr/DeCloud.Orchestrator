@@ -6,11 +6,9 @@
 //   sudo node tools/deploy-payouts.mjs
 //
 // It shows what it will do and asks before it sends anything:
-//   1. move the platform fees out of the old escrow contract into the company
-//      wallet, because suppliers are now paid from there;
-//   2. deploy the contract, at most 1,000 USDC of withdrawals a day;
-//   3. let the contract take up to 5,000 USDC from the company wallet, in total;
-//   4. write the contract's address into the server's settings file.
+//   1. deploy the contract, at most 1,000 USDC of withdrawals a day;
+//   2. let the contract take up to 5,000 USDC from the company wallet, in total;
+//   3. write the contract's address into the server's settings file.
 // The address is written last. If it stops before that, run it again: the
 // unfinished contract is never used, and no money or earnings are in it.
 //
@@ -62,9 +60,6 @@ const usdc = new ethers.Contract(settings.UsdcTokenAddress, [
   "function decimals() view returns (uint8)", "function balanceOf(address) view returns (uint256)",
   "function approve(address, uint256) returns (bool)",
 ], wallet);
-const escrow = new ethers.Contract(settings.EscrowContractAddress, [
-  "function owner() view returns (address)", "function platformFees() view returns (uint256)", "function withdrawPlatformFees(address, uint256)",
-], wallet);
 const payoutsAt = (address) => new ethers.Contract(address, [
   "function owner() view returns (address)", "function serverKey() view returns (address)",
   "function usdc() view returns (address)", "function dailyLimit() view returns (uint256)",
@@ -81,7 +76,6 @@ async function check(address) {
 }
 
 if (Number(await usdc.decimals()) !== 6) stop("the USDC token does not have 6 decimals.");
-const fees = same(await escrow.owner(), wallet.address) ? await escrow.platformFees() : 0n;
 const [gas, held] = await Promise.all([provider.getBalance(wallet.address), usdc.balanceOf(wallet.address)]);
 
 console.log(`
@@ -90,10 +84,9 @@ Test network (Polygon Amoy)
   It holds                       ${usdcText(held)} and ${Number(ethers.formatEther(gas)).toFixed(3)} POL for network fees
 
 This will
-  1. ${fees > 0n ? `move ${usdcText(fees)} of platform fees from the old contract to the company wallet` : "leave the old contract alone (no platform fees in it)"}
-  2. deploy the payout contract, daily limit ${usdcText(DAILY_LIMIT)}
-  3. let it take up to ${usdcText(APPROVED)} from the company wallet
-  4. write its address into ${ENV_FILE}
+  1. deploy the payout contract, daily limit ${usdcText(DAILY_LIMIT)}
+  2. let it take up to ${usdcText(APPROVED)} from the company wallet
+  3. write its address into ${ENV_FILE}
 
 Say yes only if DeCloud has no payout contract yet. If it has one, answer no and add
 its address to that file: a second contract would start without anyone's earnings.
@@ -117,7 +110,6 @@ async function done(what, tx) {
 }
 
 console.log();
-if (fees > 0n) await done("platform fees", await escrow.withdrawPlatformFees(wallet.address, fees, await fee()));
 const code = readFileSync(new URL("contracts/DeCloudPayouts.bin", repo), "utf8").trim();
 const factory = new ethers.ContractFactory(["constructor(address usdc, address companyWallet, address serverKey, uint256 dailyLimit)"], code, wallet);
 const contract = await factory.deploy(settings.UsdcTokenAddress, wallet.address, wallet.address, DAILY_LIMIT, await fee());

@@ -31,34 +31,6 @@ public class BlockchainService : IBlockchainService
     }
 
     /// <summary>
-    /// Get confirmed balance from escrow contract
-    /// </summary>
-    public async Task<decimal> GetEscrowBalanceAsync(string walletAddress)
-    {
-        try
-        {
-            var contract = _web3.Eth.GetContract(ESCROW_ABI, _config.EscrowContractAddress);
-            var userBalancesFunction = contract.GetFunction("userBalances");
-
-            var balance = await userBalancesFunction.CallAsync<BigInteger>(walletAddress);
-
-            // Convert from wei (6 decimals for USDC)
-            var balanceDecimal = Web3.Convert.FromWei(balance, 6);
-
-            _logger.LogDebug(
-                "Escrow balance for {Wallet}: {Balance} USDC",
-                walletAddress[..10] + "...", balanceDecimal);
-
-            return balanceDecimal;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to fetch escrow balance for {Wallet}", walletAddress);
-            throw new Exception($"Failed to fetch on-chain balance: {ex.Message}", ex);
-        }
-    }
-
-    /// <summary>
     /// Get current block number
     /// </summary>
     public async Task<long> GetCurrentBlockAsync()
@@ -236,25 +208,6 @@ public class BlockchainService : IBlockchainService
 
     private static DateTime ToTime(BigInteger unixSeconds) =>
         DateTimeOffset.FromUnixTimeSeconds((long)unixSeconds).UtcDateTime;
-
-    // ═══════════════════════════════════════════════════════════════════════════
-    // ESCROW CONTRACT ABI (the old contract: only its balances are still read)
-    // ═══════════════════════════════════════════════════════════════════════════
-
-    private static readonly string ESCROW_ABI = LoadAbi();
-
-    private static string LoadAbi()
-    {
-        // Read ABI from embedded resource — works in all build/publish/run modes.
-        // LogicalName set in .csproj: <LogicalName>DeCloudEscrow.abi.json</LogicalName>
-        var assembly = System.Reflection.Assembly.GetExecutingAssembly();
-        using var stream = assembly.GetManifestResourceStream("DeCloudEscrow.abi.json")
-            ?? throw new InvalidOperationException(
-                "Embedded resource 'DeCloudEscrow.abi.json' not found. " +
-                "Ensure contracts/DeCloudEscrow.abi.json is included as EmbeddedResource in the .csproj.");
-        using var reader = new StreamReader(stream);
-        return reader.ReadToEnd();
-    }
 }
 
 /// <summary>The token's own record of a transfer.</summary>

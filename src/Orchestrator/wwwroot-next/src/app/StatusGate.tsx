@@ -7,7 +7,7 @@ import { StaleBanner, NetworkBanner, SuspendedBanner } from "./gates/Banners";
 
 // The single seam between auth state and what the user sees. Reads the ONE
 // derived status (Phase 1) → resolveShellView → renders connect / reauth / app.
-// When the app is shown, `escrowBlocked` is provided to fund/escrow actions via
+// When the app is shown, `paymentsBlocked` is provided to payment actions via
 // context or a prop (wire per your state approach); do NOT scatter status checks
 // into feature code — they read this decision.
 
@@ -24,7 +24,7 @@ export function StatusGate({ children }: { children: ReactNode }) {
       {view.banner === "stale" && <StaleBanner />}
       {view.banner === "wrong-network" && <NetworkBanner />}
       <SuspendedBanner />
-      {/* TODO: provide view.escrowBlocked to fund/escrow actions (context or prop). */}
+      {/* TODO: provide view.paymentsBlocked to payment actions (context or prop). */}
       {children}
     </>
   );

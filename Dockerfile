@@ -51,8 +51,7 @@ RUN rm -rf Decloud.Shared/bin Decloud.Shared/obj Decloud.Shared/.git
 COPY src/Orchestrator/Orchestrator.csproj DeCloud.Orchestrator/src/Orchestrator/
 RUN dotnet restore DeCloud.Orchestrator/src/Orchestrator/Orchestrator.csproj
 
-# Sources. contracts/ is needed because the escrow ABI is an embedded resource.
-COPY contracts/ DeCloud.Orchestrator/contracts/
+# Sources.
 COPY src/Orchestrator/ DeCloud.Orchestrator/src/Orchestrator/
 
 WORKDIR /src/DeCloud.Orchestrator/src/Orchestrator

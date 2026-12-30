@@ -14,7 +14,7 @@ public record EnforcementResult(bool Success, string? Error, string? Message, in
 /// scoped/heavier services (IUserService to flip User.Status, IVmService to stop VMs)
 /// and delegates denylist + audit storage to the singleton IWalletBlocklistService.
 /// Enforcement is withhold-of-service only: suspend stops VMs (reversible, disk state
-/// preserved) and the gate refuses new deploys — escrow funds are never touched.
+/// preserved) and the gate refuses new deploys — money is never touched.
 /// </summary>
 public interface IEnforcementService
 {
