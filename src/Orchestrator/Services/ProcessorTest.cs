@@ -84,10 +84,10 @@ public sealed class ProcessorTest(DataStore dataStore, IConfiguration config, IL
 public sealed class ProcessorTestRun(string nodeId, int cores, TimeSpan round)
 {
     /// <summary>
-    /// With all cores, each has several starts to work through. The fast ones then take on more
-    /// of them, instead of waiting for the slowest (or a disturbed) one.
+    /// With all cores, each has many starts to work through (half as many per thread where a core
+    /// runs two). The fast ones then take on more of them, instead of waiting for the slowest.
     /// </summary>
-    private const int StartsPerCore = 8;
+    private const int StartsPerCore = 16;
     /// <summary>
     /// Pieces that the server repeats per round, together about an eighth of one core's round.
     /// Who invents a fifth of the pieces is caught five times out of six, in every round.
@@ -102,7 +102,7 @@ public sealed class ProcessorTestRun(string nodeId, int cores, TimeSpan round)
 
     private readonly object _lock = new();
     private bool _allCores;
-    private int Pieces => _allCores ? 16 : 64;
+    private int Pieces => _allCores ? 8 : 64;
     private int _steps = FirstSteps;
     private int _counted;
     private double _best;
