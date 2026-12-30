@@ -1,0 +1,127 @@
+# Releases of the Orchestrator, for 'sudo decloud update' on the server.
+#
+#   git tag -s v1.2.0 origin/master -m "What is new, in plain words"
+#   git push origin v1.2.0
+#
+# The tag must be signed. All tests run on exactly that code, it is built once,
+# and the checksums are signed with this workflow's own identity, which the
+# server checks. A tag with a dash, such as v1.2.0-rc1, is a test release: the
+# server installs it only when asked for by name.
+
+name: release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  check-tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      title: ${{ steps.tag.outputs.title }}
+      shared: ${{ steps.shared.outputs.commit }}
+    steps:
+      # GitHub checks the signature against the keys on the tagger's account.
+      - id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::$GITHUB_REF_NAME is not a version such as v1.2.0 or v1.2.0-rc1"; exit 1
+          fi
+          ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object | "\(.type) \(.sha)"')"
+          if [ "${ref% *}" != tag ]; then
+            echo "::error::Not a signed tag. Make it with: git tag -s $GITHUB_REF_NAME -m '...'"; exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/git/tags/${ref#* }" > tag.json
+          if [ "$(jq -r .verification.verified tag.json)" != true ]; then
+            echo "::error::GitHub can't verify the signature: $(jq -r .verification.reason tag.json)"; exit 1
+          fi
+          if [ "$(jq -r .object.sha tag.json)" != "$GITHUB_SHA" ]; then
+            echo "::error::The tag was moved after this run started"; exit 1
+          fi
+          echo "title=$GITHUB_REF_NAME: $(jq -r '.message | split("\n")[0]' tag.json)" >> "$GITHUB_OUTPUT"
+      # One commit of Shared for the tests and the build, also if it moves meanwhile.
+      - id: shared
+        run: |
+          commit="$(git ls-remote https://github.com/bekirmfr/DeCloud.Shared HEAD | cut -f1)"
+          [ -n "$commit" ]
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  tests:
+    needs: check-tag
+    uses: ./.github/workflows/ci.yml
+    with:
+      shared_ref: ${{ needs.check-tag.outputs.shared }}
+
+  build:
+    needs: check-tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: DeCloud.Orchestrator
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bekirmfr/DeCloud.Shared
+          ref: ${{ needs.check-tag.outputs.shared }}
+          path: Decloud.Shared
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '8.0.x'
+      # The Node.js version that the tests' image is built with.
+      - id: node
+        run: sed -n 's/^ARG NODE_VERSION=/version=/p' DeCloud.Orchestrator/Dockerfile >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+      - run: DeCloud.Orchestrator/tools/build-release.sh "$GITHUB_REF_NAME" dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: [check-tag, tests, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write   # create the release
+      id-token: write   # sign as this workflow
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: Install cosign
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^ARG COSIGN_VERSION=//p' Dockerfile)"
+          sha="$(sed -n 's/^ARG COSIGN_SHA256_AMD64=//p' Dockerfile)"
+          curl -fsSL "https://github.com/sigstore/cosign/releases/download/$version/cosign-linux-amd64" -o cosign
+          echo "$sha  cosign" | sha256sum -c -
+          sudo install -m 755 cosign /usr/local/bin/cosign
+      - name: Sign the checksums
+        working-directory: dist
+        run: cosign sign-blob --yes --output-signature manifest.json.sig --output-certificate manifest.json.pem manifest.json
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ needs.check-tag.outputs.title }}
+        run: |
+          set -euo pipefail
+          kind=()
+          case "$GITHUB_REF_NAME" in *-*) kind=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$TITLE" --generate-notes "${kind[@]}"

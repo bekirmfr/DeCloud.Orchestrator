@@ -1,0 +1,11 @@
+#!/bin/bash
+# Stands in for cosign in the installer test, where there is no real signature: a file
+# signed "for" an identity is right only with exactly that identity.
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --signature) signature="$2"; shift ;;
+        --certificate-identity) identity="$2"; shift ;;
+    esac
+    file="$1"; shift
+done
+[ "$(cat "$signature")" = "$identity $(sha256sum < "$file")" ] || { echo "wrong signature" >&2; exit 1; }
