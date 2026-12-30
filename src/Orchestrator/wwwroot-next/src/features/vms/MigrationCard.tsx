@@ -20,9 +20,7 @@ export function MigrationCard({ id, move }: { id: string; move: VmMove }) {
           The VM has been off since {new Date(move.offSince).toLocaleTimeString(undefined, { timeStyle: "short" })} while it {during}. It starts again by itself.
         </p>
       )}
-      <ol className="migration-stages">
-        {moveStages(move).map((stage) => <Stage key={stage.label} {...stage} />)}
-      </ol>
+      <Stages stages={moveStages(move)} />
       {move.step !== "Starting" && (
         <div className="migration-buttons">
           {move.waitForOwner && (
@@ -37,6 +35,12 @@ export function MigrationCard({ id, move }: { id: string; move: VmMove }) {
     </section>
   );
 }
+
+export const Stages = ({ stages }: { stages: MoveStage[] }) => (
+  <ol className="migration-stages">
+    {stages.map((stage) => <Stage key={stage.label} {...stage} />)}
+  </ol>
+);
 
 function Stage({ label, detail, state, percent }: MoveStage) {
   return (

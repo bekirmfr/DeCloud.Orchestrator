@@ -127,6 +127,13 @@ export function TemplateInspectSections({ template: t }: { template: VmTemplate 
                 </div>
             ))}
 
+            {(t.parentTemplateId || t.upgradeScript != null) && sec("VMs that already run", (
+                t.upgradeScript?.trim() ? <pre style={preStyle}>{t.upgradeScript}</pre>
+                    : <span style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>
+                        {t.upgradeScript == null ? "They stay on their version." : "Nothing has to change in them. They only get the new version number."}
+                    </span>
+            ))}
+
             {t.variables && t.variables.length > 0 && sec("Variables", (
                 <div style={{ overflowX: "auto", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-sm)" }}>
                     <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "var(--text-sm)" }}>

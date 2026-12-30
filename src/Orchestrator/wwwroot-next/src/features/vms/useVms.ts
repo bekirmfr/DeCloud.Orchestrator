@@ -4,6 +4,7 @@ import type { Api } from "../../api/client";
 import { vmActionOrdinal } from "./vmStatus";
 import type { VmMove } from "./migration";
 import type { VmCheck } from "./vmCheck";
+import type { VmUpgrade, VmUpgradeFailure } from "./upgrade";
 import type { VmLogEntry } from "./vmActivity";
 import type { Constraint } from "../deploy/deploySubmit";
 import type { AcceptedTerms, NodeTerms } from "../nodes/nodeTerms";
@@ -44,6 +45,7 @@ export interface VmSummary {
   unpaidStopAt?: string | null; // when it will be stopped because the balance ran out
   isRecovering?: boolean;       // down, and going to be rebuilt from its copy
   move?: VmMove | null;         // set while it is migrated to another node
+  upgrade?: VmUpgrade | null;   // set while it is brought to a newer version of its template
   isRestarting?: boolean;       // running, but its restart isn't finished yet
   moveForTermsAt?: string | null; // its node has new terms: when it is moved unless its owner accepts them
 }
@@ -110,7 +112,7 @@ export interface VmDetail {
   spec: VmSpec;
   templateId?: string | null;
   templateName?: string | null;
-  templateVersion?: string | null;           // as it was when the VM was deployed
+  templateVersion?: string | null;           // the one it was deployed or upgraded to
   networkConfig?: VmNetworkConfig | null;
   accessInfo?: VmAccessInfo | null;
   ingressConfig?: VmIngressConfig | null;
@@ -122,6 +124,8 @@ export interface VmDetail {
   stoppedAt?: string | null;
   billingInfo?: { unpaidStopAt?: string | null; hourlyRateCrypto?: number } | null;
   move?: VmMove | null;                      // set while it is migrated to another node
+  upgrade?: VmUpgrade | null;                // set while it is brought to a newer version of its template
+  upgradeFailure?: VmUpgradeFailure | null;  // the last one that failed
   fromSnapshot?: { snapshotId: string; vmId: string } | null; // until a VM made from a snapshot runs
   isRestarting?: boolean;
   lastCheck?: VmCheck | null;                // what its owner's last test from inside found
@@ -164,7 +168,7 @@ export function useVm(api: Api, id: string) {
     // migration and a restart do announce their steps; this is for when the live connection is down.
     refetchInterval: (query) => {
       const vm = query.state.data?.vm;
-      return vm?.move || vm?.isRestarting ? 10_000 : vm?.spec.replicationFactor ? 60_000 : false;
+      return vm?.move || vm?.upgrade || vm?.isRestarting ? 10_000 : vm?.spec.replicationFactor ? 60_000 : false;
     },
   });
 }

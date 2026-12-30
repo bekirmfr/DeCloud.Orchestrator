@@ -11,6 +11,7 @@ import { webAddresses } from "./webAddresses";
 import { ActivityCard } from "./ActivityCard";
 import { canMigrate, isSwitchingOver, vmBadge } from "./migration";
 import { MigrationCard } from "./MigrationCard";
+import { UpgradeCard } from "./UpgradeCard";
 import { MoreNodesForVm, NewTermsOfNode } from "./VmTerms";
 import { isAccepted } from "../nodes/nodeTerms";
 import { SshAccess } from "../direct-access/SshAccess";
@@ -38,7 +39,7 @@ const TONE_STYLE: Record<BadgeTone, { bg: string; fg: string }> = {
   error:        { bg: "var(--danger-soft)",  fg: "var(--danger)" },
 };
 
-function StatusBadge({ vm }: { vm: Pick<VmDetail, "status" | "isRecovering" | "move" | "isRestarting"> }) {
+function StatusBadge({ vm }: { vm: Pick<VmDetail, "status" | "isRecovering" | "move" | "isRestarting" | "upgrade"> }) {
   const { label, tone } = vmBadge(vm);
   const s = TONE_STYLE[tone];
   return (
@@ -242,7 +243,7 @@ export function VmDetailPage() {
   const hostTerms = data.hostNode?.terms;
   const stopTime = unpaidStopTime(vm.status, vm.billingInfo?.unpaidStopAt);
   const switchingOver = isSwitchingOver(vm.move);
-  const actions = switchingOver ? [] : allowedActions(vm.status, vm.complianceHold, vm.isRestarting);
+  const actions = switchingOver || vm.upgrade ? [] : allowedActions(vm.status, vm.complianceHold, vm.isRestarting);
 
   function onAction(a: VmAction) {
     if (a === "ForceStop" && !window.confirm(`Force stop "${vm.name}"? It is like pulling the plug: unsaved data can be lost.`)) return;
@@ -290,7 +291,7 @@ export function VmDetailPage() {
           Stopped because your credit ran out. The disk is kept: <Link to="/wallet">buy credits</Link>, then start it again.
         </p>
       )}
-      {vm.statusMessage && !stopTime && !vm.move && (
+      {vm.statusMessage && !stopTime && !vm.move && !vm.upgrade && (
         <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>{vm.statusMessage}</p>
       )}
 
@@ -298,6 +299,8 @@ export function VmDetailPage() {
         ? <MoreNodesForVm api={api} vmId={id} constraints={vm.spec.constraints ?? []} />
         : hostTerms && !vm.move && !isAccepted(hostTerms, vm.spec.acceptedTerms) &&
           <NewTermsOfNode api={api} vmId={id} terms={hostTerms} moveAt={vm.moveForTermsAt} canMove={canMigrate(vm)} />}
+
+      {isOwner && <UpgradeCard vm={vm} snapshots={snapshots} />}
 
       {vm.move && <MigrationCard id={id} move={vm.move} />}
 

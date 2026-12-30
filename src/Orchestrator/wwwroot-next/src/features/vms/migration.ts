@@ -69,9 +69,10 @@ export const isSwitchingOver = (move?: VmMove | null) =>
   !!move && (move.step === "Stopping" || move.step === "LastCopy" || move.step === "Starting");
 
 /** What a VM's badge says. Its own status only tells what the old or new node does with it. */
-export const vmBadge = (vm: Pick<VmDetail, "status" | "isRecovering" | "move" | "isRestarting">): { label: string; tone: BadgeTone } =>
+export const vmBadge = (vm: Pick<VmDetail, "status" | "isRecovering" | "move" | "isRestarting" | "upgrade">): { label: string; tone: BadgeTone } =>
   isSwitchingOver(vm.move) ? (vm.move?.snapshotId ? { label: "Going back", tone: "transitional" }
     : vm.move?.staysOnNode ? { label: "Changing size", tone: "transitional" } : vmStatusBadge("Migrating"))
+    : vm.upgrade ? { label: vm.upgrade.stage === "GoingBack" ? "Going back" : "Upgrading", tone: "transitional" }
     : vm.isRestarting ? { label: "Restarting", tone: "transitional" }
     : vmStatusBadge(vm.status, vm.isRecovering);
 
@@ -80,9 +81,9 @@ export const moveNote = (move: VmMove) =>
   move.snapshotId ? "going back to a snapshot" : move.staysOnNode ? "changing size" : `migrating to ${move.targetNodeName}`;
 
 /** Whether to offer it. The server decides (VmMover.StartAsync). A container has no disk to copy. */
-export function canMigrate(vm: Pick<VmDetail, "status" | "complianceHold" | "move" | "spec">): boolean {
+export function canMigrate(vm: Pick<VmDetail, "status" | "complianceHold" | "move" | "spec" | "upgrade">): boolean {
   const container = vm.spec.deploymentMode === 1 || vm.spec.deploymentMode === "Container";
-  return normalizeStatus(vm.status) === "Running" && !vm.complianceHold && !vm.move && !container;
+  return normalizeStatus(vm.status) === "Running" && !vm.complianceHold && !vm.move && !vm.upgrade && !container;
 }
 
 export interface MoveStage { label: string; detail: string; state: "done" | "now" | "next"; percent?: number }

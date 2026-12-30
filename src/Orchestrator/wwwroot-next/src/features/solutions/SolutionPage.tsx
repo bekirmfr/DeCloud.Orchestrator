@@ -73,6 +73,7 @@ function Details({ view: { solution, health } }: { view: SolutionView }) {
                   {p.status == null ? "still to be created" : vmStatusBadge(p.status as VmStatus | number).label}{p.nodeName && ` on ${p.nodeName}`}
                 </div>
                 {p.problem && <div className="solution-bad">{p.problem}</div>}
+                {p.newerVersion && <div className="solution-note">Version {p.newerVersion} of its template is out. You can upgrade it on its page.</div>}
               </div>
               <button className="btn-ghost" disabled={save.isPending} onClick={() => change(withoutPart(solution, p.name)).catch(() => {})}>
                 Take out
