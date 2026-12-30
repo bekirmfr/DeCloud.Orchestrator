@@ -43,7 +43,7 @@ export function upgradeStages(upgrade: VmUpgrade): MoveStage[] {
 export function useUpgradeOffer(api: Api, vm: Pick<VmDetail, "id" | "templateVersion" | "upgrade">, enabled: boolean) {
   return useQuery({
     queryKey: ["vm-upgrade", vm.id, vm.templateVersion],
-    queryFn: () => api<UpgradeOffer | null>(`/api/vms/${vm.id}/upgrade`),
+    queryFn: async () => (await api<UpgradeOffer | undefined>(`/api/vms/${vm.id}/upgrade`)) ?? null, // no data: nothing newer
     enabled: enabled && !vm.upgrade,
     refetchInterval: 60_000,
   });

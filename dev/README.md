@@ -101,6 +101,7 @@ run everything; recipes are for working on one area. On GitHub: Actions, *stack-
 | `migration` | moving a VM, and its web address, to another node: by itself, on its owner's word, cancelled, with the new node lost | 9 min |
 | `export` | the image of a VM reaches only its owner, whole or in parts, and not while the VM is held | 1 min |
 | `snapshots` | what a snapshot costs, going back to it, a new VM from it after the first is deleted, and that nobody else can use it | 2 min |
+| `upgrades` | a VM brought to a newer version of its template: through several versions, without a second fee, back to its old disk if a script or a service fails, and only by its owner | 3 min |
 | `billing` | running time, copies, low credit, stop at zero, how much credit a new VM needs | 8 min |
 | `solutions` | several VMs together: rules between them, the dry run, credit for all of them, what is wrong with a solution, applying it, VMs of a lost node that have to stay together | 10 min |
 | `settlement` | payouts on the local chain, and the payout contract's own tests | 4 min |
