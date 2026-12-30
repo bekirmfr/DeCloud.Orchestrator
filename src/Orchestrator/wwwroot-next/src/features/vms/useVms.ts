@@ -1,3 +1,4 @@
+import type { VmIngressConfig } from "./webAddresses";
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import type { Api } from "../../api/client";
 import { vmActionOrdinal } from "./vmStatus";
@@ -109,6 +110,7 @@ export interface VmDetail {
   templateVersion?: string | null;           // as it was when the VM was deployed
   networkConfig?: VmNetworkConfig | null;
   accessInfo?: VmAccessInfo | null;
+  ingressConfig?: VmIngressConfig | null;
   services?: VmServiceModel[] | null;
   subdomainTier?: string | number;
   createdAt: string;
