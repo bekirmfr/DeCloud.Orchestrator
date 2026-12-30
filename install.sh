@@ -100,6 +100,12 @@ SETTLEMENT_INTERVAL_HOURS=1         # How often to settle (every hour)
 # JWT Secret
 JWT_SECRET_KEY=""                   # Will be auto-generated if not provided
 
+# Connecting Google and GitHub accounts (optional, only through --env-file)
+GOOGLE_CLIENT_ID=""
+GOOGLE_CLIENT_SECRET=""
+GITHUB_CLIENT_ID=""
+GITHUB_CLIENT_SECRET=""
+
 # ============================================================
 # Pricing Configuration (Platform Defaults & Floor Rates)
 # ============================================================
@@ -1377,6 +1383,12 @@ create_env_file() {
         log_success "Made the key that opens the encrypted copies of VMs"
     fi
 
+    # Fingerprints of connected Google and GitHub accounts are made with this key. With a
+    # new one, everybody could get the welcome credits a second time.
+    local fingerprint_key
+    fingerprint_key=$(sed -n 's/^SocialSignIn__FingerprintKey=//p' "$ENV_FILE" 2>/dev/null | tail -1) || true
+    [ -n "$fingerprint_key" ] || fingerprint_key=$(openssl rand -base64 32)
+
     # Create environment file with restrictive permissions
     cat > "$ENV_FILE" << EOF
 # =====================================================
@@ -1402,6 +1414,14 @@ Jwt__Key=$JWT_SECRET_KEY
 # Opens the encrypted copies of all VMs. Without it, only the wallets of
 # their owners can. Keep a spare copy away from this server.
 CopyKeys__PrivateKey=$COPY_PRIVATE_KEY
+
+# Google and GitHub accounts that customers connect. Without an id and a secret,
+# the website doesn't offer it. The key must stay the same.
+SocialSignIn__FingerprintKey=$fingerprint_key
+SocialSignIn__google__ClientId=$GOOGLE_CLIENT_ID
+SocialSignIn__google__ClientSecret=$GOOGLE_CLIENT_SECRET
+SocialSignIn__github__ClientId=$GITHUB_CLIENT_ID
+SocialSignIn__github__ClientSecret=$GITHUB_CLIENT_SECRET
 
 # =====================================================
 # ORCHESTRATOR PUBLIC URL
@@ -1447,6 +1467,7 @@ Payment__SettlementInterval=$(printf '%d.%02d:00:00' $((SETTLEMENT_INTERVAL_HOUR
 # - This file is loaded by systemd service
 # - Backup this file securely (encrypted)
 # - Rotate credentials periodically, except the key for the copies of VMs
+#   and SocialSignIn__FingerprintKey
 EOF
     if [ -n "$payout_contract" ]; then
         printf '\n# Where suppliers withdraw their earnings (tools/deploy-payouts.mjs)\nPayment__PayoutContractAddress=%s\n' \

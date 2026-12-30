@@ -112,6 +112,19 @@ services:
       timeout: 5s
       retries: 30
 
+  # Stands in for Google and GitHub.
+  accounts:
+    image: python:3.14-alpine
+    command: ["python", "-I", "/accounts.py"]
+    volumes:
+      - ./accounts.py:/accounts.py:ro
+    networks: [devnet]
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8000"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
   orchestrator:
     image: decloud-orchestrator:dev
     build:
@@ -124,6 +137,8 @@ services:
       deploy:
         condition: service_completed_successfully
       caddy:
+        condition: service_healthy
+      accounts:
         condition: service_healthy
     network_mode: service:caddy
     volumes:
@@ -193,6 +208,18 @@ services:
       # The simulated nodes share one computer, however fast it is and whatever else it does. So
       # count little work as much: they always qualify for every tier and have points to spare.
       ProcessorTest__StepsPerScore: "10000"
+      # Google and GitHub accounts, from the stand-in (accounts.py)
+      SocialSignIn__FingerprintKey: test-only
+      SocialSignIn__google__ClientId: test-google
+      SocialSignIn__google__ClientSecret: test-secret
+      SocialSignIn__google__AuthorizationEndpoint: http://accounts.invalid/authorize
+      SocialSignIn__google__TokenEndpoint: http://accounts:8000/token
+      SocialSignIn__google__UserInformationEndpoint: http://accounts:8000/user
+      SocialSignIn__github__ClientId: test-github
+      SocialSignIn__github__ClientSecret: test-secret
+      SocialSignIn__github__AuthorizationEndpoint: http://accounts.invalid/authorize
+      SocialSignIn__github__TokenEndpoint: http://accounts:8000/token
+      SocialSignIn__github__UserInformationEndpoint: http://accounts:8000/user
       # Notices are also written to the log, as if by email (production: no channel yet)
       Notices__LogChannel: "true"
       # In which country this stack's addresses are (production: DB-IP's list, monthly)

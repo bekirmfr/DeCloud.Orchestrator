@@ -210,6 +210,13 @@ builder.Services.AddSingleton(sp => new NoticeService(
     sp.GetRequiredService<IHubContext<OrchestratorHub>>(),
     sp.GetRequiredService<ILogger<NoticeService>>()));
 builder.Services.AddSingleton<OutageNotices>();
+builder.Services.AddSingleton(sp => new ConnectedAccounts(
+    sp.GetService<IMongoDatabase>(),
+    sp.GetRequiredService<CreditLedger>(),
+    sp.GetRequiredService<IWalletBlocklistService>(),
+    sp.GetRequiredService<NoticeService>(),
+    sp.GetRequiredService<IConfiguration>(),
+    sp.GetRequiredService<ILogger<ConnectedAccounts>>()));
 if (builder.Configuration.GetValue<bool>("Notices:LogChannel"))
     builder.Services.AddSingleton<INoticeChannel, LogNoticeChannel>();
 builder.Services.AddHostedService(sp => new NoticeSender(
@@ -488,7 +495,8 @@ builder.Services.AddAuthentication(options =>
             return Task.CompletedTask;
         }
     };
-});
+})
+.AddSocialSignIn(builder.Configuration);
 
 builder.Services.AddAuthorization();
 
@@ -619,7 +627,10 @@ app.Use((context, next) =>
             return Task.CompletedTask;
         }
         if (scheme == "https")
+        {
             headers.StrictTransportSecurity = "max-age=2592000"; // 30 days; this host only
+            context.Request.Scheme = scheme; // for cookies (Secure) and the address Google and GitHub send visitors back to
+        }
 
         // Development has no pages of its own here, only Swagger, which needs inline scripts.
         if (!app.Environment.IsDevelopment())

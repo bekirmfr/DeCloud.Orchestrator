@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { useAuth } from "../../auth/AuthProvider";
 import { useProfile, statusLabel } from "./useProfile";
+import { ConnectedAccountCard } from "./ConnectedAccount";
 import { SshKeysCard } from "./SshKeysCard";
 import { avatarGradient } from "./avatar";
 
@@ -48,6 +49,7 @@ export function ProfilePage() {
         <KV k="Virtual machines" v={`${p.runningVms ?? 0} running · ${p.totalVms ?? 0} total`} />
       </section>
 
+      <ConnectedAccountCard api={api} style={card} />
       <SshKeysCard api={api} keys={p.sshKeys ?? []} style={card} />
     </div>
   );
