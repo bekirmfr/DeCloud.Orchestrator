@@ -82,7 +82,7 @@ describe("TermsProvider", () => {
     h.signMessage.mockRejectedValueOnce({ code: "ACTION_REJECTED" });
     const outcome = await start();
     await click("Accept and sign");
-    expect(document.querySelector('[role="alert"]')?.textContent).toBe("Signature request was rejected");
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe("You didn't sign, so nothing was changed.");
     expect(outcome).not.toHaveBeenCalled();
   });
 

@@ -854,8 +854,14 @@ public record VmActivity(
 
 public record VmDetailResponse(
     VirtualMachine Vm,
-    HostNodeSummary? HostNode
+    HostNodeSummary? HostNode,
+    CopyVersions? Copies
 );
+
+/// <summary>Which version of a VM's disk is the newest, and which one its copies hold.</summary>
+/// <param name="Newest">The node makes one every few minutes if something changed.</param>
+/// <param name="Complete">The newest that is complete on enough other nodes. 0: none.</param>
+public record CopyVersions(int Newest, DateTime NewestSince, int Complete);
 
 /// <summary>
 /// What a tenant may see about the node hosting their VM. Deliberately not the
