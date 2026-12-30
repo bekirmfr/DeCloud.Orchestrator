@@ -1,5 +1,7 @@
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
-import { agreedTo, besideDesign, describeAction, describeProblem, withoutPart, type PartCheck, type Solution, type SolutionCheck } from "../solutions";
+import type { Api } from "../../../api/client";
+import { agreedTo, besideDesign, describeAction, describeProblem, runningVms, withoutPart, type PartCheck, type Solution, type SolutionCheck } from "../solutions";
 
 const spec = { virtualCpuCores: 1, memoryBytes: 1, diskBytes: 1 };
 const part = (over: Partial<PartCheck>): PartCheck => ({ name: "db", action: "none", templateFee: 0, problems: [], ...over });
@@ -38,5 +40,13 @@ describe("solutions", () => {
     expect(describeProblem("Constraint #0 failed: node.locality.country eq DE", [rule])).toContain("Germany");
     expect(describeProblem("Constraint #4 failed: something else", [rule])).toBe("something else");
     expect(describeProblem("Node not online")).toBe("Node not online");
+  });
+
+  it("keeps the running VMs as a page, which live status changes can update", async () => {
+    const page = { items: [{ id: "vm-1" }], totalCount: 1 };
+    const qc = new QueryClient();
+    const seen = await new QueryObserver(qc, runningVms((async () => page) as unknown as Api)).refetch();
+    expect(seen.data).toEqual(page.items);
+    expect(qc.getQueryData(["vms", "running"])).toEqual(page);
   });
 });
