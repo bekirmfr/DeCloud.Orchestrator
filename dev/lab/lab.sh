@@ -90,6 +90,10 @@ start_node() {
     docker exec "$c" virsh net-start default >/dev/null 2>&1 || true
     docker exec "$c" bash -c 'DECLOUD_INSTALL_SOURCE_ONLY=1 . /usr/local/share/decloud/install.sh
         ensure_address_filter' >/dev/null || die "the installer's address filter step failed in $name"
+    [ -z "${STORE_PROGRAM:-}" ] || {
+        docker exec "$c" mkdir -p -m 700 /var/lib/decloud/vms/artifact-cache
+        docker cp -q "$STORE_PROGRAM" "$c:/var/lib/decloud/vms/artifact-cache/$(basename "$STORE_PROGRAM")"
+    }
 
     docker exec "$c" sh -c 'tr -d - </proc/sys/kernel/random/uuid >/etc/machine-id'
     docker exec "$c" ssh-keygen -q -t ed25519 -f /etc/ssh/decloud_ca -N "" -C "DeCloud SSH CA"
@@ -1751,11 +1755,6 @@ cmd_up() {
     say "Node B at 100.64.1.21, behind the NAT box"
     start_node "$NODE_B" lab-node-b "$NET_CARRIER" 100.64.1.21 "$NAT_PUBLIC_IP"
     docker exec "$NODE_B" ip route replace default via "$NAT_CARRIER_IP"
-
-    [ -z "${STORE_PROGRAM:-}" ] || for c in "$NODE_A" "$NODE_B"; do
-        docker exec "$c" mkdir -p -m 700 /var/lib/decloud/vms/artifact-cache
-        docker cp -q "$STORE_PROGRAM" "$c:/var/lib/decloud/vms/artifact-cache/$(basename "$STORE_PROGRAM")"
-    done
 
     say "Starting both agents"
     start_agent "$NODE_A" lab-node-a

@@ -9,6 +9,12 @@ on:
   pull_request:
   push:
     branches: [master]
+  workflow_call:   # release.yml, for the tagged commit
+    inputs:
+      shared_ref:
+        description: Commit of DeCloud.Shared (empty = its default branch)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -33,7 +39,28 @@ jobs:
           docker run --rm decloud-devchain:dev cat out/DeCloudPayouts.sol/DeCloudPayouts.json \
             | jq -r .bytecode.object | cmp - contracts/DeCloudPayouts.bin
 
+  # install.sh and the decloud command, on a throwaway server. See tests/installer/run.sh.
+  installer-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: DeCloud.Orchestrator
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bekirmfr/DeCloud.Shared
+          ref: ${{ inputs.shared_ref }}
+          path: Decloud.Shared
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '8.0.x'
+      - run: DeCloud.Orchestrator/tests/installer/run.sh
+
   stack-tests:
     uses: ./.github/workflows/stack-tests.yml
     with:
       orchestrator_ref: ${{ github.sha }}
+      shared_ref: ${{ inputs.shared_ref }}

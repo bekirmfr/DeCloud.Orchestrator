@@ -53,9 +53,7 @@ public sealed class SnapshotService(
         if (vm.Upgrade != null) throw new SnapshotRefusedException("UPGRADING", "The VM is being upgraded. Take the snapshot when that is done.");
         if (vm.Status is not (VmStatus.Running or VmStatus.Stopped) || await dataStore.GetNodeAsync(vm.NodeId) is not { } node)
             throw new SnapshotRefusedException("INVALID_STATE", "The VM must be running or stopped.");
-        var keepers = (await dataStore.GetAllNodesAsync())
-            .Where(n => n.Id != node.Id && n is { Status: NodeStatus.Online, BlockStoreInfo: not null } && Allows(vm, n)).ToList();
-        if (keepers.Count == 0)
+        if ((await KeepersAsync(vm, node.Id)).Count == 0)
             throw new SnapshotRefusedException("NO_STORE", "No other node that fits this VM's rules can keep a snapshot now. Please try again later.");
 
         await _oneAtATime.WaitAsync(ct);
@@ -65,9 +63,9 @@ public sealed class SnapshotService(
             // Nobody is paid for it until it is copied, so only one at a time takes up room for free.
             if (live.Any(s => s.VmId == vm.Id && s.State != VmSnapshotState.Ready))
                 throw new SnapshotRefusedException("BUSY", "Another snapshot of this VM is still being taken or copied.");
-            var most = (await ExpectedBlocksAsync(vm) ?? 0) * numberOfCopies * copies.RatePerBlockHour;
-            // The stores choose among them by themselves, so it can be any.
-            if (await creditLimit.RefusalAsync(ownerId, [], (most, keepers.All(platformNodes.IsOwn) ? 0m : most)) is { } refusal)
+            // Often its size isn't known yet. Then this only asks whether there is any credit that can
+            // pay for it, and FollowAsync asks again once the disk was read.
+            if (await CreditRefusalAsync(ownerId, vm, node.Id, await ExpectedBlocksAsync(vm) ?? 1, numberOfCopies) is { } refusal)
                 throw new SnapshotRefusedException("INSUFFICIENT_BALANCE", refusal);
 
             var snapshot = new VmSnapshot
@@ -93,6 +91,20 @@ public sealed class SnapshotService(
         {
             _oneAtATime.Release();
         }
+    }
+
+    /// <summary>The nodes that may keep it.</summary>
+    private async Task<List<Node>> KeepersAsync(VirtualMachine vm, string hostId) =>
+        (await dataStore.GetAllNodesAsync())
+            .Where(n => n.Id != hostId && n is { Status: NodeStatus.Online, BlockStoreInfo: not null } && Allows(vm, n)).ToList();
+
+    /// <summary>Why the owner's credit doesn't allow a snapshot of this many blocks, or null if it does.</summary>
+    private async Task<string?> CreditRefusalAsync(string ownerId, VirtualMachine vm, string hostId, int blocks, int numberOfCopies)
+    {
+        var most = blocks * numberOfCopies * copies.RatePerBlockHour;
+        // The stores choose among them by themselves, so it can be any.
+        var elsewhere = (await KeepersAsync(vm, hostId)).All(platformNodes.IsOwn) ? 0m : most;
+        return await creditLimit.RefusalAsync(ownerId, [], (most, elsewhere));
     }
 
     private bool Allows(VirtualMachine vm, Node node) =>
@@ -167,6 +179,13 @@ public sealed class SnapshotService(
                 await dataStore.SaveSnapshotAsync(snapshot);
                 return;
             case SnapshotWorkState.Ready when work.Lists is { Count: > 0 } lists:
+                // From here on the stores keep it, also while nobody pays.
+                if (await dataStore.GetVmAsync(snapshot.VmId) is { } vm && await CreditRefusalAsync(
+                        snapshot.OwnerId, vm, snapshot.NodeId, work.BlocksTotal ?? 0, snapshot.Copies) is { } tooLittle)
+                {
+                    await GiveUpAsync(snapshot, tooLittle);
+                    return;
+                }
                 snapshot.State = VmSnapshotState.Copying;
                 snapshot.TakenAt = work.TakenAt;
                 snapshot.Lists = lists;

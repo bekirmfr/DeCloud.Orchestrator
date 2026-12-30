@@ -744,9 +744,11 @@ public class DataStore
     public Task AddSnapshotAsync(VmSnapshot snapshot) => SnapshotsCollection!.InsertOneAsync(snapshot);
 
     /// <summary>False if its owner deleted it meanwhile: then it stays deleted.</summary>
-    public async Task<bool> SaveSnapshotAsync(VmSnapshot snapshot) =>
+    /// <param name="chargedUntil">Only if this is still until when the stored one is charged for.</param>
+    public async Task<bool> SaveSnapshotAsync(VmSnapshot snapshot, DateTime? chargedUntil = null) =>
         (await SnapshotsCollection!.ReplaceOneAsync(
-            s => s.Id == snapshot.Id && s.State != VmSnapshotState.Deleted, snapshot)).MatchedCount == 1;
+            s => s.Id == snapshot.Id && s.State != VmSnapshotState.Deleted && (chargedUntil == null || s.ChargedUntil == chargedUntil),
+            snapshot)).MatchedCount == 1;
 
     /// <summary>
     /// Get all active VMs - returns in-memory collection (fast)
