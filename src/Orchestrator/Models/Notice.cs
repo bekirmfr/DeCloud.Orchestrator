@@ -3,7 +3,6 @@ using MongoDB.Bson.Serialization.Attributes;
 namespace Orchestrator.Models;
 
 /// <summary>Something a wallet's owner should know, shown behind the bell (see NoticeService).</summary>
-[BsonIgnoreExtraElements]
 public class Notice
 {
     /// <summary>Wallet and occasion, so that the same thing is never told twice.</summary>

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.IdentityModel.Tokens;
+using MongoDB.Bson.Serialization.Conventions;
 using MongoDB.Driver;
 using Orchestrator.Background;
 using Orchestrator.Extensions;
@@ -48,6 +49,12 @@ builder.Host.UseSerilog();
 // =====================================================
 // MongoDB Configuration
 // =====================================================
+// A stored record may have fields this version doesn't know: ones an earlier release wrote, or a
+// newer one, when the server goes back to the version before. Without this the first such record
+// stops the start. Must come before anything reads or writes a record.
+ConventionRegistry.Register("fields of other releases",
+    new ConventionPack { new IgnoreExtraElementsConvention(true) }, _ => true);
+
 var mongoConnectionString = builder.Configuration.GetConnectionString("MongoDB");
 IMongoDatabase? mongoDatabase = null;
 
