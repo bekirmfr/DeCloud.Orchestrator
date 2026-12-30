@@ -9,8 +9,8 @@ records = set()
 
 class Releases(http.server.SimpleHTTPRequestHandler):
     def cloudflare(self):
-        token = self.headers.get("Authorization", "").removeprefix("Bearer ")
-        path = self.path.removeprefix("/cloudflare")
+        token = self.headers.get("Authorization", "").replace("Bearer ", "", 1)
+        path = self.path.replace("/cloudflare", "", 1)
         result = None
         if self.command == "GET" and path == "/records-left":
             result = len(records)
