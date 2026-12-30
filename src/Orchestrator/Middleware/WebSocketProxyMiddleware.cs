@@ -1,5 +1,4 @@
 ﻿using System.Net.WebSockets;
-using System.Security.Claims;
 using Orchestrator.Persistence;
 using Orchestrator.Models;
 using DeCloud.Shared.Enums;
@@ -18,6 +17,7 @@ namespace Orchestrator.Middleware;
 /// Endpoints:
 /// - /api/terminal-proxy/{vmId} → ws://node:5100/api/vms/{vmId}/terminal
 /// - /api/sftp-proxy/{vmId}     → ws://node:5100/api/vms/{vmId}/sftp
+/// Both take ?ticket=, see <see cref="Orchestrator.Services.VmLogins"/>.
 /// </summary>
 public class WebSocketProxyMiddleware
 {
@@ -30,7 +30,7 @@ public class WebSocketProxyMiddleware
         _logger = logger;
     }
 
-    public async Task InvokeAsync(HttpContext context, DataStore dataStore)
+    public async Task InvokeAsync(HttpContext context, DataStore dataStore, Orchestrator.Services.VmLogins logins)
     {
         var path = context.Request.Path.Value ?? "";
 
@@ -70,20 +70,16 @@ public class WebSocketProxyMiddleware
 
         _logger.LogInformation("{Endpoint} proxy request for VM {VmId}", nodeEndpoint, vmId);
 
-        // Authenticate: require a valid user (JWT token passed via 'token' query param, validated by auth middleware)
-        if (context.User?.Identity?.IsAuthenticated != true)
+        // The ticket stands for the caller: only the VM's owner or an admin gets one.
+        if (logins.Take(context.Request.Query["ticket"].ToString(), vmId) is not { } login)
         {
             context.Response.StatusCode = 401;
-            await context.Response.WriteAsync("Authentication required. Pass JWT token via 'token' query parameter.");
+            await context.Response.WriteAsync("A ticket from /api/vms/{vmId}/login is required. Each works once.");
             return;
         }
 
-        // Look up VM to get node info. Only its owner or an admin may connect; one answer for
-        // "does not exist" and "not yours", so ids can't be probed.
-        var userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
         var vm = await dataStore.GetVmAsync(vmId);
-        if (vm == null || string.IsNullOrEmpty(userId) ||
-            (vm.OwnerId != userId && !context.User.IsInRole("Admin")))
+        if (vm == null)
         {
             context.Response.StatusCode = 404;
             await context.Response.WriteAsync("VM not found");
@@ -143,16 +139,17 @@ public class WebSocketProxyMiddleware
                 nodeEndpoint, vmId, node.Id, nodeHost);
         }
 
-        // Build upstream WebSocket URL. The JWT must not reach the node agent. The target is
-        // always this VM's own SSH: an address from the caller would let them aim the node at
-        // any machine it can reach. The node ignores case in names, so this must too, and
-        // names are escaped so that one can't smuggle in a second parameter.
-        string[] notForwarded = ["token", "ip", "port"];
-        var queryString = string.Join("&", context.Request.Query
-            .Where(q => !notForwarded.Contains(q.Key, StringComparer.OrdinalIgnoreCase))
-            .Select(q => $"{Uri.EscapeDataString(q.Key)}={Uri.EscapeDataString(q.Value.ToString())}")
-            .Append($"ip={Uri.EscapeDataString(vmIp)}")
-            .Append("port=22"));
+        // The password never crosses the internet unencrypted.
+        if (string.IsNullOrEmpty(node.CgnatInfo?.TunnelIp) && !Orchestrator.Services.NodeAgentTls.UsesTls(node))
+        {
+            context.Response.StatusCode = 503;
+            await context.Response.WriteAsync("The node's software is too old for a safe connection");
+            return;
+        }
+
+        // The target is always this VM's own SSH, and nothing else that the caller wrote is passed on.
+        var queryString = $"user={Uri.EscapeDataString(login.User)}&password={Uri.EscapeDataString(login.Password)}" +
+                          $"&ip={Uri.EscapeDataString(vmIp)}&port=22";
         var upstreamUrl = $"{Orchestrator.Services.NodeAgentTls.BaseUrl(node, nodeHost, nodePort, webSocket: true)}/api/vms/{vmId}/{nodeEndpoint}?{queryString}";
 
         _logger.LogInformation(

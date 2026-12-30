@@ -101,16 +101,18 @@ User → Orchestrator (Central Brain) → Node Agents (Distributed Workers)
 | Balanced | 2.7:1 | 0.6× | Development environments |
 | Burstable | 4.0:1 | 0.4× | Batch jobs, testing |
 
-CPU compute points are calculated via sysbench benchmarking, normalized against a reference baseline:
+CPU compute points come from the orchestrator's own test of the node's processor (`ProcessorTest`), not from what the node claims. A score of 1,000 is a basic core (257.6 million steps per second):
 
 ```
-pointsPerCore   = cappedBenchmarkScore / baselineBenchmark
-totalComputePoints = pointsPerCore × physicalCores × baselineOvercommitRatio
+score              = steps per second of the fastest core / 257,600      (decides the tiers)
+totalComputePoints = steps per second of all cores together / 257,600
+                     / baselineBenchmark × baselineOvercommitRatio
 ```
 
 The `baselineOvercommitRatio` factor (the Burstable tier's 4.0×) is part of the
 formula — omitting it under-reports node capacity roughly four-fold. Example:
-benchmark 8100, baseline 1000, 8 physical cores → 8.1 × 8 × 4.0 = **259 points**.
+a fastest core of 4,526 and all 8 cores together doing the work of 4.3 such cores
+→ 4.526 × 4.3 × 4.0 = **78 points**.
 
 Authoritative values live in `SchedulingConfig` (MongoDB, versioned); the tier
 figures above are the shipped v2 defaults. See `SCHEDULING.md` for the per-vCPU
@@ -642,7 +644,7 @@ Each VM runs an attestation agent (`/usr/local/bin/decloud-agent`) exposing a ch
 
 **Status:** ✅ Production-ready
 
-**Compute points:** Nodes benchmarked with sysbench and assigned normalized compute points. VMs priced per compute-point-hour.
+**Compute points:** Nodes are measured by the orchestrator and get compute points for the work their processor delivers. VMs priced per compute-point-hour.
 
 **Billing formula:**
 ```
@@ -1129,15 +1131,11 @@ VM → NodeAgent:     HMAC-SHA256(machineId, vmId:peerId) via X-BlockStore-Token
 
 ### Resource Management
 
-**CPU benchmarking:**
-```bash
-sysbench cpu --threads=$(nproc) --time=10 run
-```
-Normalized against a reference baseline. Points scale linearly with core count and per-core performance.
+**CPU measurement:** the orchestrator gives the node calculations to do, holds the clock and repeats some of them (`ProcessorTest`): the fastest core alone, then all together. Points follow the work delivered.
 
 **Resource discovery:** CPU (cores, model, frequency), RAM, GPU (model, VRAM, IOMMU group, passthrough eligibility), storage (disks, available space), network bandwidth (ethtool or sysfs reported speed, falls back to 1000 Mbps conservative default).
 
-**Quality tier allocation:** `computePoints = (cappedBenchmark / baseline) × physicalCores × baselineOvercommitRatio`. Used for scheduling, billing, and marketplace display. The overcommit factor is not optional — see §1 Quality Tiers.
+**Quality tier allocation:** `computePoints` as in §1. Used for scheduling, billing, and marketplace display. The overcommit factor is not optional — see §1 Quality Tiers.
 
 **Per-VM cost:** a VM's `ComputePointCost` is assigned by the orchestrator at
 scheduling time and travels to the node on the CreateVm payload. The node reads

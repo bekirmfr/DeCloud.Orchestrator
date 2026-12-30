@@ -68,7 +68,7 @@ User → Orchestrator (coordinator) → Node Agents (VM hosts)
 
 ### Compute & Pricing
 
-**Quality tiers:** Guaranteed (1:1), Standard (1.5:1), Balanced (2:1), Burstable (4:1) overcommit ratios. CPU points via sysbench, normalized to baseline.
+**Quality tiers:** Guaranteed (1:1), Standard (1.5:1), Balanced (2:1), Burstable (4:1) overcommit ratios. CPU points from the orchestrator's own processor test.
 
 **Bandwidth tiers:** Basic (10 Mbps, 0.8×), Standard (50 Mbps, 1.0×), Performance (200 Mbps, 1.2×), Unmetered (1.5×). Enforced via libvirt QoS on virtio NIC — both x86_64 and ARM.
 
@@ -502,7 +502,7 @@ Neither pressure exists today. Step 0 alone addresses the operational pain point
 - **systemctl in bootcmd hangs on D-Bus** — `systemctl start qemu-guest-agent` in migration `bootcmd` blocks indefinitely before D-Bus is ready; remove it — the `qemu-guest-agent.service` symlink in `multi-user.target.wants` handles startup automatically
 - **drive-backup temporal incoherence** — `drive-backup sync=full/top` reads clusters unfrozen over tens of seconds; coupled ext4 metadata structures captured at different wall-clock moments produce temporal incoherence that `qemu-img check` cannot detect; use blockdev-snapshot instead
 - **blockdev-snapshot requires no backing-file in overlay header** — `qemu-img create -f qcow2` must NOT use `-b`; QEMU already holds write lock on disk.qcow2 and cannot open it as backing file via blockdev-add
-- **sysbench reliable, but not repeatable** — consistent enough to normalize across hardware, yet the same node measured 8100 / 7077 / 7352 / 7393 across restarts (~13% spread). Node evaluation is therefore pinned at explicit lifecycle moments, not recomputed on every inventory refresh; otherwise capacity, tier eligibility and pricing would flap on measurement noise
+- **Speed measurements are not repeatable** — a node busy with other programs delivers less; sysbench on one node ranged from 1,560 to 7,600. Since the end of 2026 the orchestrator measures the processor itself (`ProcessorTest`) and sysbench is gone. Node evaluation is pinned at explicit lifecycle moments, not recomputed on every inventory refresh; otherwise capacity, tier eligibility and pricing would flap on measurement noise
 - **Log volume is a retention budget** — at Debug the node agent emitted ~7.2 journal entries/s idle, leaving ~2 h of history and destroying the evidence for a rare crash. Dropping transport chatter and logging reconciler decisions on change rather than per cycle cut this ~700×. Keep the reconciliation matrix verbose; silence what repeats unchanged
 - **apt-get update dominant** — 190s of 343s cloud-init time is package list fetch; disabling it cuts boot by ~55%
 - **TCP_QUICKACK critical for RPC** — 40ms delayed ACK kills GPU proxy throughput; must re-arm before every `read()`
@@ -594,7 +594,6 @@ Neither pressure exists today. Step 0 alone addresses the operational pain point
 ### Development Tools
 - **Visual Studio** — .NET development
 - **GitHub Actions** — CI/CD
-- **sysbench** — CPU benchmarking and normalization
 - **MongoDB Compass** — Database GUI
 - **cloud-init analyze** — Boot time diagnosis
 
