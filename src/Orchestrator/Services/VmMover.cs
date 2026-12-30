@@ -67,7 +67,8 @@ public sealed record MoveTarget(Node Node, decimal HourlyRate, string? Rejection
 /// If the old node is lost on the way, the VM is rebuilt like any other.
 ///
 /// A VM can get a new size on the way. If it stays on its node, only 2 and the start are left
-/// of all this: see <see cref="StayAsync"/>.
+/// of all this: see <see cref="StayAsync"/>. The same for a VM that goes back to a snapshot:
+/// see <see cref="GoBackToAsync"/>.
 ///
 /// Everything that a step needs to know is stored with the VM (<see cref="VmMove"/>).
 /// </summary>
@@ -98,6 +99,7 @@ public sealed class VmMover : BackgroundService
     private readonly Dictionary<string, DateTime> _fittedNowhereAt = new();
 
     private readonly NoticeService _notices;
+    private readonly SnapshotNodes _snapshots;
 
     private const int BlocksPerQuestion = 250; // about 15 KB, and as much for the answer
 
@@ -108,7 +110,7 @@ public sealed class VmMover : BackgroundService
         DataStore dataStore, IVmSchedulingService scheduling, IVmService vms, IVmLifecycleManager lifecycle,
         IVmNotificationService notifications, VmRebuilder rebuilder, CreditLimit creditLimit, VmPartners partners,
         ISchedulingConfigService config, IConstraintEvaluator constraints, IHttpClientFactory http,
-        IOptions<MoveOptions> options, NoticeService notices, ILogger<VmMover> logger)
+        IOptions<MoveOptions> options, NoticeService notices, SnapshotNodes snapshots, ILogger<VmMover> logger)
     {
         _dataStore = dataStore;
         _scheduling = scheduling;
@@ -123,6 +125,7 @@ public sealed class VmMover : BackgroundService
         _http = http.CreateClient();
         _options = options.Value;
         _notices = notices;
+        _snapshots = snapshots;
         _logger = logger;
     }
 
@@ -400,6 +403,75 @@ public sealed class VmMover : BackgroundService
         }, ct);
     }
 
+    /// <summary>
+    /// The VM goes back to a snapshot: its node builds the disk while the VM runs on, then the VM
+    /// is shut down and starts with that one. Whatever goes wrong before that, it keeps its own.
+    /// </summary>
+    public async Task GoBackToAsync(string vmId, VmSnapshot snapshot, CancellationToken ct)
+    {
+        await _oneAtATime.WaitAsync(ct);
+        try
+        {
+            var vm = await _dataStore.GetVmAsync(vmId) ?? throw new MoveRefusedException("NOT_FOUND", "VM not found.");
+            // One that is off may be so because its disk is broken.
+            if (vm.Status != VmStatus.Stopped && WhyNotChange(vm) is { } fixedHere) throw fixedHere;
+            if (vm.Move != null) throw new MoveRefusedException("ALREADY_MOVING", "This VM is already being moved.");
+            if (vm.ComplianceHold) throw new MoveRefusedException("VM_HELD", "This VM is administratively held.");
+
+            async Task BeginAsync()
+            {
+                if (await _snapshots.BuildDiskAsync(vm, snapshot, ct) is { Work: null } refused)
+                    throw new MoveRefusedException(refused.Unreachable ? "NODE_UNREACHABLE" : "REFUSED", refused.Refusal!);
+                vm.Move = new VmMove
+                {
+                    SourceNodeId = vm.NodeId!,
+                    TargetNodeId = vm.NodeId!,
+                    HourlyRate = vm.BillingInfo.HourlyRateCrypto,
+                    Constraints = vm.Spec.Constraints,
+                    SnapshotId = snapshot.Id,
+                };
+                await SaveAsync(vm, $"Going back to the snapshot {snapshot.Name}. Its disk is being built" +
+                    (vm.Status == VmStatus.Running ? "; the VM keeps running until then." : "."));
+                _logger.LogInformation("VM {VmId} goes back to snapshot {SnapshotId}", vm.Id, snapshot.Id);
+            }
+
+            // It starts at the end, so one that is off must be paid for like any that is started.
+            if (vm.Status == VmStatus.Running) await BeginAsync();
+            else if (await _creditLimit.StartAsync(vm.OwnerId!, [(vm, vm.BillingInfo.HourlyRateCrypto)], BeginAsync, ct) is { } refusal)
+                throw new MoveRefusedException("INSUFFICIENT_BALANCE", refusal);
+        }
+        finally
+        {
+            _oneAtATime.Release();
+        }
+    }
+
+    /// <summary>Whether the node has built the disk of the snapshot, so that the VM can be shut down.</summary>
+    private async Task<bool> IsDiskBuiltAsync(VirtualMachine vm, CancellationToken ct)
+    {
+        var move = vm.Move!;
+        var answer = await _snapshots.DiskBuiltAsync(vm, move.SnapshotId!, ct);
+        if (answer.Unreachable)
+        {
+            if (DateTime.UtcNow - move.LastProgressAt > _options.BuildPatience)
+                await EndAsync(vm, "The VM's node gave no answer, so the VM keeps its disk.", VmMessageLevel.Error);
+            return false;
+        }
+        switch (answer.Work?.State)
+        {
+            case SnapshotWorkState.Ready:
+                return true;
+            case SnapshotWorkState.Working:
+                // The first of its blocks may have to come from another node, over a slow line.
+                if (move.Count(answer.Work.BlocksDone, answer.Work.BlocksTotal ?? 0, DateTime.UtcNow)) await SaveAsync(vm);
+                return false;
+            default:
+                await EndAsync(vm, $"The disk could not be built, so the VM keeps the one it has. {answer.Work?.Error ?? answer.Refusal ?? "Its node was interrupted. Please try again."}",
+                    VmMessageLevel.Error);
+                return false;
+        }
+    }
+
     private static void KeepRules(VirtualMachine vm, List<Constraint>? rules)
     {
         vm.Spec.Constraints = rules is { Count: > 0 } ? rules : null;
@@ -588,7 +660,7 @@ public sealed class VmMover : BackgroundService
         var target = await _dataStore.GetNodeAsync(move.TargetNodeId);
         if (move is { StaysOnNode: true, Step: VmMoveStep.Starting })
         {
-            await AdvanceNewSizeAsync(vm, target);
+            await (move.SnapshotId == null ? AdvanceNewSizeAsync(vm, target) : AdvanceGoingBackAsync(vm));
             return;
         }
         if (vm.NodeId == move.TargetNodeId && !move.StaysOnNode)
@@ -626,6 +698,14 @@ public sealed class VmMover : BackgroundService
         var waited = DateTime.UtcNow - move.LastProgressAt;
         switch (move.Step)
         {
+            case VmMoveStep.Copying when move.SnapshotId != null:
+                if (vm.Status is not (VmStatus.Running or VmStatus.Stopped) || !await IsDiskBuiltAsync(vm, ct)) return;
+                if (vm.Status == VmStatus.Stopped)
+                    await StepAsync(vm, VmMoveStep.Stopping, "The disk is built.");
+                else if (await _vms.PerformVmActionAsync(vm.Id, VmAction.Stop, forMove: true))
+                    await StepAsync(vm, VmMoveStep.Stopping, "The disk is built. The VM is shut down to use it.");
+                return;
+
             case VmMoveStep.Copying or VmMoveStep.Ready when vm.Status == VmStatus.Running:
                 if (!await IsCopiedAsync(vm, target, ct)) return;
                 if (move.WaitForOwner && !await MustLeaveAsync(vm))
@@ -643,8 +723,10 @@ public sealed class VmMover : BackgroundService
                 return;
 
             case VmMoveStep.Stopping when vm.Status == VmStatus.Stopped && move.StaysOnNode:
-                await StepAsync(vm, VmMoveStep.Starting, "The VM is off. Its node changes the size and starts it again.");
-                await _vms.PerformVmActionAsync(vm.Id, VmAction.Start, forMove: true, size: move.Size);
+                await StepAsync(vm, VmMoveStep.Starting, move.SnapshotId == null
+                    ? "The VM is off. Its node changes the size and starts it again."
+                    : "The VM is off. It starts with the disk of the snapshot.");
+                await _vms.PerformVmActionAsync(vm.Id, VmAction.Start, forMove: true, size: move.Size, snapshotId: move.SnapshotId);
                 return;
 
             case VmMoveStep.Stopping when vm.Status == VmStatus.Stopped:
@@ -653,6 +735,13 @@ public sealed class VmMover : BackgroundService
 
             case VmMoveStep.Stopping when vm.Status is VmStatus.Error or VmStatus.Running:
                 await EndAsync(vm, "The VM could not be shut down, so it stays where it is.", VmMessageLevel.Error);
+                return;
+
+            case VmMoveStep.Stopping when waited > _options.StopPatience && move.SnapshotId != null:
+                // What is on the disk now is given up anyway, and a broken system may never shut down.
+                move.LastProgressAt = DateTime.UtcNow;
+                await SaveAsync(vm, "The VM didn't shut down in time, so it is switched off.");
+                await _vms.PerformVmActionAsync(vm.Id, VmAction.ForceStop, forMove: true);
                 return;
 
             case VmMoveStep.Stopping when waited > _options.StopPatience:
@@ -707,6 +796,17 @@ public sealed class VmMover : BackgroundService
         }
         else if (DateTime.UtcNow - move.LastProgressAt > _options.BuildPatience)
             await EndAsync(vm, "The node didn't report the new size in time, so the VM counts with its old one.", VmMessageLevel.Error);
+    }
+
+    /// <summary>If the VM doesn't start, its node puts its own disk back, and <see cref="TenantVmReconciler"/> starts it.</summary>
+    private async Task AdvanceGoingBackAsync(VirtualMachine vm)
+    {
+        if (vm.Status == VmStatus.Running)
+            await EndAsync(vm, "The VM went back to the snapshot and runs again.", VmMessageLevel.Info);
+        else if (vm.Status is VmStatus.Error or VmStatus.Stopped)
+            await EndAsync(vm, "The VM didn't start with the disk of the snapshot. It keeps the one it had and starts again.", VmMessageLevel.Error);
+        else if (DateTime.UtcNow - vm.Move!.LastProgressAt > _options.BuildPatience)
+            await EndAsync(vm, "The node didn't report in time whether the VM started with the disk of the snapshot.", VmMessageLevel.Error);
     }
 
     /// <summary>Whether the new node's block store has every block of the newest version.</summary>

@@ -18,7 +18,7 @@ namespace Orchestrator.Services;
 /// Asked when a VM is created, started, or moved to a node that costs more. A VM that already
 /// runs is not touched by it: billing warns, and stops the VM once the credit is used up.
 /// </summary>
-public sealed class CreditLimit(DataStore dataStore, IBalanceService balance, IOptions<BillingOptions> options)
+public sealed class CreditLimit(DataStore dataStore, IBalanceService balance, SnapshotCopies snapshots, IOptions<BillingOptions> options)
 {
     private readonly TimeSpan _duration = options.Value.LowCreditWarning;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _owners = new();
@@ -50,9 +50,11 @@ public sealed class CreditLimit(DataStore dataStore, IBalanceService balance, IO
 
     /// <summary>Why the owner's credit doesn't allow all of these at once, or null if it does.</summary>
     /// <param name="starting">New VMs, and running ones that will cost more. Without any, all is allowed.</param>
-    public async Task<string?> RefusalAsync(string ownerId, IReadOnlyList<(VirtualMachine Vm, decimal HourlyRate)> starting)
+    /// <param name="newSnapshot">What a snapshot that is to be taken will cost per hour.</param>
+    public async Task<string?> RefusalAsync(
+        string ownerId, IReadOnlyList<(VirtualMachine Vm, decimal HourlyRate)> starting, decimal? newSnapshot = null)
     {
-        if (starting.Count == 0) return null;
+        if (starting.Count == 0 && newSnapshot == null) return null;
         var ids = starting.Select(s => s.Vm.Id).ToHashSet();
 
         // All that run or are about to. One that is shutting down soon costs nothing.
@@ -61,7 +63,8 @@ public sealed class CreditLimit(DataStore dataStore, IBalanceService balance, IO
             .ToList();
 
         var perHour = starting.Sum(s => s.HourlyRate) + others.Sum(v =>
-            Math.Max(v.BillingInfo.HourlyRateCrypto, v.Move?.HourlyRate ?? 0m));
+            Math.Max(v.BillingInfo.HourlyRateCrypto, v.Move?.HourlyRate ?? 0m))
+            + (newSnapshot ?? 0m) + await snapshots.PerHourAsync(ownerId);
         var fees = 0m;
         foreach (var v in others.Concat(starting.Select(s => s.Vm)))
             if (await dataStore.GetTemplateOfVmAsync(v) is { } template)
@@ -71,7 +74,7 @@ public sealed class CreditLimit(DataStore dataStore, IBalanceService balance, IO
         var available = await balance.GetAvailableBalanceAsync(ownerId);
         if (available >= needed) return null;
 
-        return $"You need {Credits(needed, up: true)} credits to run this for {Describe(_duration)}"
+        return $"You need {Credits(needed, up: true)} credits to {(newSnapshot == null ? "run" : "keep")} this for {Describe(_duration)}"
             + (others.Count > 0 ? " together with your other VMs" : "")
             + (fees > 0m ? $", including {Credits(fees, up: true)} in one-time template fees" : "")
             + $". You have {Credits(available, up: false)}.";

@@ -31,9 +31,10 @@ public sealed class StatisticsService
             .GroupBy(t => (t.Start, t.VmId))
             .Select(g =>
             {
-                var split = Add(g.Select(t => t.Split));
+                var split = Add(g.Where(t => t.Kind != UsageKind.Snapshot).Select(t => t.Split));
                 var total = g.Sum(t => t.Cost);
                 var fees = g.Where(t => t.Kind == UsageKind.TemplateFee).Sum(t => t.Cost);
+                var snapshots = g.Where(t => t.Kind == UsageKind.Snapshot).Sum(t => t.Cost);
                 return new SpendingRow
                 {
                     Start = g.Key.Start,
@@ -42,7 +43,8 @@ public sealed class StatisticsService
                     Total = total,
                     Resources = split,
                     TemplateFees = fees,
-                    Unspecified = total - fees - split.Total
+                    Snapshots = snapshots,
+                    Unspecified = total - fees - snapshots - split.Total
                 };
             })
             .OrderBy(r => r.Start).ThenByDescending(r => r.Total)

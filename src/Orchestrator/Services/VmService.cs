@@ -116,6 +116,90 @@ public class VmService : IVmService
     }
 
     /// <inheritdoc />
+    public async Task<CreateVmResponse> CreateFromSnapshotAsync(string userId, VmSnapshot snapshot, string name)
+    {
+        CreateVmResponse Refuse(string message, string code) => new(string.Empty, VmStatus.Pending, message, code);
+
+        if (await WhyNotAllowedAsync(userId) is { } notAllowed) return notAllowed;
+        if (await _dataStore.GetVmAsync(snapshot.VmId) is not { } source) return Refuse("The VM of this snapshot is not known any more.", "NOT_FOUND");
+        if (source.ComplianceHold) return Refuse("This VM is administratively held.", "VM_HELD");
+        var (canonicalName, nameError) = await _nameService.GenerateCanonicalNameAsync(name, userId);
+        if (canonicalName == null) return Refuse(nameError ?? "Invalid VM name", "INVALID_NAME");
+
+        var spec = source.Spec.Copy();
+        spec.DiskBytes = Math.Max(spec.DiskBytes, snapshot.DiskBytes);
+        spec.Constraints = source.Spec.Constraints?.ToList();
+        spec.CloudInitUserData = null; // everything is set up on the disk already
+        spec.ComputePointCost = (await _configService.GetConfigAsync()).PointsFor(spec);
+        var vm = new VirtualMachine
+        {
+            Id = Guid.NewGuid().ToString(),
+            Name = canonicalName,
+            Role = VmRole.General,
+            SubdomainTier = SubdomainTier.Free,
+            OwnerId = userId,
+            OwnerWallet = source.OwnerWallet,
+            Spec = spec,
+            Status = VmStatus.Pending,
+            BillingInfo = new VmBillingInfo { CryptoSymbol = "USDC" },
+            NetworkConfig = new VmNetworkConfig { Hostname = canonicalName },
+            FromSnapshot = new SnapshotOrigin(snapshot.Id, snapshot.VmId),
+            TemplateId = source.TemplateId,
+            TemplateName = source.TemplateName,
+            TemplateVersion = source.TemplateVersion,
+            TemplateVersionNumber = source.TemplateVersionNumber,
+            PublicPorts = source.PublicPorts?.ToList(),
+            Services = source.Services.Select(s => new VmServiceModel
+            {
+                Name = s.Name, Port = s.Port, Protocol = s.Protocol, CheckType = s.CheckType, HttpPath = s.HttpPath,
+                ExecCommand = s.ExecCommand, LivenessCheck = s.LivenessCheck, TimeoutSeconds = s.TimeoutSeconds,
+                Status = ServiceStatus.Pending,
+            }).ToList(),
+        };
+        if (source.IngressConfig is { } web)
+            vm.IngressConfig = new VmIngressConfig
+            {
+                DefaultSubdomain = _ingressService.GenerateSubdomain(vm),
+                DefaultPort = web.DefaultPort,
+                DefaultSubdomainEnabled = web.DefaultSubdomainEnabled,
+            };
+        vm.LogMessage($"The VM was made from the snapshot {snapshot.Name} of {snapshot.VmName}.", source: "user");
+
+        // It needs a block store there, and the kind of processor that its programs are for.
+        var needed = spec.Copy();
+        needed.ReplicationFactor = Math.Max(1, spec.ReplicationFactor);
+        needed.Constraints =
+        [
+            .. spec.Constraints ?? [],
+            new Constraint { Target = ConstraintTargets.Node.Cpu.Architecture, Operator = ConstraintOperators.Eq, Value = snapshot.Architecture ?? "x86_64" }
+        ];
+        Node? node = null;
+        string? rejection = null;
+        // Where the blocks are, the disk is built without copying anything over the internet.
+        foreach (var wanted in snapshot.Holders.Keys.Append(null))
+        {
+            (node, rejection) = await _schedulingService.ReserveNodeForVmAsync(needed, wanted);
+            if (node != null) break;
+        }
+        if (node == null) return Refuse($"No node can take this VM now: {rejection}", "NO_NODE");
+
+        var stored = false;
+        try
+        {
+            await AssignToNodeAsync(vm, node);
+            if (await _creditLimit.StartAsync(userId, [(vm, vm.BillingInfo.HourlyRateCrypto)], () => _dataStore.SaveVmAsync(vm)) is { } refusal)
+                return Refuse(refusal, "INSUFFICIENT_BALANCE");
+            stored = true;
+        }
+        finally
+        {
+            if (!stored) await _schedulingService.ReleaseNodeAsync(vm.Spec, node.Id);
+        }
+        await SetUpAsync(vm, node);
+        return new CreateVmResponse(vm.Id, vm.Status, "The VM is being made from the snapshot.");
+    }
+
+    /// <inheritdoc />
     public async Task<CreateVmResponse?> WhyNotAllowedAsync(string userId)
     {
         // ── Compliance: enforcement gate ─────────────────────────────────────────────
@@ -334,7 +418,8 @@ public class VmService : IVmService
     /// <inheritdoc />
     public async Task<string?> SetUpAsync(VirtualMachine vm, Node selectedNode)
     {
-        var password = vm.OwnerId == null ? null : GeneratePassword();
+        // On the disk of a snapshot is the password that the VM had then.
+        var password = vm.OwnerId == null || vm.FromSnapshot != null ? null : GeneratePassword();
 
         _logger.LogInformation("VM queued for scheduling: {VmId} ({Name}) for user {UserId}",
             vm.Id, vm.Name, vm.OwnerId ?? "system");
@@ -714,7 +799,7 @@ public class VmService : IVmService
         };
     }
 
-    public async Task<bool> PerformVmActionAsync(string vmId, VmAction action, string? userId = null, bool forMove = false, VmSize? size = null)
+    public async Task<bool> PerformVmActionAsync(string vmId, VmAction action, string? userId = null, bool forMove = false, VmSize? size = null, string? snapshotId = null)
     {
         var vm = await _dataStore.GetVmAsync(vmId);
         if (vm == null)
@@ -749,7 +834,9 @@ public class VmService : IVmService
                 // for ForceStop, rather than a graceful shutdown the guest can ignore.
                 Force = action == VmAction.ForceStop,
                 // With Start: change the VM to this size first.
-                Size = size
+                Size = size,
+                // With Start: use the disk that the node built from this snapshot from now on.
+                SnapshotId = snapshotId
             })
         );
 
@@ -1395,7 +1482,8 @@ public class VmService : IVmService
             // P2.5 — node-side IVmDeploymentPipeline prefetches these into the
             // local artifact cache before VM creation. Empty list when no template
             // (custom cloud-init, container, or template-less). Pipeline arch-filters internally.
-            Artifacts = template?.Artifacts ?? new List<TemplateArtifact>()
+            Artifacts = vm.FromSnapshot == null ? template?.Artifacts ?? [] : [],
+            Snapshot = vm.FromSnapshot is { } origin ? (await _dataStore.GetSnapshotAsync(origin.SnapshotId))?.AsSource() : null
         };
 
         var command = new NodeCommand(

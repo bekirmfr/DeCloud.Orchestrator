@@ -30,7 +30,9 @@ public enum UsageKind
     /// <summary>Reserved: donation to the platform.</summary>
     Donation = 4,
     /// <summary>The relay's part of a Compute or StorageReward charge: paid to the operator of the relay that the earning node is behind.</summary>
-    Relay = 5
+    Relay = 5,
+    /// <summary>Keeping snapshots of a VM: paid like <see cref="StorageReward"/>.</summary>
+    Snapshot = 6
 }
 
 /// <summary>

@@ -298,6 +298,13 @@ public class VirtualMachine
     // =========================================================================
 
     /// <summary>
+    /// Set until a VM that is made from a snapshot runs. Its blocks are encrypted for the VM
+    /// that the snapshot was taken of.
+    /// </summary>
+    [BsonIgnoreIfNull]
+    public SnapshotOrigin? FromSnapshot { get; set; }
+
+    /// <summary>
     /// Currently active command ID for this VM.
     /// Used for reliable command acknowledgement tracking.
     /// Cleared after command is acknowledged.

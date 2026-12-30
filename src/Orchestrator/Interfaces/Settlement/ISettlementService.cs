@@ -41,13 +41,15 @@ public interface ISettlementService
     /// Record a charge for keeping copies of a VM's disk, owed to the operator of
     /// the node that holds them.
     /// </summary>
+    /// <param name="forSnapshot">For keeping a snapshot of it: a line of its own on the bill.</param>
     Task<bool> RecordStorageRewardAsync(
         string userId,
         string vmId,
         string nodeId,
         decimal amount,
         DateTime periodStart,
-        DateTime periodEnd);
+        DateTime periodEnd,
+        bool forSnapshot = false);
 
     /// <summary>
     /// Record the one-time fee for deploying a paid template, owed to the

@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using DeCloud.Shared.Models;
+using MongoDB.Bson.Serialization.Attributes;
 
 namespace Orchestrator.Models;
 
@@ -24,6 +25,7 @@ public enum VmMoveStep
 ///
 /// Also a VM that gets a new size and stays on its node (<see cref="StaysOnNode"/>): it only
 /// goes through <see cref="VmMoveStep.Stopping"/> and <see cref="VmMoveStep.Starting"/>.
+/// The same for one that goes back to a snapshot (<see cref="SnapshotId"/>).
 /// </summary>
 public class VmMove
 {
@@ -36,6 +38,13 @@ public class VmMove
 
     /// <summary>The size that the VM gets on the way. Null if it stays the same.</summary>
     public VmSize? Size { get; set; }
+
+    /// <summary>
+    /// The snapshot that the VM goes back to, staying on its node. While
+    /// <see cref="VmMoveStep.Copying"/>, the node builds the disk from it.
+    /// </summary>
+    [BsonIgnoreIfNull]
+    public string? SnapshotId { get; set; }
 
     public bool StaysOnNode => SourceNodeId == TargetNodeId;
 

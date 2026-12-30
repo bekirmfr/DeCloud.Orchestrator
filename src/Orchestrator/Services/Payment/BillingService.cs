@@ -37,6 +37,7 @@ public class BillingService : BackgroundService
     private readonly IVmNotificationService _notifications;
     private readonly NoticeService _notices;
     private readonly CreditLedger _credits;
+    private readonly SnapshotCopies _snapshots;
     private readonly ILogger<BillingService> _logger;
     private readonly BillingOptions _options;
     private readonly PricingConfig _pricing;
@@ -52,6 +53,7 @@ public class BillingService : BackgroundService
         IVmNotificationService notifications,
         NoticeService notices,
         CreditLedger credits,
+        SnapshotCopies snapshots,
         IOptions<BillingOptions> options,
         PricingConfig pricing,
         ILogger<BillingService> logger)
@@ -63,6 +65,7 @@ public class BillingService : BackgroundService
         _notifications = notifications;
         _notices = notices;
         _credits = credits;
+        _snapshots = snapshots;
         _options = options.Value;
         _pricing = pricing;
         _logger = logger;
@@ -515,7 +518,8 @@ public class BillingService : BackgroundService
         // What the owner's VMs cost per hour: only those really being charged.
         var perHour = (await _dataStore.GetVmsByUserAsync(vm.OwnerId!))
             .Where(v => v.Status == VmStatus.Running && v.BillingInfo?.IsPaused != true)
-            .Sum(v => v.BillingInfo?.HourlyRateCrypto ?? 0m);
+            .Sum(v => v.BillingInfo?.HourlyRateCrypto ?? 0m)
+            + await _snapshots.PerHourAsync(vm.OwnerId!);
         if (perHour <= 0m) return;
 
         var lasts = TimeSpan.FromHours((double)Math.Min(creditLeft / perHour, 100_000m));

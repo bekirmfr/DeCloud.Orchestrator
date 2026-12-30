@@ -778,6 +778,9 @@ public class CleanupService : BackgroundService
         }
     }
 
+    /// <summary>For a node to build a new VM's disk from a snapshot.</summary>
+    private static readonly TimeSpan SnapshotPatience = TimeSpan.FromHours(3);
+
     /// <summary>
     /// Handle commands that have been waiting for ack too long (5 minutes default)
     /// </summary>
@@ -800,6 +803,9 @@ public class CleanupService : BackgroundService
             var vm = await dataStore.GetVmAsync(command.TargetResourceId);
             if (vm?.Move != null && vm.ActiveCommandId == command.CommandId)
                 continue; // VmMover knows how long each step of a move may take
+            if (vm is { FromSnapshot: not null, Status: VmStatus.Provisioning } && command.Age < SnapshotPatience &&
+                await dataStore.GetNodeAsync(vm.NodeId) is { Status: NodeStatus.Online })
+                continue; // the blocks may come from other nodes, as fast as their lines are
             if (!string.IsNullOrEmpty(command.TargetResourceId) &&
                 vm != null)
             {

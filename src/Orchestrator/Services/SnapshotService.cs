@@ -1,0 +1,184 @@
+using DeCloud.Shared.Enums;
+using DeCloud.Shared.Models;
+using Orchestrator.Interfaces.VmScheduling;
+using Orchestrator.Models;
+using Orchestrator.Persistence;
+
+namespace Orchestrator.Services;
+
+/// <summary>Why something can't be done with a snapshot, in words for its owner.</summary>
+public sealed class SnapshotRefusedException(string code, string message) : Exception(message)
+{
+    public string Code => code;
+}
+
+/// <summary>
+/// Snapshots that customers take of their VMs:
+///
+///   1. The VM's node reads the disk while the VM runs, and gives the blocks to its own block store.
+///   2. From then on the snapshot is on the list that the block stores go by, and they copy it to
+///      other nodes by themselves (<see cref="BlockStoreService.GetGuestsAsync"/>).
+///   3. <see cref="SnapshotCopies"/> sees the first whole copy there: it is ready, and charged for.
+///
+/// It stays until its owner deletes it, also if the VM is gone.
+/// </summary>
+public sealed class SnapshotService(
+    DataStore dataStore, SnapshotNodes nodes, SnapshotCopies copies, CreditLimit creditLimit,
+    IConstraintEvaluator constraints, NoticeService notices, ILogger<SnapshotService> logger) : BackgroundService
+{
+    private static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
+
+    /// <summary>How long a node may give no answer before the snapshot that it takes is given up.</summary>
+    private static readonly TimeSpan AnswerPatience = TimeSpan.FromMinutes(15);
+
+    private readonly SemaphoreSlim _oneAtATime = new(1);
+
+    /// <summary>Different blocks that a snapshot taken now would have, as far as that is known from the VM's copies.</summary>
+    public async Task<int?> ExpectedBlocksAsync(VirtualMachine vm) =>
+        vm.Spec.ReplicationFactor > 0 && await dataStore.GetManifestAsync(vm.Id) is { CurrentChunkMap: { Count: > 0 } map }
+            ? map.Values.Distinct().Count() : null;
+
+    /// <param name="ownerId">Who asks. The caller has checked that the VM is theirs.</param>
+    public async Task<VmSnapshot> TakeAsync(VirtualMachine vm, string ownerId, string name, int numberOfCopies, CancellationToken ct)
+    {
+        name = name.Trim();
+        if (name.Length is 0 or > 60) throw new SnapshotRefusedException("INVALID_NAME", "Give the snapshot a name of up to 60 characters.");
+        if (numberOfCopies is not (1 or 3 or 5)) throw new SnapshotRefusedException("INVALID_COPIES", "Choose 1, 3 or 5 copies.");
+        if (vm.ComplianceHold) throw new SnapshotRefusedException("VM_HELD", "This VM is administratively held.");
+        if (vm.Role != VmRole.General || vm.Spec.DeploymentMode == DeploymentMode.Container)
+            throw new SnapshotRefusedException("NOT_SUPPORTED", "There are no snapshots of this kind of VM.");
+        if (vm.Move != null) throw new SnapshotRefusedException("MOVING", "The VM is being changed or moved. Take the snapshot when that is done.");
+        if (vm.Status is not (VmStatus.Running or VmStatus.Stopped) || await dataStore.GetNodeAsync(vm.NodeId) is not { } node)
+            throw new SnapshotRefusedException("INVALID_STATE", "The VM must be running or stopped.");
+        if (!(await dataStore.GetAllNodesAsync()).Any(n => n.Id != node.Id && n is { Status: NodeStatus.Online, BlockStoreInfo: not null } && Allows(vm, n)))
+            throw new SnapshotRefusedException("NO_STORE", "No other node that fits this VM's location rules can keep a snapshot now. Please try again later.");
+
+        await _oneAtATime.WaitAsync(ct);
+        try
+        {
+            var live = await dataStore.GetLiveSnapshotsAsync(ownerId);
+            // Nobody is paid for it until it is copied, so only one at a time takes up room for free.
+            if (live.Any(s => s.VmId == vm.Id && s.State != VmSnapshotState.Ready))
+                throw new SnapshotRefusedException("BUSY", "Another snapshot of this VM is still being taken or copied.");
+            var most = (await ExpectedBlocksAsync(vm) ?? 0) * numberOfCopies * copies.RatePerBlockHour;
+            if (await creditLimit.RefusalAsync(ownerId, [], most) is { } refusal)
+                throw new SnapshotRefusedException("INSUFFICIENT_BALANCE", refusal);
+
+            var snapshot = new VmSnapshot
+            {
+                OwnerId = ownerId, Name = name, VmId = vm.Id, VmName = vm.Name, NodeId = node.Id,
+                Architecture = node.Architecture, DiskBytes = vm.Spec.DiskBytes, Copies = numberOfCopies,
+            };
+            // Before the node is asked, or its store could take the blocks for those of something unknown.
+            await dataStore.AddSnapshotAsync(snapshot);
+            var answer = await nodes.TakeAsync(snapshot, ct);
+            if (answer.Work == null && !answer.Unreachable) // without an answer it may have begun all the same
+            {
+                await GiveUpAsync(snapshot, answer.Refusal!, tell: false);
+                snapshot.State = VmSnapshotState.Deleted; // its owner reads the reason now
+                await dataStore.SaveSnapshotAsync(snapshot);
+                throw new SnapshotRefusedException("REFUSED", answer.Refusal!);
+            }
+            logger.LogInformation("Snapshot {SnapshotId} of VM {VmId} is taken on node {NodeId}", snapshot.Id, vm.Id, node.Id);
+            return snapshot;
+        }
+        finally
+        {
+            _oneAtATime.Release();
+        }
+    }
+
+    private bool Allows(VirtualMachine vm, Node node) =>
+        (vm.Spec.Constraints ?? []).Where(c => ConstraintTargets.Node.IsLocation(c.Target)).All(c => constraints.Evaluate(c, node).Passed);
+
+    /// <summary>The owner's snapshot of this VM.</summary>
+    public async Task<VmSnapshot> GetAsync(string ownerId, string vmId, string id) =>
+        await dataStore.GetSnapshotAsync(id) is { } s && s.OwnerId == ownerId && s.VmId == vmId && s.State != VmSnapshotState.Deleted
+            ? s : throw new SnapshotRefusedException("NOT_FOUND", "Snapshot not found.");
+
+    /// <summary>The same, if a VM can be made from it.</summary>
+    public async Task<VmSnapshot> GetReadyAsync(string ownerId, string vmId, string id) =>
+        await GetAsync(ownerId, vmId, id) is { State: VmSnapshotState.Ready } s
+            ? s : throw new SnapshotRefusedException("NOT_READY", "This snapshot is not ready yet.");
+
+    public async Task DeleteAsync(VmSnapshot snapshot)
+    {
+        if (await dataStore.GetVmAsync(snapshot.VmId) is { } vm)
+        {
+            if (vm.ComplianceHold) throw new SnapshotRefusedException("VM_HELD", "This VM is administratively held.");
+            if (vm.Move?.SnapshotId == snapshot.Id)
+                throw new SnapshotRefusedException("IN_USE", "The VM is going back to this snapshot. Delete it when that is done.");
+        }
+        if (await dataStore.IsMadeFromSnapshotAsync(snapshot.Id))
+            throw new SnapshotRefusedException("IN_USE", "A new VM is being made from this snapshot. Delete it when that VM runs.");
+        await copies.ChargeAsync(snapshot, DateTime.UtcNow, final: true);
+        snapshot.State = VmSnapshotState.Deleted;
+        await dataStore.SaveSnapshotAsync(snapshot);
+        logger.LogInformation("Snapshot {SnapshotId} of VM {VmId} was deleted by its owner", snapshot.Id, snapshot.VmId);
+    }
+
+    // ── While they are taken ─────────────────────────────────────────────────
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                foreach (var snapshot in (await dataStore.GetLiveSnapshotsAsync()).Where(s => s.State == VmSnapshotState.Taking))
+                    await FollowAsync(snapshot, stoppingToken);
+            }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                logger.LogError(ex, "Snapshots could not be followed; trying again");
+            }
+            await Task.Delay(Interval, stoppingToken).ContinueWith(_ => { }, CancellationToken.None);
+        }
+    }
+
+    private async Task FollowAsync(VmSnapshot snapshot, CancellationToken ct)
+    {
+        var (work, refusal, unreachable) = await nodes.TakenAsync(snapshot, ct);
+        var now = DateTime.UtcNow;
+        if (unreachable)
+        {
+            if (now - snapshot.LastAnswerAt > AnswerPatience)
+                await GiveUpAsync(snapshot, "The VM's node could not be reached while the snapshot was taken.");
+            return;
+        }
+        switch (work?.State)
+        {
+            case SnapshotWorkState.Working:
+                snapshot.LastAnswerAt = now;
+                snapshot.Progress = CopyProgress.Measure(
+                    snapshot.Progress, work.BlocksDone, 0, work.BlocksTotal ?? 0, [], holderSilent: false, now);
+                await dataStore.SaveSnapshotAsync(snapshot);
+                return;
+            case SnapshotWorkState.Ready when work.Lists is { Count: > 0 } lists:
+                snapshot.State = VmSnapshotState.Copying;
+                snapshot.TakenAt = work.TakenAt;
+                snapshot.Lists = lists;
+                snapshot.Blocks = work.BlocksTotal ?? 0;
+                snapshot.Readers = work.Readers;
+                snapshot.Progress = null;
+                await dataStore.SaveSnapshotAsync(snapshot);
+                logger.LogInformation("Snapshot {SnapshotId} of VM {VmId}: {Blocks} blocks taken", snapshot.Id, snapshot.VmId, snapshot.Blocks);
+                return;
+            default:
+                // None: its agent was restarted in the middle, and doesn't go on by itself.
+                await GiveUpAsync(snapshot, work?.Error ?? refusal ?? "The VM's node was interrupted while it took the snapshot. Please take it again.");
+                return;
+        }
+    }
+
+    private async Task GiveUpAsync(VmSnapshot snapshot, string why, bool tell = true)
+    {
+        snapshot.State = VmSnapshotState.Failed;
+        snapshot.Error = why;
+        snapshot.Progress = null;
+        if (!await dataStore.SaveSnapshotAsync(snapshot) || !tell) return;
+        logger.LogWarning("Snapshot {SnapshotId} of VM {VmId} failed: {Error}", snapshot.Id, snapshot.VmId, why);
+        await notices.AddAsync(snapshot.OwnerId, $"snapshot-failed:{snapshot.Id}", VmMessageLevel.Warning,
+            $"The snapshot {snapshot.Name} of your VM {snapshot.VmName} could not be taken. {why}", $"/vms/{snapshot.VmId}");
+    }
+}

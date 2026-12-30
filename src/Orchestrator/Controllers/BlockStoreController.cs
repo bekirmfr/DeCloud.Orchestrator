@@ -31,17 +31,20 @@ public class BlockStoreController : ControllerBase
 {
     private readonly IBlockStoreService _blockStoreService;
     private readonly CopyConfirmations _confirmations;
+    private readonly SnapshotCopies _snapshotCopies;
     private readonly DataStore _dataStore;
     private readonly ILogger<BlockStoreController> _logger;
 
     public BlockStoreController(
         IBlockStoreService blockStoreService,
         CopyConfirmations confirmations,
+        SnapshotCopies snapshotCopies,
         DataStore dataStore,
         ILogger<BlockStoreController> logger)
     {
         _blockStoreService = blockStoreService;
         _confirmations = confirmations;
+        _snapshotCopies = snapshotCopies;
         _dataStore = dataStore;
         _logger = logger;
     }
@@ -477,6 +480,7 @@ public class BlockStoreController : ControllerBase
     public async Task<IActionResult> TakeConfirmations([FromBody] CopyConfirmationsRequest request, CancellationToken ct)
     {
         if (User.FindFirst("node_id")?.Value is not { Length: > 0 } nodeId) return Forbid();
+        await _snapshotCopies.ClaimAsync(nodeId, request.Confirmations);
         return Ok(new { missingLists = await _confirmations.TakeAsync(nodeId, request.Confirmations, ct) });
     }
 

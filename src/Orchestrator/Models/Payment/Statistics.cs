@@ -27,6 +27,8 @@ public sealed record SpendingRow
     public decimal Total { get; init; }
     public CostSplit Resources { get; init; } = new();
     public decimal TemplateFees { get; init; }
+    /// <summary>For keeping snapshots of it. Not in <see cref="Resources"/>.</summary>
+    public decimal Snapshots { get; init; }
     /// <summary>Charged before the split was recorded, so it is not known what for.</summary>
     public decimal Unspecified { get; init; }
 }
