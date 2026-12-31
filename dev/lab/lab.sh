@@ -431,6 +431,7 @@ gets() { in_vm "$NODE_A" "$1" "curl -s -m 12 -o /dev/null -w '%{speed_download}'
 sends() { in_vm "$NODE_A" "$1" "head -c 2000000000 /dev/zero | curl -s -m 12 -o /dev/null -H 'Expect:' -H 'Content-Length: 2000000000' -X POST -T - -w '%{speed_upload}' $SPEED_URL || true" | awk '{print int($1 / 125)}'; }
 between() { [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] || die "$1: $2 kbit/s, expected $3 to $4"; say "Busy line: $1: $2 kbit/s"; }
 shaped_cards() { docker exec "$NODE_A" sh -c 'for d in /sys/class/net/virbr0/brif/*; do tc filter show dev "${d##*/}" egress 2>/dev/null; done' | grep -c 'dev vms-in' || true; }
+plans_count() { docker exec "$NODE_A" tc class show dev vms-in | grep -c -E 'ceil (10|50)Mbit' | grep -qx 2; }
 all_cards_shaped() { [ "$(shaped_cards)" = "$(docker exec "$NODE_A" sh -c 'ls /sys/class/net/virbr0/brif | wc -l')" ]; }
 
 recipe_busy_line() {
@@ -451,7 +452,9 @@ recipe_busy_line() {
         vm_is_ready "$NODE_A" "$VM" "VM $VM"
         in_vm "$NODE_A" "$VM" 'systemctl mask --now unattended-upgrades apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1; command -v curl' >/dev/null || die "VM $VM has no curl"
     done
-    wait_for 60 "node A to share its line among all VMs" all_cards_shaped
+    # A VM has no limit until its setup is over.
+    wait_for 360 "node A to limit the VMs with a plan" plans_count
+    all_cards_shaped || die "not every VM's network card goes through the sharing"
     docker exec "$NODE_A" tc class show dev vms-in
 
     say "Busy line: a VM never gets more than its plan"
