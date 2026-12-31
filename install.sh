@@ -1358,6 +1358,8 @@ create_configuration() {
     log_step "Creating configuration..."
     
     # Create appsettings.Production.json (NO SECRETS)
+    # All prices are in the release's appsettings.json. Only that of copies is still another one
+    # here: remove it once it is decided.
     cat > "$VERSION_DIR/appsettings.Production.json" << EOF
 {
   "Logging": {
@@ -1415,6 +1417,10 @@ create_configuration() {
     "OrchestratorPrivateKey": "",
     "RequiredConfirmations": 0,
     "MinSettlementAmount": 0
+  },
+
+  "Pricing": {
+    "DefaultReplicationPerMbPerHour": 0.0000001
   }
 }
 EOF
