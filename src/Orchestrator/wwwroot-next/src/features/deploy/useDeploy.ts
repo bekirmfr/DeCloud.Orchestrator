@@ -186,6 +186,12 @@ export const CUSTOMIZE_HINTS = {
   gpuMemory: "The most the VM may use. 0.4 GB of it goes to the sharing itself, so 6 GB leaves 5.6 GB for your programs. An AI chat model of 8 billion parameters needs about 7 GB. If you install Ollama, its installer says that it finds no GPU. It uses the card anyway.",
 } as const;
 
+/** Shown before deploying a VM with copies: the only VMs that can end up on another node by themselves. */
+export const NEW_NODE_PRICES =
+  "If this VM's node fails, the VM starts again on another node from its copy. From then on you pay that node's prices, " +
+  "which can be higher or lower. The price of the copies stays the same. " +
+  "To set a limit, add a price under Scheduling constraints in Customize resources. By deploying you accept this.";
+
 export type CustomizeField = keyof typeof CUSTOMIZE_HINTS;
 
 /**

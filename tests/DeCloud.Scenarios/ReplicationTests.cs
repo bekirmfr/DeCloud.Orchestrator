@@ -132,6 +132,8 @@ public sealed class ReplicationTests
         var lostNode = await NodeIdAsync(tenant, vmId);
         var owner = Tenant.NodeOwners(_stack)[Array.IndexOf(SimNodes.Containers, host)];
         await owner.SignInAsync();
+        // The customer has to hear that this is what they pay from then on.
+        await SimNodes.SetPriceAsync(_stack, SimNodes.Containers.Single(c => c != host), new { cpuPerHour = 0.05m });
         await SimNodes.RunOrchestratorAsync(false);
         try
         {
@@ -165,12 +167,14 @@ public sealed class ReplicationTests
             Assert.Contains(messages, m => m.Contains($"confirmedV={known + 1},", StringComparison.Ordinal));
             await Stack.Eventually("the customer's notice", TimeSpan.FromSeconds(30), async () =>
                 (await tenant.NoticesAboutAsync("was rebuilt from its copy")).Count == 1);
+            Assert.Single(await tenant.NoticesAboutAsync("because the new node has other prices"));
             await Stack.Eventually("the node owner's notice", TimeSpan.FromMinutes(2), async () =>
                 (await owner.NoticesAboutAsync("is offline")).Count == 1);
         }
         finally
         {
             await SimNodes.FreezeAsync(host, false);
+            await SimNodes.SetPricesAsync(_stack, new { });
         }
 
         await Stack.Eventually("the node owner's notice that it is back", TimeSpan.FromMinutes(3), async () =>

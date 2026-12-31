@@ -629,6 +629,7 @@ country is confirmed by its internet address, whatever the operator. See
 | `ConstraintTargets.Node.Hardware.HasGpu` | `node.hardware.hasGpu` | `Node.HardwareInventory.SupportsGpu` | bool |
 | `ConstraintTargets.Node.Hardware.HasNvme` | `node.hardware.hasNvme` | `Node.HardwareInventory.Storage.Any(s => s.Type == StorageType.NVMe)` | bool |
 | `ConstraintTargets.Node.Hardware.HighBandwidth` | `node.hardware.highBandwidth` | Outdated, kept for stored rules: the network card's claim. Use `node.network.speedMbps` | bool |
+| `ConstraintTargets.Node.Price.*` | `node.price.cpu`, `.memory`, `.storage`, `.gpu` | What the node asks now, in credits per hour (per core, per GB), platform defaults and limits applied. Copies and snapshots have a fixed price instead. A running VM keeps the price it was placed at, so prices are not part of its compliance check | numeric |
 | (see ConstraintVocabulary.cs) | `node.network.speedMbps` | `Node.NetworkSpeed.SlowerBitsPerSecond / 1_000_000`: the slower direction, measured by the orchestrator during `decloud evaluate`; no match without a measurement | numeric |
 | `ConstraintTargets.Node.Hardware.CpuCores` | `node.hardware.cpuCores` | `Node.HardwareInventory.Cpu.PhysicalCores` | numeric |
 | `ConstraintTargets.Node.Hardware.GpuVramBytes` | `node.hardware.gpuVramBytes` | `Node.HardwareInventory.Gpus.Sum(g => g.MemoryBytes)` | numeric |

@@ -5,6 +5,7 @@ import { normalizeStatus } from "./vmStatus";
 // counts them every few minutes; this only puts the numbers into words.
 
 export interface CopySummary {
+  whole: number;               // copies that are complete now
   /** When all blocks of a version were last found on enough other nodes. Null = no full copy. */
   fullCopyAt: string | null;
   /** The newest version, while it is still being copied. */
@@ -13,13 +14,14 @@ export interface CopySummary {
 
 /** Null: this VM keeps no copies. */
 export function copySummary(
-  vm: Pick<VmDetail, "status" | "spec" | "copyProgress" | "lastLazysyncAt" | "currentManifestBlockCount">
+  vm: Pick<VmDetail, "status" | "spec" | "copyProgress" | "lastLazysyncAt" | "currentManifestBlockCount" | "replicaShares">
 ): CopySummary | null {
   if (!vm.spec.replicationFactor) return null;
 
   const status = normalizeStatus(vm.status);
   const p = status === "Running" || status === "Stopped" ? vm.copyProgress : null;
   return {
+    whole: Object.keys(vm.replicaShares ?? {}).length,
     fullCopyAt: vm.currentManifestBlockCount ? vm.lastLazysyncAt ?? null : null,
     copying: p
       ? {

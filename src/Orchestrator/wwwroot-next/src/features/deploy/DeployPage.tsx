@@ -5,7 +5,7 @@ import {
     useTemplate, useImages, useBalance, useDeploy, creditNeeded, specFloorErrors, templateFee,
     allowedQualityTiers, allowedBandwidthTiers, QUALITY_TIERS, BANDWIDTH_TIERS,
     REPLICATION_FACTORS, REPLICATION_VALUES,
-    CUSTOMIZE_HINTS, resolveImageId, useConstraintVocabulary, usePlatformVariables,
+    CUSTOMIZE_HINTS, NEW_NODE_PRICES, resolveImageId, useConstraintVocabulary, usePlatformVariables,
     usePriceEstimate, useDebounced,
 } from "./useDeploy";
 import { gpuChoices, DEFAULT_VRAM_GB, GPU_CHOICES, NO_GPU, SHARED_GPU, WHOLE_GPU } from "./gpuChoice";
@@ -518,6 +518,10 @@ export function DeployPage() {
                             <p key={err} role="alert" style={{ color: "var(--danger)", fontSize: "var(--text-sm)", gridColumn: "1 / -1" }}>{err}</p>
                         ))}
                     </div>
+                )}
+
+                {effReplication > 0 && (
+                    <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-xs)", lineHeight: 1.4, marginTop: "var(--space-4)" }}>{NEW_NODE_PRICES}</p>
                 )}
 
                 {terms.view && <div style={{ marginTop: "var(--space-4)" }}>{terms.view}</div>}

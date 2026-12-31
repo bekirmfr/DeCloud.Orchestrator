@@ -4,12 +4,6 @@ namespace Orchestrator.Models.Payment;
 /// Platform pricing configuration loaded from appsettings.json.
 /// Defines floor rates (minimums) and default rates for new nodes.
 /// Node operators set their own rates above the floor.
-///
-/// Two storage rate dimensions:
-///   StoragePerGbPerHour   — charged per GB of disk allocation in the compute component
-///   StoragePerMbPerHour   — charged per 1 MB block per replica in the replication component
-///                           Formula: blockCount × (blockSizeKb / 1024) × replicationFactor
-///                                    × StoragePerMbPerHour
 /// </summary>
 public class PricingConfig
 {
@@ -32,17 +26,17 @@ public class PricingConfig
     public decimal FloorGpuVramPerGbPerHour { get; set; } = 0.003m;
     public decimal DefaultGpuVramPerGbPerHour { get; set; } = 0.006m;
 
-    // ── Storage replication rates (block-based) ───────────────────────────────
-    // Platform-set, not operator-overridable. Replication is a network duty cost,
-    // not a per-node operator service.
-    //
-    // Rate is per 1 MB per replica per hour. Larger block sizes scale cost
-    // proportionally: a 64 MB model shard block costs 64× a 1 MB VM overlay block.
-    //
-    // Default: $0.000001 per 1 MB block per hour per replica.
-    // A VM with 4,000 × 1 MB blocks at N=3 costs: 4000 × 3 × $0.000001 = $0.012/hr.
-    public decimal FloorReplicationPerMbPerHour { get; set; } = 0.0000005m;
-    public decimal DefaultReplicationPerMbPerHour { get; set; } = 0.000001m;
+    // ── The most a node may ask ──────────────────────────────────────────────
+    // So that a VM that starts again on another node after a failure can't suddenly cost
+    // a thousand times more.
+    public decimal MostTimesDefault { get; set; } = 10m;
+
+    // ── Copies and snapshots, per block of 1 MB, copy and hour ───────────────
+    // Set by the platform, not by nodes: the block stores choose who keeps them, not the
+    // customer, who has to know the price before. It is paid to the nodes that keep them.
+    // The copies of a VM cost more, because its changes are sent to them all the time.
+    public decimal CopyPerMbPerHour { get; set; } = 0.0000005m;     // 0.37 per GB and month
+    public decimal SnapshotPerMbPerHour { get; set; } = 0.0000001m; // 0.07 per GB and month
 
     // ── Bandwidth tier rates (platform-set, not operator-overridable) ─────────
     public decimal BandwidthBasicPerHour { get; set; } = 0.002m;       // 10 Mbps

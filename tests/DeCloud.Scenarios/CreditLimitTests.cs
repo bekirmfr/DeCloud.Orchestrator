@@ -87,14 +87,14 @@ public sealed class CreditLimitTests
             new { nodeId, size = new { virtualCpuCores = 4, memoryBytes = Gb, diskBytes = 10 * Gb } })));
 
         // Every node now asks more than the VM costs where it is.
-        foreach (var node in SimNodes.Containers) await SetPriceAsync(node, cpuPerHour: 0.5m);
+        await SimNodes.SetPricesAsync(_stack, new { cpuPerHour = 0.5m });
         try
         {
             AssertTooLittleCredit(await MoveAsync());
         }
         finally
         {
-            foreach (var node in SimNodes.Containers) await SetPriceAsync(node, cpuPerHour: 0m); // the default again
+            await SimNodes.SetPricesAsync(_stack, new { }); // the default again
         }
 
         await Stack.Eventually("the credit to get low", TimeSpan.FromMinutes(1), async () => await tenant.GetBalanceAsync() < needed);
@@ -144,13 +144,5 @@ public sealed class CreditLimitTests
         using var http = _stack.NewClient();
         return (await Tenant.ReadAsync(await http.GetAsync("/api/marketplace/nodes"), "nodes"))
             .GetProperty("data").EnumerateArray().Sum(n => n.GetProperty("availableMemoryBytes").GetInt64());
-    }
-
-    /// <summary>As the node's operator: ask another price for CPU. Running VMs keep theirs.</summary>
-    private async Task SetPriceAsync(string container, decimal cpuPerHour)
-    {
-        using var api = _stack.NewClient(await SimNodes.TokenAsync(container));
-        var answer = await api.PatchAsJsonAsync("/api/nodes/me/pricing", new { cpuPerHour });
-        Assert.True(answer.IsSuccessStatusCode, await answer.Content.ReadAsStringAsync());
     }
 }

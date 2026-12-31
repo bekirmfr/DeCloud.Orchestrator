@@ -149,8 +149,7 @@ public static class HourlyRateCalculator
     /// </summary>
     public static decimal ReplicationPerHour(PricingConfig cfg, int replicationFactor, int blockCount)
     {
-        var pricePerMb = Math.Max(cfg.DefaultReplicationPerMbPerHour, cfg.FloorReplicationPerMbPerHour);
-        return blockCount * (BlockSizeConstants.VmOverlayKb / 1024m) * replicationFactor * pricePerMb;
+        return blockCount * (BlockSizeConstants.VmOverlayKb / 1024m) * replicationFactor * cfg.CopyPerMbPerHour;
     }
 
     /// <summary>For quotes: nobody knows yet how much of the disk will be written, so assume 5%.</summary>

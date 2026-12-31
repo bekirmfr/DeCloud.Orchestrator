@@ -92,6 +92,33 @@ public static class ConstraintTargets
         /// </summary>
         public static bool BindsCopies(string target) => IsLocation(target) || target == PlatformOwned;
 
+        // ── Prices ────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// What the node asks now, in credits per hour, with the platform's defaults and limits
+        /// applied (PricingResolver). Use <c>lte</c>, and <c>gte</c> for a range.
+        /// </summary>
+        public static class Price
+        {
+            /// <summary>Per processor core.</summary>
+            public const string Cpu = "node.price.cpu";
+
+            /// <summary>Per GB of memory.</summary>
+            public const string Memory = "node.price.memory";
+
+            /// <summary>Per GB of the VM's disk. Copies and snapshots have a fixed price (PricingConfig).</summary>
+            public const string Storage = "node.price.storage";
+
+            /// <summary>Per GB of graphics memory.</summary>
+            public const string Gpu = "node.price.gpu";
+        }
+
+        /// <summary>
+        /// Whether a target is a price. A VM keeps the price that it was placed at, so what its
+        /// node asks later doesn't break its rules.
+        /// </summary>
+        public static bool IsPrice(string target) => target is Price.Cpu or Price.Memory or Price.Storage or Price.Gpu;
+
         // ── CPU ───────────────────────────────────────────────────────────
 
         public static class Cpu
