@@ -93,6 +93,38 @@ public sealed class TemplateVersionTests
         Assert.EndsWith("It needs a better description.", Assert.Single(await author.NoticesAboutAsync("was not approved")));
     }
 
+    [Fact]
+    public async Task An_approval_only_counts_for_what_the_admin_has_read()
+    {
+        var author = new Tenant(_stack);
+        await author.SignInAsync();
+        await author.AcceptTosAsync();
+        var templateId = await author.PublishTemplateAsync(price: 0m, approve: false);
+        var url = $"/api/marketplace/templates/{templateId}";
+
+        var admin = Tenant.Admin(_stack);
+        await admin.SignInAsync();
+        using var adminApi = admin.Api();
+        var read = await Tenant.ReadAsync(await adminApi.GetAsync(url), "read it");
+
+        // Meanwhile its author changes it and submits it again.
+        using var authorApi = author.Api();
+        await Tenant.ReadAsync(await authorApi.PostAsync($"{url}/cancel-review", null), "withdraw");
+        var draft = JsonNode.Parse(read.GetProperty("data").GetRawText())!;
+        draft["description"] = "Something else than the admin read.";
+        await SaveAsync(authorApi, draft);
+        await Tenant.ReadAsync(await authorApi.PatchAsync($"{url}/publish", null), "submit again");
+
+        using var late = await Tenant.ApproveAsync(adminApi, read);
+        Assert.Equal(HttpStatusCode.Conflict, late.StatusCode);
+        Assert.Contains("changed after you opened it", await late.Content.ReadAsStringAsync());
+        using var blind = await adminApi.PostAsJsonAsync($"{url}/approve", new { });
+        Assert.Equal(HttpStatusCode.Conflict, blind.StatusCode);
+
+        read = await Tenant.ReadAsync(await adminApi.GetAsync(url), "read it again");
+        await Tenant.ReadAsync(await Tenant.ApproveAsync(adminApi, read), "approve");
+    }
+
     private static async Task SaveAsync(HttpClient api, JsonNode draft) =>
         await Tenant.ReadAsync(await api.PutAsJsonAsync($"/api/marketplace/templates/{(string)draft["id"]!}", draft), "save the draft");
 

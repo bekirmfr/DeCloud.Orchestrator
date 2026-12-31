@@ -1,0 +1,20 @@
+.tpl-change { border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); font-size: var(--text-sm); min-width: 0; }
+.tpl-change > summary { padding: 8px 10px; cursor: pointer; overflow-wrap: anywhere; }
+.tpl-change > summary > span { margin-left: 10px; font-size: var(--text-xs); white-space: nowrap; }
+.tpl-change > p { margin: 0; padding: 0 10px 10px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.tpl-change ins { color: var(--success); text-decoration: none; }
+.tpl-change del { color: var(--danger); text-decoration: none; }
+.tpl-change > p > del { text-decoration: line-through; margin-right: 8px; }
+.tpl-change-new { color: var(--success); }
+.tpl-change-gone { color: var(--danger); }
+
+.tpl-lines {
+  border-top: 1px solid var(--border-subtle); max-height: 480px; overflow: auto; padding: 6px 0;
+  font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6; font-variant-ligatures: none;
+  white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-secondary);
+}
+.tpl-lines ins, .tpl-lines del, .tpl-lines div > div { display: block; padding: 0 10px 0 28px; }
+.tpl-lines span { display: inline-block; width: 18px; margin-left: -18px; user-select: none; }
+.tpl-lines ins { background: var(--success-soft); color: var(--text-primary); }
+.tpl-lines del { background: var(--danger-soft); color: var(--text-primary); }
+.tpl-lines .tpl-line-gap { color: var(--text-tertiary); border-block: 1px solid var(--border-subtle); margin: 6px 0; }

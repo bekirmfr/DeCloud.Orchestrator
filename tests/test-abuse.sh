@@ -242,7 +242,8 @@ else
       # ── Approve-path gate: a PendingReview submission from a now-suspended
       #    author must not be approvable (InvalidOperationException → 409).
       if [ -n "${PENDING_TEMPLATE_ID:-}" ]; then
-        req POST "$MARKET/templates/$PENDING_TEMPLATE_ID/approve" "$TOKEN"
+        req GET "$MARKET/templates/$PENDING_TEMPLATE_ID" "$TOKEN"
+        req POST "$MARKET/templates/$PENDING_TEMPLATE_ID/approve" "$TOKEN" "{\"updatedAt\":\"$(pick updatedAt)\"}"
         if [ "$HTTP" = "409" ]; then
           ok "approve refused for suspended author's pending template → 409"
         elif [ "$HTTP" = "200" ]; then

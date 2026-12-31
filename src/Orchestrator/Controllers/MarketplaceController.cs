@@ -1267,7 +1267,8 @@ public class MarketplaceController : ControllerBase
     /// </summary>
     [HttpPost("templates/{templateId}/approve")]
     [Authorize(Roles = "Admin")]
-    public async Task<ActionResult<ApiResponse<VmTemplate>>> ApproveTemplate(string templateId)
+    public async Task<ActionResult<ApiResponse<VmTemplate>>> ApproveTemplate(
+        string templateId, [FromBody] ApproveTemplateRequest request)
     {
         try
         {
@@ -1275,7 +1276,7 @@ public class MarketplaceController : ControllerBase
             if (reviewerId == null)
                 return Unauthorized(ApiResponse<VmTemplate>.Fail("UNAUTHORIZED", "Authentication required"));
 
-            var approved = await _templateService.ApproveTemplateAsync(templateId, reviewerId);
+            var approved = await _templateService.ApproveTemplateAsync(templateId, reviewerId, request.UpdatedAt);
             return Ok(ApiResponse<VmTemplate>.Ok(approved));
         }
         catch (KeyNotFoundException)
@@ -1332,6 +1333,8 @@ public class MarketplaceController : ControllerBase
         }
     }
 
+    /// <summary>The template's own "updatedAt", as the admin got it. Without one, nothing is approved.</summary>
+    public sealed record ApproveTemplateRequest(DateTime UpdatedAt);
     public sealed record RejectTemplateRequest(string Reason);
 
     /// <summary>

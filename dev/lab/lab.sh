@@ -1472,7 +1472,8 @@ as_admin() { # as_admin <api's arguments>...: the orchestrator's throwaway walle
     sign_in; api "$@"
 }
 publish() { # publish <template id>
-    api PATCH "/api/marketplace/templates/$1/publish" >/dev/null && as_admin POST "/api/marketplace/templates/$1/approve" >/dev/null \
+    api PATCH "/api/marketplace/templates/$1/publish" >/dev/null &&
+        as_admin POST "/api/marketplace/templates/$1/approve" "$(api GET "/api/marketplace/templates/$1" | jq '{updatedAt}')" >/dev/null \
         || die "template $1 was not published"
 }
 # A page on port 8080 that says which version the VM has.

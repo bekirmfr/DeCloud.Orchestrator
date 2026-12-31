@@ -612,7 +612,7 @@ public class TemplateService : ITemplateService
         return saved;
     }
 
-    public async Task<VmTemplate> ApproveTemplateAsync(string templateId, string reviewerId)
+    public async Task<VmTemplate> ApproveTemplateAsync(string templateId, string reviewerId, DateTime seen)
     {
         var template = await GetTemplateByIdAsync(templateId)
             ?? throw new KeyNotFoundException($"Template '{templateId}' not found");
@@ -620,6 +620,11 @@ public class TemplateService : ITemplateService
         if (template.Status != TemplateStatus.PendingReview)
             throw new InvalidOperationException(
                 $"Template is not pending review (status: {template.Status}).");
+
+        // The author can withdraw, edit and submit again while an admin is reading.
+        if (template.UpdatedAt != seen.ToUniversalTime())
+            throw new InvalidOperationException(
+                "This template changed after you opened it. Please check it again before you approve it.");
 
         // ── Compliance: enforcement gate ─────────────────────────────────────────
         // The publish gate ran when the author submitted; a wallet can be suspended or
