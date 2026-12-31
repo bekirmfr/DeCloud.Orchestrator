@@ -193,6 +193,15 @@ public class CentralCaddyManager : ICentralCaddyManager
             domain, upstream);
     }
 
+    /// <summary>What Caddy did not like. It quotes a DNS token it can't use, which must not end up in the log.</summary>
+    private async Task<string> ProblemAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        var problem = await response.Content.ReadAsStringAsync(ct);
+        return string.IsNullOrEmpty(_options.DnsApiToken)
+            ? problem
+            : problem.Replace(_options.DnsApiToken, "(DNS token)");
+    }
+
     private async Task<bool> ApplyConfigAsync(object config, CancellationToken ct)
     {
         try
@@ -204,7 +213,7 @@ public class CentralCaddyManager : ICentralCaddyManager
 
             if (!response.IsSuccessStatusCode)
             {
-                var error = await response.Content.ReadAsStringAsync(ct);
+                var error = await ProblemAsync(response, ct);
                 _logger.LogError("Failed to apply Caddy config: {Status} - {Error}",
                     response.StatusCode, error);
                 return false;
@@ -257,7 +266,7 @@ public class CentralCaddyManager : ICentralCaddyManager
 
             if (patchResp.StatusCode != System.Net.HttpStatusCode.NotFound)
             {
-                var err = await patchResp.Content.ReadAsStringAsync(ct);
+                var err = await ProblemAsync(patchResp, ct);
                 _logger.LogError("Caddy PATCH /id/{AtId} failed: {Status} {Error}",
                     atId, patchResp.StatusCode, err);
                 return false;
@@ -298,7 +307,7 @@ public class CentralCaddyManager : ICentralCaddyManager
                 return true;
             }
 
-            var err = await putBeforeResp.Content.ReadAsStringAsync(ct);
+            var err = await ProblemAsync(putBeforeResp, ct);
             _logger.LogError("Caddy PUT {Path}/{Index} (for {AtId}) failed: {Status} {Error}",
                 RoutesBasePath, catchallIndex, atId, putBeforeResp.StatusCode, err);
             return false;
@@ -314,7 +323,7 @@ public class CentralCaddyManager : ICentralCaddyManager
                 return true;
             }
 
-            var appendErr = await appendResp.Content.ReadAsStringAsync(ct);
+            var appendErr = await ProblemAsync(appendResp, ct);
             _logger.LogError("Caddy POST {Path} (for {AtId}, append fallback) failed: {Status} {Error}",
                 RoutesBasePath, atId, appendResp.StatusCode, appendErr);
             return false;
@@ -377,7 +386,7 @@ public class CentralCaddyManager : ICentralCaddyManager
                 return true;
             }
 
-            var err = await resp.Content.ReadAsStringAsync(ct);
+            var err = await ProblemAsync(resp, ct);
             _logger.LogError("Caddy DELETE /id/{AtId} failed: {Status} {Error}",
                 atId, resp.StatusCode, err);
             return false;
