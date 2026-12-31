@@ -44,7 +44,7 @@ describe("constraint names", () => {
     const first = valueChoices("node.price.storage", NODES, "")![0]!;
     expect(first.value).toBeCloseTo(0.04 / 720, 12);
     expect(describeConstraint({ target: "node.price.storage", operator: "lte", value: first.value }))
-      .toBe("Storage and copy price is at most 0.04 credits/month per GB");
+      .toBe("Storage price is at most 0.04 credits/month per GB");
     expect(describeConstraint({ target: "node.price.cpu", operator: "lte", value: 0.004 })).toBe("CPU price is at most 2.88 credits/month per core");
   });
   it("reads as a sentence", () => {

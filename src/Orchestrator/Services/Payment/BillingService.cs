@@ -361,7 +361,9 @@ public class BillingService : BackgroundService
         var holders = await GetPayableHoldersAsync(vm);
         if (vm.BillingInfo.HourlyRateSplit is { } rate)
         {
-            rate.Replication = holders.Sum(h => h.PerHour);
+            rate.Replication = HourlyRateCalculator.ReplicationPerHour(
+                _pricing, vm.Spec.ReplicationFactor, vm.CurrentManifestBlockCount ?? 0)
+                * holders.Sum(h => h.Share);
             vm.BillingInfo.HourlyRateCrypto = rate.Total;
         }
 
@@ -575,15 +577,15 @@ public class BillingService : BackgroundService
         await _notices.AddAsync(vm.OwnerId, $"{occasion}:{lastAdded}", level, text, "/wallet");
     }
 
-    /// <summary>The nodes to pay for this VM's copies: online, and not the host itself (it may have become one by migration), each with what its copy costs per hour.</summary>
-    private async Task<List<(string NodeId, decimal PerHour)>> GetPayableHoldersAsync(VirtualMachine vm)
+    /// <summary>The nodes to pay for this VM's copies: online, and not the host itself (it may have become one by migration).</summary>
+    private async Task<List<(string NodeId, decimal Share)>> GetPayableHoldersAsync(VirtualMachine vm)
     {
         var payable = new List<(string, decimal)>();
         foreach (var (nodeId, share) in vm.ReplicaShares ?? [])
         {
             if (nodeId != vm.NodeId && await _dataStore.GetNodeAsync(nodeId) is { Status: NodeStatus.Online } holder
                 && !await _dataStore.LacksRelayAsync(holder))
-                payable.Add((nodeId, CopyPricing.PerHour(vm, nodeId, share, _pricing)));
+                payable.Add((nodeId, share));
         }
         return payable;
     }
@@ -592,24 +594,24 @@ public class BillingService : BackgroundService
     /// The part of a cost that others than DeCloud are paid: the host, unless it is DeCloud's own
     /// node, and the holders of copies for which that is true.
     /// </summary>
-    private decimal Elsewhere(decimal cost, decimal replication, Node host, List<(string NodeId, decimal PerHour)> holders)
+    private decimal Elsewhere(decimal cost, decimal replication, Node host, List<(string NodeId, decimal Share)> holders)
     {
-        var all = holders.Sum(h => h.PerHour);
+        var shares = holders.Sum(h => h.Share);
         var others = holders
             .Where(h => !_dataStore.ActiveNodes.TryGetValue(h.NodeId, out var node) || !_platformNodes.IsOwn(node))
-            .Sum(h => h.PerHour);
-        return (_platformNodes.IsOwn(host) ? 0m : cost - replication) + (all > 0m ? replication * others / all : 0m);
+            .Sum(h => h.Share);
+        return (_platformNodes.IsOwn(host) ? 0m : cost - replication) + (shares > 0m ? replication * others / shares : 0m);
     }
 
-    /// <summary>Divide an amount by what each holder costs. The last holder takes what rounding leaves, so the parts add up exactly.</summary>
+    /// <summary>Divide an amount by share. The last holder takes what rounding leaves, so the parts add up exactly.</summary>
     private static IEnumerable<(string NodeId, decimal Amount)> Divide(
-        decimal amount, List<(string NodeId, decimal PerHour)> holders)
+        decimal amount, List<(string NodeId, decimal Share)> holders)
     {
-        var all = holders.Sum(h => h.PerHour);
+        var shares = holders.Sum(h => h.Share);
         var left = amount;
         for (var i = 0; i < holders.Count && left > 0m; i++)
         {
-            var part = i == holders.Count - 1 ? left : Math.Round(amount * holders[i].PerHour / all, 12);
+            var part = i == holders.Count - 1 ? left : Math.Round(amount * holders[i].Share / shares, 12);
             left -= part;
             if (part > 0m) yield return (holders[i].NodeId, part);
         }

@@ -92,40 +92,6 @@ GOOGLE_CLIENT_SECRET=""
 GITHUB_CLIENT_ID=""
 GITHUB_CLIENT_SECRET=""
 
-# ============================================================
-# Pricing Configuration (Platform Defaults & Floor Rates)
-# ============================================================
-# Floor rates: the minimum any node operator can charge.
-# Default rates: applied to nodes that have not set custom pricing.
-# These are platform-level settings — node operators set their own
-# rates above the floor via: decloud pricing --cpu 0.012 ...
-
-# CPU
-PRICING_FLOOR_CPU=0.002                 # per core per hour (minimum)
-PRICING_DEFAULT_CPU=0.004               # per core per hour (platform default)
-
-# Memory
-PRICING_FLOOR_MEMORY=0.001              # per GB per hour (minimum)
-PRICING_DEFAULT_MEMORY=0.002            # per GB per hour (platform default)
-
-# Storage (disk allocation)
-PRICING_FLOOR_STORAGE=0.00002           # per GB per hour (minimum)
-PRICING_DEFAULT_STORAGE=0.00005         # per GB per hour (platform default)
-
-# GPU VRAM (both Passthrough and Proxied modes, per GB of VRAM)
-PRICING_FLOOR_GPU_VRAM=0.001            # per GB per hour (minimum)
-PRICING_DEFAULT_GPU_VRAM=0.003          # per GB per hour (platform default)
-
-# Replication storage (disk allocation for replica sets)
-PRICING_FLOOR_REPLICATION=0.0000005     # per MB per hour (minimum)
-PRICING_DEFAULT_REPLICATION=0.0000001   # per MB per hour (platform default)
-
-# Bandwidth tiers (platform-set, not operator-overridable)
-PRICING_BW_BASIC=0.001                  # Basic (10 Mbps)
-PRICING_BW_STANDARD=0.005               # Standard (50 Mbps)
-PRICING_BW_PERFORMANCE=0.0201           # Performance (200 Mbps)
-PRICING_BW_UNMETERED=0.002              # Unmetered
-
 # Settings below that are empty get their value in complete_settings.
 API_PORT=""
 
@@ -1392,6 +1358,8 @@ create_configuration() {
     log_step "Creating configuration..."
     
     # Create appsettings.Production.json (NO SECRETS)
+    # All prices are in the release's appsettings.json. Only that of copies is still another one
+    # here: remove it once it is decided.
     cat > "$VERSION_DIR/appsettings.Production.json" << EOF
 {
   "Logging": {
@@ -1449,23 +1417,6 @@ create_configuration() {
     "OrchestratorPrivateKey": "",
     "RequiredConfirmations": 0,
     "MinSettlementAmount": 0
-  },
-
-  "Pricing": {
-    "FloorCpuPerHour": ${PRICING_FLOOR_CPU},
-    "DefaultCpuPerHour": ${PRICING_DEFAULT_CPU},
-    "FloorMemoryPerGbPerHour": ${PRICING_FLOOR_MEMORY},
-    "DefaultMemoryPerGbPerHour": ${PRICING_DEFAULT_MEMORY},
-    "FloorStoragePerGbPerHour": ${PRICING_FLOOR_STORAGE},
-    "DefaultStoragePerGbPerHour": ${PRICING_DEFAULT_STORAGE},
-    "FloorGpuVramPerGbPerHour": ${PRICING_FLOOR_GPU_VRAM},
-    "DefaultGpuVramPerGbPerHour": ${PRICING_DEFAULT_GPU_VRAM},
-    "FloorReplicationPerMbPerHour": ${PRICING_FLOOR_REPLICATION},
-    "DefaultReplicationPerMbPerHour": ${PRICING_DEFAULT_REPLICATION},
-    "BandwidthBasicPerHour": ${PRICING_BW_BASIC},
-    "BandwidthStandardPerHour": ${PRICING_BW_STANDARD},
-    "BandwidthPerformancePerHour": ${PRICING_BW_PERFORMANCE},
-    "BandwidthUnmeteredPerHour": ${PRICING_BW_UNMETERED}
   }
 }
 EOF

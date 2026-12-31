@@ -40,28 +40,19 @@ public sealed class SnapshotCopies(
     private readonly ConcurrentDictionary<string, HashSet<string>> _claims = new(); // node → snapshots
     private readonly HttpClient _http = http.CreateClient("snapshot-lists");
 
-    /// <summary>What the dearest of these nodes asks for a block and hour; the default price if there is none.</summary>
-    public decimal MostPerBlockHour(IEnumerable<Node> nodes) =>
-        nodes.Select(n => CopyPricing.PerBlockHour(n, pricing)).DefaultIfEmpty(CopyPricing.PerBlockHour(null, pricing)).Max();
+    public decimal RatePerBlockHour => pricing.SnapshotPerMbPerHour;
 
-    private decimal PriceOf(VmSnapshot snapshot, string nodeId) =>
-        snapshot.Prices.TryGetValue(nodeId, out var price) ? price : CopyPricing.PerBlockHour(null, pricing);
-
-    public decimal PerHour(VmSnapshot snapshot) => snapshot.Holders.Sum(h => h.Value * PriceOf(snapshot, h.Key));
-
-    /// <summary>The same once nothing else has any of its blocks, where it is kept now.</summary>
-    public decimal MostPerHour(VmSnapshot snapshot) => snapshot.Holders.Keys.Sum(id => snapshot.Blocks * PriceOf(snapshot, id));
+    public decimal PerHour(VmSnapshot snapshot) => snapshot.Holders.Values.Sum() * RatePerBlockHour;
 
     /// <summary>What the owner's snapshots cost, and the part of it that others than DeCloud are paid.</summary>
     public async Task<(decimal All, decimal Elsewhere)> PerHourAsync(string ownerId)
     {
         var (all, elsewhere) = (0m, 0m);
-        foreach (var snapshot in (await dataStore.GetLiveSnapshotsAsync(ownerId)).Where(s => s.UnpaidSince == null))
-            foreach (var (nodeId, blocks) in snapshot.Holders)
-            {
-                all += blocks * PriceOf(snapshot, nodeId);
-                if (!await platformNodes.IsOwnAsync(nodeId)) elsewhere += blocks * PriceOf(snapshot, nodeId);
-            }
+        foreach (var (nodeId, blocks) in (await dataStore.GetLiveSnapshotsAsync(ownerId)).Where(s => s.UnpaidSince == null).SelectMany(s => s.Holders))
+        {
+            all += blocks * RatePerBlockHour;
+            if (!await platformNodes.IsOwnAsync(nodeId)) elsewhere += blocks * RatePerBlockHour;
+        }
         return (all, elsewhere);
     }
 
@@ -139,18 +130,15 @@ public sealed class SnapshotCopies(
                 counts[nodeId] = blocks.Count(b => there.Add(Key(b)));
             }
 
-            var prices = await CopyPricing.SettleAsync(snapshot.Prices, counts.Keys, dataStore.GetNodeAsync, pricing);
-
             var wasReady = snapshot.State == VmSnapshotState.Ready;
             if (holders.Count == 0 && !wasReady)
                 snapshot.Progress = await MeasureAsync(snapshot, blocks, others, ask, now);
-            else if (!SameAs(snapshot.Holders, counts) || !SameAs(snapshot.Prices, prices))
+            else if (!SameAs(snapshot.Holders, counts))
             {
-                // What it cost until now, by the old count and prices.
+                // What it cost until now, by the old count.
                 await ChargeAsync(snapshot, now, final: true);
                 if (snapshot.Holders.Count == 0) snapshot.ChargedUntil = now;
                 snapshot.Holders = counts;
-                snapshot.Prices = prices;
                 snapshot.Progress = null;
                 if (!wasReady)
                 {
@@ -170,8 +158,8 @@ public sealed class SnapshotCopies(
         }
     }
 
-    private static bool SameAs<T>(Dictionary<string, T> a, Dictionary<string, T> b) where T : struct =>
-        a.Count == b.Count && a.All(x => b.TryGetValue(x.Key, out var y) && x.Value.Equals(y));
+    private static bool SameAs(Dictionary<string, int> a, Dictionary<string, int> b) =>
+        a.Count == b.Count && a.All(x => b.TryGetValue(x.Key, out var y) && x.Value == y);
 
     private static UInt128 Key(byte[] digest) => MemoryMarshal.Read<UInt128>(digest);
 
@@ -265,7 +253,7 @@ public sealed class SnapshotCopies(
             {
                 kept = true;
                 if (blocks == 0) continue;
-                payable[nodeId] = Math.Round(blocks * PriceOf(snapshot, nodeId) * (decimal)(now - since).TotalHours, 12);
+                payable[nodeId] = Math.Round(blocks * RatePerBlockHour * (decimal)(now - since).TotalHours, 12);
                 if (!platformNodes.IsOwn(node)) elsewhere += payable[nodeId];
             }
         var cost = payable.Values.Sum();

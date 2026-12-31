@@ -81,7 +81,7 @@ export const TARGET_NAMES: Record<string, TargetName> = {
   "node.gpu.vramBytes": { group: "GPU", label: "GPU memory", operators: AT_LEAST, choices: amounts([8, 12, 16, 24, 48, 80], " GB", 1024 ** 3) },
   "node.gpu.proxiedAvailable": { group: "GPU", label: "Shared GPU available", operators: ["eq"], choices: YES_NO },
   "node.gpu.passthroughAvailable": { group: "GPU", label: "Whole GPU available", operators: ["eq"], choices: YES_NO },
-  "node.price.storage": { group: "Price", label: "Storage and copy price", operators: AT_MOST,
+  "node.price.storage": { group: "Price", label: "Storage price", operators: AT_MOST,
     choices: prices([0.04, 0.06, 0.1, 0.2, 0.5], "GB") },
   "node.price.cpu": { group: "Price", label: "CPU price", operators: AT_MOST, choices: prices([3, 5, 10, 20], "core") },
   "node.price.memory": { group: "Price", label: "Memory price", operators: AT_MOST, choices: prices([1.5, 3, 5, 10], "GB") },

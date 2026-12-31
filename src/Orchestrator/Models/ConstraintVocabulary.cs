@@ -87,15 +87,15 @@ public static class ConstraintTargets
         public const string PlatformOwned = "node.platformOwned";
 
         /// <summary>
-        /// Whether a rule binds a VM's copies too, not only the VM: where they are, what they cost,
-        /// and whether earned credits can pay for them.
+        /// Whether a rule binds a VM's copies too, not only the VM: where they are, and whether
+        /// earned credits can pay for them.
         /// </summary>
-        public static bool BindsCopies(string target) => IsLocation(target) || target is PlatformOwned or Price.Storage;
+        public static bool BindsCopies(string target) => IsLocation(target) || target == PlatformOwned;
 
         // ── Prices ────────────────────────────────────────────────────────
 
         /// <summary>
-        /// What the node asks now, in credits per hour, with the platform's defaults and minimums
+        /// What the node asks now, in credits per hour, with the platform's defaults and limits
         /// applied (PricingResolver). Use <c>lte</c>, and <c>gte</c> for a range.
         /// </summary>
         public static class Price
@@ -106,7 +106,7 @@ public static class ConstraintTargets
             /// <summary>Per GB of memory.</summary>
             public const string Memory = "node.price.memory";
 
-            /// <summary>Per GB of disk, copies and snapshots.</summary>
+            /// <summary>Per GB of the VM's disk. Copies and snapshots have a fixed price (PricingConfig).</summary>
             public const string Storage = "node.price.storage";
 
             /// <summary>Per GB of graphics memory.</summary>

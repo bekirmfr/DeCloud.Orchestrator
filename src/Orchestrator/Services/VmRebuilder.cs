@@ -54,7 +54,7 @@ public sealed class VmRebuilder
             node.HardwareInventory.Gpus.FirstOrDefault()?.MemoryBytes is > 0 and var vram)
             spec.GpuVramBytes = vram;
         return HourlyRateCalculator.Calculate(
-            spec, node.Pricing, _pricing, await _scheduling.GetConfigAsync(), CopyPricing.PerHour(vm, _pricing));
+            spec, node.Pricing, _pricing, await _scheduling.GetConfigAsync(), vm.CurrentManifestBlockCount ?? 0);
     }
 
     /// <summary>

@@ -100,6 +100,7 @@ export interface VmCopyProgress {
 export type CopyReaders = "Holders" | "Orchestrator" | "OrchestratorAndOwner";
 
 export interface VmDetail {
+  replicaShares?: Record<string, number> | null; // the nodes with a whole copy, by id
   id: string;
   ownerId?: string | null;
   name: string;

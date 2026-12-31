@@ -4,8 +4,6 @@ using DeCloud.Shared.Json;
 using DeCloud.Shared.Models;
 using Orchestrator.Models;
 using Orchestrator.Persistence;
-using Orchestrator.Models.Payment;
-using Orchestrator.Services.Payment;
 using System.Text.Json;
 
 namespace Orchestrator.Services;
@@ -40,7 +38,6 @@ public class LazysyncManager : BackgroundService
     private readonly IServiceProvider _serviceProvider;
     private readonly CopyConfirmations _confirmations;
     private readonly SnapshotCopies _snapshots;
-    private readonly PricingConfig _pricing;
     private readonly ILogger<LazysyncManager> _logger;
     private readonly HttpClient _httpClient;
     private readonly LazysyncOptions _options;
@@ -51,13 +48,11 @@ public class LazysyncManager : BackgroundService
         IHttpClientFactory httpClientFactory,
         CopyConfirmations confirmations,
         SnapshotCopies snapshots,
-        PricingConfig pricing,
         IOptions<LazysyncOptions> options)
     {
         _options = options.Value;
         _confirmations = confirmations;
         _snapshots = snapshots;
-        _pricing = pricing;
         _serviceProvider = serviceProvider;
         _logger = logger;
         _httpClient = httpClientFactory.CreateClient("lazysync-audit");
@@ -225,6 +220,12 @@ public class LazysyncManager : BackgroundService
 
         if (confirmed.Count == 0)
         {
+            // Not all copies that the customer asked for, but the VM can be rebuilt from these.
+            if (SharesOf(HoldersOfAll(current), manifest) is { Count: > 0 } first)
+            {
+                await ConfirmAsync(manifest, current.Count, first, dataStore, ct);
+                return;
+            }
             // After a move, or a confirmation dropped by an earlier release, the VM can
             // still name the holders of the copy it had. Nothing is confirmed, so nothing is billed.
             if (vm.ReplicaShares != null || vm.CurrentManifestBlockCount != null)
@@ -239,12 +240,29 @@ public class LazysyncManager : BackgroundService
         if (lost > 0)
             await WithdrawConfirmationAsync(manifest, lost, confirmed.Count, dataStore, ct);
         else if (vm.ReplicaShares != null && confirmed.Any(cid => HoldersOf(cid).Count < manifest.ReplicationFactor))
-            await MarkUnprotectedAsync(vmId, dataStore); // still there, but not as often as the customer pays for
+        {
+            // Still there, but not as often as the customer asked for. The whole copies count.
+            if (SharesOf(HoldersOfAll(confirmed), manifest) is { Count: > 0 } left)
+                await MarkProtectedAsync(manifest, confirmed.Count, left, dataStore, stillCopying: true);
+            else
+                await MarkUnprotectedAsync(vmId, dataStore);
+        }
+
+        List<string> HoldersOfAll(HashSet<string> blocks) =>
+            answers.Where(a => a.Held?.IsSupersetOf(blocks) == true).Select(a => a.NodeId).ToList();
     }
 
     /// <summary>
+    /// The part of the copies on each node that has a whole one. If there are fewer nodes than
+    /// copies, the parts add up to less than 1: only what is there is billed.
+    /// </summary>
+    private static Dictionary<string, decimal> SharesOf(List<string> holders, ManifestRecord manifest) =>
+        holders.ToDictionary(id => id, _ => Math.Round(1m / Math.Max(holders.Count, manifest.ReplicationFactor), 6));
+
+    /// <summary>
     /// Asks the stores that keep a VM, as its own store counted them, for some of its blocks.
-    /// False if that doesn't prove that there are as many copies as the customer asked for.
+    /// False if that doesn't prove that they all have it. They can be fewer than the customer asked
+    /// for: a store confirms fewer only if there are no more nodes that may keep a copy.
     /// </summary>
     private async Task<bool> CheckSampleAsync(
         ManifestRecord manifest, VirtualMachine vm, List<BlockStore> stores, DataStore dataStore, CancellationToken ct)
@@ -259,7 +277,7 @@ public class LazysyncManager : BackgroundService
 
         var holders = stores.Where(s => s.PeerId != null && s.NodeId != vm.NodeId &&
             c.Holders.GetValueOrDefault(s.PeerId) >= c.Blocks + c.Lists.Count).ToList();
-        if (holders.Count < manifest.ReplicationFactor) return false;
+        if (holders.Count == 0 || holders.Count < Math.Min(c.Copies, manifest.ReplicationFactor)) return false;
 
         var sample = Blocks(manifest.ConfirmedChunkMap).ToArray();
         Random.Shared.Shuffle(sample);
@@ -268,7 +286,7 @@ public class LazysyncManager : BackgroundService
         if (sample.Length == 0 || answers.Any(held => held == null || !held.IsSupersetOf(sample))) return false;
 
         await MarkProtectedAsync(manifest, c.Blocks,
-            holders.ToDictionary(s => s.NodeId, _ => Math.Round(1m / holders.Count, 6)), dataStore);
+            SharesOf([.. holders.Select(s => s.NodeId)], manifest), dataStore);
         return true;
     }
 
@@ -324,9 +342,9 @@ public class LazysyncManager : BackgroundService
             _ = PushConfirmedBlocksAsync(hostNode, manifest.VmId, manifest.ConfirmedChunkMap.Values.ToList(), ct);
     }
 
-    /// <summary>All copies of the confirmed version were found, so they are billed.</summary>
-    private async Task<VirtualMachine?> MarkProtectedAsync(
-        ManifestRecord manifest, int blockCount, Dictionary<string, decimal> shares, DataStore dataStore)
+    /// <summary>Whole copies of the confirmed version were found, so they are billed.</summary>
+    private static async Task<VirtualMachine?> MarkProtectedAsync(
+        ManifestRecord manifest, int blockCount, Dictionary<string, decimal> shares, DataStore dataStore, bool stillCopying = false)
     {
         var vm = await dataStore.GetVmAsync(manifest.VmId);
 
@@ -336,12 +354,11 @@ public class LazysyncManager : BackgroundService
         {
             vm.CurrentManifestBlockCount = blockCount;
             vm.ReplicaShares = shares;
-            vm.ReplicaPrices = await CopyPricing.SettleAsync(vm.ReplicaPrices, shares.Keys, dataStore.GetNodeAsync, _pricing);
             vm.CurrentManifestBlockSizeKb = manifest.BlockSizeKb;
             vm.LastLazysyncAt = DateTime.UtcNow;
             if (manifest.ConfirmedVersion >= manifest.ReadersSince) vm.CopyReaders = manifest.Readers;
             vm.LazysyncStatus = LazysyncStatus.Protected;
-            vm.CopyProgress = null;
+            if (!stillCopying) vm.CopyProgress = null;
             await dataStore.SaveVmAsync(vm);
         }
         return vm;

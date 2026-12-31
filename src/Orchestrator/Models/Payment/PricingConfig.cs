@@ -4,9 +4,6 @@ namespace Orchestrator.Models.Payment;
 /// Platform pricing configuration loaded from appsettings.json.
 /// Defines floor rates (minimums) and default rates for new nodes.
 /// Node operators set their own rates above the floor.
-///
-/// The storage rate is charged for the disk of a VM on its node, and for its copies and
-/// snapshots on the nodes that keep them (<see cref="Services.Payment.CopyPricing"/>).
 /// </summary>
 public class PricingConfig
 {
@@ -28,6 +25,18 @@ public class PricingConfig
     // Proxied: VRAM quota reserved at scheduling time × rate.
     public decimal FloorGpuVramPerGbPerHour { get; set; } = 0.003m;
     public decimal DefaultGpuVramPerGbPerHour { get; set; } = 0.006m;
+
+    // ── The most a node may ask ──────────────────────────────────────────────
+    // So that a VM that starts again on another node after a failure can't suddenly cost
+    // a thousand times more.
+    public decimal MostTimesDefault { get; set; } = 10m;
+
+    // ── Copies and snapshots, per block of 1 MB, copy and hour ───────────────
+    // Set by the platform, not by nodes: the block stores choose who keeps them, not the
+    // customer, who has to know the price before. It is paid to the nodes that keep them.
+    // The copies of a VM cost more, because its changes are sent to them all the time.
+    public decimal CopyPerMbPerHour { get; set; } = 0.0000005m;     // 0.37 per GB and month
+    public decimal SnapshotPerMbPerHour { get; set; } = 0.0000001m; // 0.07 per GB and month
 
     // ── Bandwidth tier rates (platform-set, not operator-overridable) ─────────
     public decimal BandwidthBasicPerHour { get; set; } = 0.002m;       // 10 Mbps

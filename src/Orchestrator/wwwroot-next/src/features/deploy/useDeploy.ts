@@ -178,7 +178,7 @@ export const CUSTOMIZE_HINTS = {
   cpu: "Virtual CPU cores — more helps parallel workloads.",
   memory: "RAM available to the VM.",
   disk: "Persistent disk size for the root volume.",
-  replication: "Copies of the VM's disk kept across nodes. Ephemeral is cheapest but data is lost if its node goes offline; more copies survive failures and cost more (each at the storage price of the node that keeps it).",
+  replication: "Copies of the VM's disk kept across nodes. Ephemeral is cheapest but data is lost if its node goes offline; more copies survive failures and cost more (billed per copy).",
   os: "Base operating system image. Templates that need a specific OS pin it; otherwise leave Recommended default and the platform picks a content-verified image.",
   tier: "How CPU is shared: Guaranteed dedicates a core (most consistent, priciest); higher tiers pack more VMs per core for less. Limited to this template's minimum.",
   bandwidth: "The most the VM may use; higher tiers cost more and Unmetered has no limit. The node's own line, which its VMs share, can be slower.",
@@ -189,7 +189,7 @@ export const CUSTOMIZE_HINTS = {
 /** Shown before deploying a VM with copies: the only VMs that can end up on another node by themselves. */
 export const NEW_NODE_PRICES =
   "If this VM's node fails, the VM starts again on another node from its copy. From then on you pay that node's prices, " +
-  "which can be higher or lower. The nodes that keep the copies can change too, each at its own storage price. " +
+  "which can be higher or lower. The price of the copies stays the same. " +
   "To set a limit, add a price under Scheduling constraints in Customize resources. By deploying you accept this.";
 
 export type CustomizeField = keyof typeof CUSTOMIZE_HINTS;

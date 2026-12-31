@@ -72,9 +72,6 @@ public class VmSnapshot
     /// </summary>
     public Dictionary<string, int> Holders { get; set; } = [];
 
-    /// <summary>What each of them is paid per block and hour, as agreed when it was first seen to have all of it.</summary>
-    public Dictionary<string, decimal> Prices { get; set; } = [];
-
     /// <summary>Until when it is charged for, or was free of charge.</summary>
     public DateTime? ChargedUntil { get; set; }
 
