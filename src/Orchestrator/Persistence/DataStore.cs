@@ -676,6 +676,12 @@ public class DataStore
     public async Task<int> CountVmsWithoutTermsAsync(Node node) =>
         node.Terms == null ? 0 : (await GetVmsByNodeAsync(node.Id)).Count(vm => NodeTerms.MissingFor(vm, node));
 
+    /// <summary>Customers' running VMs, by node: they share its line.</summary>
+    public async Task<Dictionary<string, int>> CountRunningVmsAsync() =>
+        (await VmsCollection!.Find(vm => vm.Role == VmRole.General && vm.Status == VmStatus.Running)
+            .Project(vm => vm.NodeId).ToListAsync())
+            .Where(id => id != null).GroupBy(id => id!).ToDictionary(vms => vms.Key, vms => vms.Count());
+
     /// <summary>VMs that got less than was rented on their node when their owners checked, by node.</summary>
     public async Task<Dictionary<string, int>> CountLowChecksAsync() =>
         (await VmsCollection!.Find(vm => vm.LastCheck != null && vm.Status != VmStatus.Deleted).ToListAsync())

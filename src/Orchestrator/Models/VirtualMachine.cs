@@ -540,9 +540,8 @@ public class VmSpec
     // ========================================
 
     /// <summary>
-    /// Bandwidth tier for network rate limiting.
-    /// Enforced via libvirt QoS on the VM's virtio network interface.
-    /// Default: Unmetered (no artificial cap)
+    /// The network plan: the most the VM gets, and its part of the node's line when that is full
+    /// (<see cref="BandwidthPlans"/>).
     /// </summary>
     public BandwidthTier BandwidthTier { get; set; } = BandwidthTier.Basic;
 

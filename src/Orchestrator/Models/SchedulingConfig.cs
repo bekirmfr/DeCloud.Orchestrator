@@ -214,21 +214,20 @@ public static class SchedulingConfigExtensions
 }
 
 /// <summary>
-/// Bandwidth tier for VM network rate limiting.
-/// Enforced via libvirt QoS on the VM's virtio network interface.
+/// The network plan of a VM. What each one gives: <see cref="BandwidthPlans"/>.
 /// </summary>
 public enum BandwidthTier
 {
-    /// <summary>10 Mbps average, 20 Mbps burst - Light browsing, text</summary>
+    /// <summary>Up to 10 Mbps - Light browsing, text</summary>
     Basic = 0,
 
-    /// <summary>50 Mbps average, 100 Mbps burst - General browsing, streaming</summary>
+    /// <summary>Up to 50 Mbps - General browsing, streaming</summary>
     Standard = 1,
 
-    /// <summary>200 Mbps average, 400 Mbps burst - HD video, downloads</summary>
+    /// <summary>Up to 200 Mbps - HD video, downloads</summary>
     Performance = 2,
 
-    /// <summary>No artificial cap - limited only by host NIC</summary>
+    /// <summary>No limit of its own: as much as the node's line has</summary>
     Unmetered = 3
 }
 

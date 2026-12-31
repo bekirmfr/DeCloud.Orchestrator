@@ -101,6 +101,7 @@ function AdCard({ a }: { a: NodeAdvertisement }) {
                 {cap?.hasNvmeStorage && <span>NVMe</span>}
                 {cap?.networkSpeed && <span>{mbps(cap.networkSpeed.downloadBitsPerSecond)} down, {mbps(cap.networkSpeed.uploadBitsPerSecond)} up</span>}
                 <span>Uptime {pct(a.uptimePercentage)}</span>
+                {a.runningVms != null && <span>{num(a.runningVms)} VMs running now</span>}
                 <span>VMs hosted {num(a.totalVmsHosted)}</span>
             </div>
         </Link>

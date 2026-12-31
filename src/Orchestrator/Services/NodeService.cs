@@ -1665,7 +1665,8 @@ public class NodeService : INodeService
         _agentKeys.For(node),
         movingVmIds,
         _lines.ForNode(vmsHere),
-        vmsHere.Where(v => v.Upgrade is { IsOnNode: true }).ToDictionary(v => v.Id, v => v.Upgrade!.Id));
+        vmsHere.Where(v => v.Upgrade is { IsOnNode: true }).ToDictionary(v => v.Id, v => v.Upgrade!.Id),
+        BandwidthPlans.ForNode(node, vmsHere));
     }
 
     /// <summary>
