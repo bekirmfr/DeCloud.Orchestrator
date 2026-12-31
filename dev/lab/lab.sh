@@ -13,7 +13,7 @@
 #   dev/decloud-dev up        first, the usual stack
 #   dev/lab/lab.sh up <recipe>   then this: isolation, network, lost-node,
 #                             migration, export, snapshots, system-vm-update,
-#                             security, ssh-keys, lines or upgrade;
+#                             security, ssh-keys, lines, upgrade or busy-disk;
 #                             needs /dev/kvm and WireGuard in the kernel
 #   dev/lab/lab.sh logs       nodes, VMs, tunnels
 #   dev/lab/lab.sh down       remove the lab (then dev/decloud-dev down)
@@ -327,7 +327,7 @@ blockstore_vm() {
 
 # --- The recipes. Each starts from a fresh, ready lab (cmd_up) and may leave it
 # broken: a recipe is free to lose a node for good.
-RECIPES=(isolation network lost-node migration export snapshots copy-encryption system-vm-update security ssh-keys lines upgrade)
+RECIPES=(isolation network lost-node migration export snapshots copy-encryption system-vm-update security ssh-keys lines upgrade busy-disk)
 
 # customer_vm <name> <copies> [<node id>]: a VM on that node or node B, running; its id in VM.
 customer_vm() {
@@ -1693,6 +1693,74 @@ recipe_ssh_keys() {
 # With DeCloud.Builds next to this repository, the nodes' block stores run the program from its
 # source instead of the released one, so that a change can be tested before it is released. The
 # nodes find it in their cache under its hash, which the template in the database now names.
+# --- One VM that uses the disk without a break.
+disk_limit() { # disk_limit <node container> <vm id> [--config]: "<bytes per second> <operations per second>", 0 = none
+    docker exec "$1" virsh blkdeviotune "$2" vda ${3:-} \
+        | awk '$1 ~ /^total_bytes_sec:?$/ {b=$NF} $1 ~ /^total_iops_sec:?$/ {i=$NF} END {print b+0, i+0}'
+}
+limit_is() { [ "$(disk_limit "$1" "$2")" = "$3" ]; }
+written() { docker exec "$1" virsh domblkstat "$2" vda | awk '$2 == "wr_bytes" {print $3}'; }
+save_time() { # save_time <node container> <vm id>: ms for a small save that must be on the disk (of 300, one after another)
+    in_vm "$1" "$2" 's=$(date +%s%N); dd if=/dev/zero of=/root/small bs=4k count=300 oflag=dsync 2>/dev/null; echo $(( ($(date +%s%N) - s) / 300000000 ))'
+}
+
+recipe_busy_disk() {
+    say "Busy disk: every customer's VM has a limit, a system VM has none"
+    local relay limit greedy neighbour bytes operations before after rate quiet busy
+    relay="$(relay_vm)"
+    limit="$(disk_limit "$NODE_A" "$relay")"
+    [ "$limit" = "0 0" ] || die "node A's relay VM has a disk limit: $limit"
+    new_tenant
+    customer_vm lab-neighbour 0; neighbour="$VM"
+    customer_vm lab-greedy 1; greedy="$VM"
+    limit="$(disk_limit "$NODE_B" "$greedy")"; read -r bytes operations <<<"$limit"
+    [ "$bytes" -ge 20971520 ] && [ "$operations" -ge 500 ] || die "VM $greedy has no disk limit: $limit"
+    say "Busy disk: node B measured $(docker exec "$NODE_B" cat /var/lib/decloud/vms/disk-speed.json); each VM may use $limit"
+    wait_for 900 "VM $neighbour to finish its first boot" vm_settled "$NODE_B" "$neighbour"
+    wait_for 900 "VM $greedy to finish its first boot" vm_settled "$NODE_B" "$greedy"
+    quiet="$(save_time "$NODE_B" "$neighbour")" || die "saving in VM $neighbour failed"
+
+    # It may keep 80% of its memory unsaved, far more than a VM usually does.
+    say "Busy disk: one VM writes without a break; it stays within its limit, and its neighbour can save"
+    in_vm "$NODE_B" "$greedy" 'cd /proc/sys/vm && echo 80 >dirty_ratio && echo 70 >dirty_background_ratio
+        setsid sh -c "while :; do dd if=/dev/zero of=/root/greedy bs=1M count=3000 conv=notrunc; done" >/dev/null 2>&1 </dev/null &' \
+        || die "VM $greedy doesn't write"
+    sleep 60
+    before="$(written "$NODE_B" "$greedy")"; sleep 30; after="$(written "$NODE_B" "$greedy")"
+    rate=$(( (after - before) / 30 ))
+    [ "$rate" -gt $((bytes / 3)) ] || die "VM $greedy wrote only $rate bytes per second, so this check shows nothing"
+    [ "$rate" -lt $((bytes * 5 / 4)) ] || die "VM $greedy wrote $rate bytes per second; its limit is $bytes"
+    busy="$(save_time "$NODE_B" "$neighbour")" || die "saving in VM $neighbour failed next to a busy VM"
+    say "Busy disk: $rate bytes per second; a save next door took $quiet ms before and $busy ms now"
+    [ "$busy" -le 50 ] || die "a save next to a busy VM takes $busy ms"
+
+    # For a copy the VM must be still for a moment, with everything it has in memory on the disk.
+    # Its node waits 30 seconds for that; with this limit it would need more.
+    say "Busy disk: the busy VM is copied, also with more unsaved data than its limit lets out in time"
+    local slow="6291456 500" unsaved version log
+    docker exec "$NODE_B" virsh blkdeviotune "$greedy" vda --total-bytes-sec 6291456 --total-iops-sec 500 --live --config >/dev/null
+    sleep 30
+    unsaved="$(in_vm "$NODE_B" "$greedy" "awk '\$1 == \"Dirty:\" {print \$2 * 1024}' /proc/meminfo")"
+    [ "$unsaved" -gt $((6291456 * 45)) ] || die "only $unsaved bytes are unsaved in VM $greedy, so this check shows nothing"
+    wait_for 1200 "the first version of the copy" manifest_exists "$greedy"
+    log="$(docker exec "$NODE_B" sh -c 'wc -l </var/log/decloud/agent.log')"
+    version="$(( $(manifest "$greedy" m.Version) + 2 ))"
+    wait_for 3600 "a full copy of version $version or later" confirmed_from "$greedy" "$version"
+    log="$(docker exec "$NODE_B" tail -n "+$((log + 1))" /var/log/decloud/agent.log | grep "$greedy")" || true
+    grep -q 'snapshot taken' <<<"$log" || die "no round of VM $greedy was seen in node B's log"
+    if grep -E 'fsfreeze failed|fsthaw failed|guest agent unresponsive|disk limit back' <<<"$log"; then die "VM $greedy was not still for its copy"; fi
+    wait_for 120 "VM $greedy to have its limit again" limit_is "$NODE_B" "$greedy" "$slow"
+
+    say "Busy disk: a VM that lost its limit has it again once its node evaluates"
+    docker exec "$NODE_B" virsh blkdeviotune "$greedy" vda --total-bytes-sec 0 --total-iops-sec 0 --live --config >/dev/null
+    on_node "$NODE_B" -fsS -X POST -H 'Content-Type: application/json' -d '{}' http://localhost/api/orchestrator/evaluate \
+        | jq -ec .diskSpeed || die "node B did not measure its disk"
+    read -r bytes operations <<<"$(disk_limit "$NODE_B" "$greedy")"
+    [ "$bytes" -ge 20971520 ] && [ "$operations" -ge 500 ] || die "VM $greedy has no disk limit after the evaluation"
+    delete_vm "$greedy"
+    delete_vm "$neighbour"
+}
+
 templates_seeded() { docker logs "$ORCH" 2>&1 | grep -c 'System VM templates seeded' >/dev/null; }
 own_store_program() {
     local source="$ROOT/DeCloud.Builds/system-vms/blockstore/src" hash
