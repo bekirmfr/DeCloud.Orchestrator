@@ -1215,6 +1215,17 @@ place_release() {
     /usr/local/bin/decloud _can-run "$RELEASE"
 }
 
+# Before the running version is stopped: without its database, neither version would be healthy.
+try_database() {
+    log_step "Trying the database ..."
+    if ! DATABASE="$MONGODB_URI" /usr/local/bin/decloud _try-database "$RELEASE"; then
+        log_error "$RELEASE did not get through to the database, so it was not started. The server runs as before."
+        log_info "If the database or the network has a problem, try again later. The address is MONGODB_URI in the settings file."
+        exit 1
+    fi
+    log_success "The database answers"
+}
+
 # What the decloud command puts back if the version isn't healthy with the new settings.
 keep_old_settings() {
     OLD_SETTINGS=$(mktemp -d /run/decloud-settings.XXXXXX)   # in memory, for root alone
@@ -1631,6 +1642,7 @@ main() {
     install_wireguard
     create_directories
     place_release
+    try_database
     configure_wireguard_interface
     install_caddy
     configure_caddy
