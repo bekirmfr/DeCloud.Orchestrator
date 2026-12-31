@@ -13,7 +13,7 @@
 #   dev/decloud-dev up        first, the usual stack
 #   dev/lab/lab.sh up <recipe>   then this: isolation, network, lost-node,
 #                             migration, export, snapshots, system-vm-update,
-#                             security, ssh-keys, lines or upgrade;
+#                             security, ssh-keys, lines, upgrade or busy-disk;
 #                             needs /dev/kvm and WireGuard in the kernel
 #   dev/lab/lab.sh logs       nodes, VMs, tunnels
 #   dev/lab/lab.sh down       remove the lab (then dev/decloud-dev down)
