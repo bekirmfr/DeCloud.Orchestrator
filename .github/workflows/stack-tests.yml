@@ -9,7 +9,7 @@
 # other repos build against today (Shared is consumed as source at HEAD).
 #
 # Started by hand, it can run one recipe (dev/README.md) instead of every
-# scenario. Pull requests always run them all, in two parts at the same time,
+# scenario. Pull requests always run them all, in three parts at the same time,
 # each on a stack of its own.
 #
 # The stack is the same one developers run locally: fresh keys, empty database,
@@ -57,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON((inputs.recipe || 'all') == 'all' && '["copies and moves", "the rest"]' || format('["{0}"]', inputs.recipe)) }}
+        part: ${{ fromJSON((inputs.recipe || 'all') == 'all' && '["copies and moves", "money and snapshots", "the rest"]' || format('["{0}"]', inputs.recipe)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -98,11 +98,12 @@ jobs:
       - name: Scenario tests
         env:
           PART: ${{ matrix.part }}
-        # "The rest" is whatever the first part leaves out, so that no test can be forgotten.
+        # "The rest" is whatever the other parts leave out, so that no test can be forgotten.
         run: |
           case "$PART" in
             'copies and moves') DeCloud.Orchestrator/dev/decloud-dev test --filter 'Recipe=copies|Recipe=migration' ;;
-            'the rest') DeCloud.Orchestrator/dev/decloud-dev test --filter 'Recipe!=copies&Recipe!=migration' ;;
+            'money and snapshots') DeCloud.Orchestrator/dev/decloud-dev test --filter 'Recipe=billing|Recipe=settlement|Recipe=snapshots' ;;
+            'the rest') DeCloud.Orchestrator/dev/decloud-dev test --filter 'Recipe!=copies&Recipe!=migration&Recipe!=billing&Recipe!=settlement&Recipe!=snapshots' ;;
             *) DeCloud.Orchestrator/dev/decloud-dev test "$PART" ;;
           esac
 
