@@ -122,7 +122,7 @@ function CopiesCard({ vm, versions }: { vm: VmDetail; versions?: CopyVersions | 
   const { fullCopyAt, copying } = copies;
   return (
     <Card title="Copies">
-      <Row k="Copies to keep" v={vm.spec.replicationFactor} />
+      <Row k="Copies" v={`${copies.whole} of ${vm.spec.replicationFactor}`} />
       {versions && (
         <>
           <Row k="Newest version" v={`${versions.newest} (${new Date(versions.newestSince).toLocaleString()})`} />
@@ -130,6 +130,11 @@ function CopiesCard({ vm, versions }: { vm: VmDetail; versions?: CopyVersions | 
         </>
       )}
       <Row k="Last found complete" v={fullCopyAt ? new Date(fullCopyAt).toLocaleString() : "not yet"} />
+      {copies.whole > 0 && copies.whole < (vm.spec.replicationFactor ?? 0) && (
+        <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
+          The VM is protected by {copies.whole === 1 ? "this copy" : "these copies"}. More are made as soon as more nodes fit. You pay only for the copies that exist.
+        </p>
+      )}
       {!copying && versions && versions.newest > versions.complete && (
         <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
           Version {versions.newest} is being copied. If that takes long, its progress shows here after about 15 minutes.

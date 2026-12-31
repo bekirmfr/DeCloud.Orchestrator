@@ -1417,10 +1417,6 @@ create_configuration() {
     "OrchestratorPrivateKey": "",
     "RequiredConfirmations": 0,
     "MinSettlementAmount": 0
-  },
-
-  "Pricing": {
-    "DefaultReplicationPerMbPerHour": 0.0000001
   }
 }
 EOF

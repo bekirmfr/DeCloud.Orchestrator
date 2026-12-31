@@ -40,7 +40,7 @@ public sealed class SnapshotCopies(
     private readonly ConcurrentDictionary<string, HashSet<string>> _claims = new(); // node → snapshots
     private readonly HttpClient _http = http.CreateClient("snapshot-lists");
 
-    public decimal RatePerBlockHour => pricing.DefaultReplicationPerMbPerHour;
+    public decimal RatePerBlockHour => pricing.SnapshotPerMbPerHour;
 
     public decimal PerHour(VmSnapshot snapshot) => snapshot.Holders.Values.Sum() * RatePerBlockHour;
 

@@ -53,19 +53,21 @@ public sealed class BillingTests
         await tenant.DeleteVmAsync(vmId);
     }
 
-    [Fact]
-    public async Task Copies_are_billed_as_confirmed_and_pay_the_node_that_holds_them()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)] // there is no place for the other two, so nobody pays for them
+    public async Task Copies_are_billed_as_confirmed_and_pay_the_node_that_holds_them(int wanted)
     {
         // There are two nodes, so one copy: on the node that does not run the VM.
         const int copies = 1;
         // Some 30 s after a replicated VM is ready, its simulated node reports 2001 blocks,
         // of which two are the same, so 2000 are stored (Sim:VmDiskBlocks in dev/compose.yml).
-        // 1 MB each, at Pricing:DefaultReplicationPerMbPerHour in appsettings.json.
+        // 1 MB each, at Pricing__CopyPerMbPerHour in dev/compose.yml.
         const decimal perHour = 2000 * copies * 0.000001m;
 
         var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
         // Big enough that a charge is made on every billing cycle.
-        var vmId = await tenant.CreateVmAsync(cpuCores: 4, memoryGb: 4, replicationFactor: copies);
+        var vmId = await tenant.CreateVmAsync(cpuCores: 4, memoryGb: 4, replicationFactor: wanted);
         var vm = await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
 
         static bool IsReward(JsonElement charge) => charge.GetProperty("kind").GetString() == "StorageReward";
@@ -114,6 +116,34 @@ public sealed class BillingTests
         {
             var earned = charges.Sum(Cost) * 0.85m;
             Assert.InRange(paid, earned - 0.000009m * transactions.Count, earned + 0.001m);
+        }
+    }
+
+    [Fact]
+    public async Task A_price_limit_keeps_a_vm_off_dearer_nodes_and_no_node_may_ask_any_price()
+    {
+        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
+        using var api = tenant.Api();
+        async Task<int> EligibleAsync(string price, double most) => (await Tenant.ReadAsync(await api.PostAsJsonAsync(
+            "/api/vms/scheduling/preview", new { constraints = new[] { new { target = price, @operator = "lte", value = most } } }), "preview"))
+            .GetProperty("data").GetProperty("eligible").GetInt32();
+        try
+        {
+            await SimNodes.SetPricesAsync(_stack, new { cpuPerHour = 1000m, storagePerGbPerHour = 0.0002m });
+            Assert.Equal(0, await EligibleAsync("node.price.storage", 0.0001));
+            Assert.Equal(2, await EligibleAsync("node.price.storage", 0.0002));
+            Assert.Equal(0, await EligibleAsync("node.price.cpu", 0.039));
+            Assert.Equal(2, await EligibleAsync("node.price.cpu", 0.04)); // 10 times the default
+
+            await SimNodes.SetPriceAsync(_stack, SimNodes.Containers[0], new { });
+            var vmId = await tenant.CreateVmAsync(1, 1, 0, new { target = "node.price.cpu", @operator = "lte", value = 0.004 });
+            await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
+            Assert.Equal(SimNodes.Containers[0], await ReplicationTests.HostOfAsync(vmId));
+            await tenant.DeleteVmAsync(vmId);
+        }
+        finally
+        {
+            await SimNodes.SetPricesAsync(_stack, new { }); // the defaults again
         }
     }
 

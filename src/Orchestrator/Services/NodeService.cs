@@ -2192,7 +2192,7 @@ public class NodeService : INodeService
 
             // Node-clock time of the confirmation, for heartbeat ghost detection.
             affectedVm.NodeConfirmedAt = ack.CompletedAt;
-            await _serviceProvider.GetRequiredService<VmRebuilder>().SettleOnNewNodeAsync(affectedVm);
+            var priceNews = await _serviceProvider.GetRequiredService<VmRebuilder>().SettleOnNewNodeAsync(affectedVm);
             await _dataStore.SaveVmAsync(affectedVm);
 
             await lifecycleManager.TransitionAsync(
@@ -2266,7 +2266,7 @@ public class NodeService : INodeService
                     await _serviceProvider.GetRequiredService<NoticeService>().AddAsync(
                         postMigration.OwnerId, $"vm-rebuilt:{reseedId}", VmMessageLevel.Warning,
                         $"The node of your VM {postMigration.Name} is no longer available. The VM was rebuilt from its copy on another node. " +
-                        "Changes made after that copy are gone.", $"/vms/{postMigration.Id}");
+                        $"Changes made after that copy are gone. {priceNews}", $"/vms/{postMigration.Id}");
 
                     _logger.LogInformation(
                         "VM {VmId}: post-migration recovery initiated — " +
@@ -3327,6 +3327,7 @@ public class NodeService : INodeService
             string? failureReason = null;
             for (var i = 0; i < authored.Count; i++)
             {
+                if (ConstraintTargets.Node.IsPrice(authored[i].Target)) continue; // the VM keeps its price
                 var result = _constraintEvaluator.Evaluate(authored[i], node);
                 if (!result.Passed)
                 {

@@ -191,6 +191,10 @@ services:
       Payment__SettlementInterval: "00:00:05"
       Payment__SettlementInitialDelay: "00:00:05"
       Payment__MinSettlementAmount: "0.000001"
+      # Dearer copies and snapshots, so that a test can see them paid
+      # (appsettings.json: 0.0000005 and 0.0000001)
+      Pricing__CopyPerMbPerHour: "0.000001"
+      Pricing__SnapshotPerMbPerHour: "0.000001"
       # Look for new disk copies every few seconds
       # (production defaults: every 5 min, first time after 2 min)
       Lazysync__AuditInterval: "00:00:10"

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net.Http.Json;
 using Xunit;
 
 namespace DeCloud.Scenarios;
@@ -134,6 +135,19 @@ public static class SimNodes
     /// <summary>What the node proves itself with to the orchestrator.</summary>
     public static async Task<string> TokenAsync(string container) =>
         (await DockerAsync("exec", container, "sed", "-n", "s/^API_KEY=//p", "/etc/decloud/credentials"))!.Trim();
+
+    /// <summary>As the node's operator: asks other prices. One that is left out or 0 is the platform's default.</summary>
+    public static async Task SetPriceAsync(Stack stack, string container, object pricing)
+    {
+        using var api = stack.NewClient(await TokenAsync(container));
+        var answer = await api.PatchAsJsonAsync("/api/nodes/me/pricing", pricing);
+        Assert.True(answer.IsSuccessStatusCode, await answer.Content.ReadAsStringAsync());
+    }
+
+    public static async Task SetPricesAsync(Stack stack, object pricing)
+    {
+        foreach (var node in Containers) await SetPriceAsync(stack, node, pricing);
+    }
 
     public static Task<string> OrchestratorLogAsync() => LogAsync(Orchestrator);
 
