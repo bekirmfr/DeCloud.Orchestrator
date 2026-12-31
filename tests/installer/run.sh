@@ -263,8 +263,11 @@ step "Replaces the Cloudflare token, but only for one that may change records"
 before="$(settings_now)"
 refused typing "decloud secrets replace cloudflare" <<< reads; says "does not let this token change DNS records"; unchanged
 refused typing "decloud secrets replace cloudflare" <<< other; says "does not let this token see the domain"; unchanged
-works typing "decloud secrets replace cloudflare" <<< good; says "use the new token"
-env_has "Cloudflare__ApiToken=good"; env_has "CentralIngress__DnsApiToken=good"
+newer="cfut_good$(openssl rand -hex 22)" good="good$(openssl rand -hex 18)"
+refused typing "decloud secrets replace cloudflare" <<< "$newer"; says "the Caddy on this server doesn't"; unchanged
+! grep -q "$newer" <<< "$out" || fail "the new token was shown"
+works typing "decloud secrets replace cloudflare" <<< "$good"; says "use the new token"
+env_has "Cloudflare__ApiToken=$good"; env_has "CentralIngress__DnsApiToken=$good"
 [ "$(on curl -fsS http://localhost:8000/cloudflare/records-left | jq .result)" = 0 ] || fail "the test record was left behind"
 runs v1.2.0
 

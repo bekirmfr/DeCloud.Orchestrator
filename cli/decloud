@@ -516,6 +516,14 @@ cloudflare() {
     curl -sS --max-time 20 -X "$2" -K - ${4:+-H "Content-Type: application/json" --data "$4"} "$CLOUDFLARE_API$3" \
         <<< "header = \"Authorization: Bearer $1\""
 }
+# An older Caddy refuses Cloudflare's newer tokens. It quotes the token when it does, so its
+# answer is not shown.
+caddy_takes() {   # token
+    command -v caddy > /dev/null || return 0
+    jq -R '{apps: {tls: {automation: {policies: [{subjects: ["*.example.com"], issuers: [{module: "acme",
+        challenges: {dns: {provider: {name: "cloudflare", api_token: .}}}}]}]}}}}' <<< "$1" \
+        | caddy validate --config - > /dev/null 2>&1
+}
 replace_cloudflare() {
     local zone domain record reply old
     zone="$(in_use Cloudflare__ZoneId)" old="$(secret_in_use cloudflare)"
@@ -541,6 +549,12 @@ TEXT
     [ -n "$record" ] || die "Cloudflare does not let this token change DNS records (Zone / DNS / Edit). Nothing was changed."
     cloudflare "$answer" DELETE "/zones/$zone/dns_records/$record" > /dev/null \
         || warn "The record _decloud-check.$domain could not be removed. Remove it at Cloudflare."
+    caddy_takes "$answer" || die "Cloudflare accepts the token, but the Caddy on this server doesn't. Nothing was changed.
+  Tokens that start with cfut_ or cfat_ need version 0.2.4 of Caddy's Cloudflare module. You have:
+    $(caddy list-modules --versions 2>/dev/null | grep '^dns.providers.cloudflare' || echo 'no Cloudflare module')
+  To update it: sudo caddy add-package github.com/caddy-dns/cloudflare@v0.2.4
+  Then, when the website may be away for a minute: sudo systemctl restart caddy && sudo decloud restart
+  After that, run this command again."
     good "It works."
 
     use_settings CLOUDFLARE_TOKEN "$answer" || die "The server still uses the old token."
@@ -549,7 +563,8 @@ TEXT
     local give_up=$((SECONDS + 60))
     while [ -n "$old" ] && curl -fsS --max-time 5 http://localhost:2019/config/ 2>/dev/null | grep -F -- "$old" > /dev/null; do
         [ "$SECONDS" -lt "$give_up" ] \
-            || die "The server uses the new token, but Caddy still has the old one. Don't delete the old one yet. See: decloud logs"
+            || die "The server uses the new token, but Caddy still has the old one. Don't delete the old one yet.
+  If Caddy was updated since its last start: sudo systemctl restart caddy && sudo decloud restart"
         sleep 3
     done
     good "The server and Caddy use the new token."
@@ -621,6 +636,7 @@ TEXT
 finish_login() {
     local old away
     [ -n "$(in_use Jwt__OldKeyForNodes)" ] || die "There is nothing to finish."
+    echo "Looking for nodes that still use the old key ..."
     old="$(nodes_with_old_login)"
     [ -z "$old" ] || die "These nodes have not registered again. Without the old key they would look dead, and their VMs would be moved:
 $(sed 's/^/  /' <<< "$old")

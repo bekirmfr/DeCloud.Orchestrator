@@ -1,6 +1,6 @@
 """Serves a folder of test releases the way GitHub does. NEWEST in it names the newest one.
 Under /cloudflare it plays the part of Cloudflare's API that 'decloud secrets' uses, with three
-tokens: "good", "reads" (may not change records) and any other (may do nothing)."""
+tokens: "good...", "cfut_good..." and "reads" (may not change records). Any other may do nothing."""
 import http.server, json, os, sys
 
 root = sys.argv[1]
@@ -11,17 +11,18 @@ class Releases(http.server.SimpleHTTPRequestHandler):
     def cloudflare(self):
         token = self.headers.get("Authorization", "").replace("Bearer ", "", 1)
         path = self.path.replace("/cloudflare", "", 1)
+        good = token.startswith(("good", "cfut_good"))
         result = None
         if self.command == "GET" and path == "/records-left":
             result = len(records)
-        elif self.command == "GET" and path == "/zones/zone1" and token in ("good", "reads"):
+        elif self.command == "GET" and path == "/zones/zone1" and (good or token == "reads"):
             result = {"name": "example.com"}
-        elif self.command == "POST" and path == "/zones/zone1/dns_records" and token == "good":
+        elif self.command == "POST" and path == "/zones/zone1/dns_records" and good:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             assert body["type"] == "TXT" and body["name"].endswith(".example.com")
             records.add("record1")
             result = {"id": "record1"}
-        elif self.command == "DELETE" and path == "/zones/zone1/dns_records/record1" and token == "good":
+        elif self.command == "DELETE" and path == "/zones/zone1/dns_records/record1" and good:
             records.discard("record1")
             result = {"id": "record1"}
         self.send_response(403 if result is None else 200)

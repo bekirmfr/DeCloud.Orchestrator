@@ -542,9 +542,9 @@ validate_private_key() {
         return 1
     fi
     
-    # Check format (0x followed by 64 hex characters)
-    if ! [[ "$key" =~ ^0x[a-fA-F0-9]{64}$ ]]; then
-        log_warn "Private key format may be invalid (expected: 0x + 64 hex chars)"
+    # Check format (64 hex characters; wallet apps leave out the 0x)
+    if ! [[ "$key" =~ ^(0x)?[a-fA-F0-9]{64}$ ]]; then
+        log_warn "Private key format may be invalid (expected: 64 hex chars, with or without 0x)"
         if ! ask "Continue anyway?"; then
             return 1
         fi
@@ -939,14 +939,13 @@ configure_caddy() {
     mkdir -p "$CADDY_DATA_DIR" "$CADDY_LOG_DIR" /etc/caddy "$CADDY_BACKUP_DIR"
     chown caddy:caddy "$CADDY_DATA_DIR" "$CADDY_LOG_DIR" 2>/dev/null || true
     
-    # Configure Cloudflare token in systemd
+    # The Cloudflare token is not here: the Orchestrator hands it to Caddy, and Caddy's own
+    # service writes its whole environment to the journal at every start.
     if [ -n "$CLOUDFLARE_TOKEN" ]; then
-        log_info "Configuring Cloudflare API token for Caddy..."
         mkdir -p /etc/systemd/system/caddy.service.d
         
         cat > /etc/systemd/system/caddy.service.d/cloudflare.conf << EOF
 [Service]
-Environment="CF_API_TOKEN=${CLOUDFLARE_TOKEN}"
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 LimitNOFILE=1048576
 Restart=always
@@ -955,7 +954,6 @@ EOF
         
         chmod 600 /etc/systemd/system/caddy.service.d/cloudflare.conf
         systemctl daemon-reload
-        log_success "Cloudflare token configured in systemd"
     fi
     
     # Create Caddyfile
