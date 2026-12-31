@@ -319,6 +319,11 @@ public class TemplateService : ITemplateService
             if (existing != null)
                 RestoreServerOwnedFields(template, existing);
 
+            // Content that changes in place is a new version, and the script led to the one before.
+            if (existing is { Status: TemplateStatus.Published } && !string.IsNullOrEmpty(template.UpgradeScript) &&
+                template.UpgradeScript == existing.UpgradeScript && !TemplateVersion.Of(existing, 0).HasContentOf(template))
+                (template.UpgradeScript, template.UpgradesFromAnyVersion) = (null, false);
+
             // Validate before updating
             var validation = await ValidateTemplateAsync(template);
             if (!validation.IsValid)
@@ -583,6 +588,7 @@ public class TemplateService : ITemplateService
         revision.RejectionReason = null;
         revision.CreatedAt = DateTime.UtcNow;
         revision.UpdatedAt = DateTime.UtcNow;
+        (revision.UpgradeScript, revision.UpgradesFromAnyVersion) = (null, false); // that one led to the parent
         // Accrued history belongs to the live parent, not the revision.
         revision.AverageRating = 0;
         revision.TotalReviews = 0;
@@ -892,6 +898,16 @@ public class TemplateService : ITemplateService
                 warnings.Add("Cloud-init template should start with '#cloud-config'");
             }
 
+            CheckCommands("Cloud-init", template.CloudInitTemplate);
+        }
+
+        if (template.UpgradeScript?.Length > VmTemplate.LongestUpgradeScript)
+            errors.Add($"The upgrade script is longer than {VmTemplate.LongestUpgradeScript / 1024} KB");
+        if (!string.IsNullOrWhiteSpace(template.UpgradeScript))
+            CheckCommands("The upgrade script", template.UpgradeScript);
+
+        void CheckCommands(string what, string commands)
+        {
             // Check for suspicious commands
             var suspiciousPatterns = new[]
             {
@@ -902,9 +918,9 @@ public class TemplateService : ITemplateService
 
             foreach (var pattern in suspiciousPatterns)
             {
-                if (Regex.IsMatch(template.CloudInitTemplate, pattern, RegexOptions.IgnoreCase))
+                if (Regex.IsMatch(commands, pattern, RegexOptions.IgnoreCase))
                 {
-                    errors.Add($"Cloud-init contains potentially dangerous command matching pattern: {pattern}");
+                    errors.Add($"{what} contains potentially dangerous command matching pattern: {pattern}");
                 }
             }
 
@@ -926,7 +942,7 @@ public class TemplateService : ITemplateService
 
             // Find all curl|bash and wget|sh patterns
             var pipeToShellMatches = Regex.Matches(
-                template.CloudInitTemplate,
+                commands,
                 @"(curl|wget)\s+.*?\|\s*(bash|sh)",
                 RegexOptions.IgnoreCase);
 
@@ -941,11 +957,11 @@ public class TemplateService : ITemplateService
                     // Warn for community templates, block for platform
                     if (template.IsCommunity)
                     {
-                        warnings.Add($"Cloud-init contains download-and-execute from unverified source: {command}");
+                        warnings.Add($"{what} contains download-and-execute from unverified source: {command}");
                     }
                     else
                     {
-                        errors.Add($"Cloud-init contains untrusted download-and-execute command: {command}. " +
+                        errors.Add($"{what} contains untrusted download-and-execute command: {command}. " +
                                   $"Only commands from trusted domains are allowed.");
                     }
                 }
@@ -1302,7 +1318,7 @@ public class TemplateService : ITemplateService
     /// upstream SourceUrl. The VM never sees the upstream URL — it always
     /// fetches from the local cache, which the node agent has pre-verified.
     /// </summary>
-    private static Dictionary<string, string> ResolveArtifactVariables(
+    internal static Dictionary<string, string> ResolveArtifactVariables(
         VmTemplate template,
         string targetArchitecture) // "amd64" or "arm64"
     {

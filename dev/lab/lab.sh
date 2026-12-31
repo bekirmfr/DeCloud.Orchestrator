@@ -13,7 +13,7 @@
 #   dev/decloud-dev up        first, the usual stack
 #   dev/lab/lab.sh up <recipe>   then this: isolation, network, lost-node,
 #                             migration, export, snapshots, system-vm-update,
-#                             security, ssh-keys or lines;
+#                             security, ssh-keys, lines or upgrade;
 #                             needs /dev/kvm and WireGuard in the kernel
 #   dev/lab/lab.sh logs       nodes, VMs, tunnels
 #   dev/lab/lab.sh down       remove the lab (then dev/decloud-dev down)
@@ -327,7 +327,7 @@ blockstore_vm() {
 
 # --- The recipes. Each starts from a fresh, ready lab (cmd_up) and may leave it
 # broken: a recipe is free to lose a node for good.
-RECIPES=(isolation network lost-node migration export snapshots copy-encryption system-vm-update security ssh-keys lines)
+RECIPES=(isolation network lost-node migration export snapshots copy-encryption system-vm-update security ssh-keys lines upgrade)
 
 # customer_vm <name> <copies> [<node id>]: a VM on that node or node B, running; its id in VM.
 customer_vm() {
@@ -1462,6 +1462,117 @@ recipe_lines() {
         [ \"\$(cd /; runuser -u postgres -- psql -d decloud -tAc 'select text from notes')\" = kept ]" \
         || die "something of the lines is left in the database VM, or data is gone"
     [ "${#silent[@]}" = 0 ] || die "everything passed, except for the systems that never got ready: ${silent[*]}"
+}
+
+# --- Upgrades: a VM is brought to a newer version of its template, by scripts that run in it.
+as_admin() { # as_admin <api's arguments>...: the orchestrator's throwaway wallet is also its admin
+    local TENANT_KEY TENANT TENANT_TOKEN
+    TENANT_KEY="$(. "$RUN_DIR/stack.env"; echo "$ORCHESTRATOR_PRIVATE_KEY")"
+    TENANT="$(cast wallet address --private-key "$TENANT_KEY")"
+    sign_in; api "$@"
+}
+publish() { # publish <template id>
+    api PATCH "/api/marketplace/templates/$1/publish" >/dev/null && as_admin POST "/api/marketplace/templates/$1/approve" >/dev/null \
+        || die "template $1 was not published"
+}
+# A page on port 8080 that says which version the VM has.
+page_template() { # page_template: a template's first version; its id in TEMPLATE
+    TEMPLATE="$(api POST /api/marketplace/templates/create "$(jq -n --arg slug "lab-$(openssl rand -hex 4)" '
+        {virtualCpuCores:1, memoryBytes:1073741824, diskBytes:10737418240} as $spec | {name:"Lab page", slug:$slug, version:"1.0.0",
+        description:"Test template", category:"dev-tools", minimumSpec:$spec, recommendedSpec:$spec,
+        exposedPorts:[{port:8080, protocol:"http", description:"Page", readinessCheck:{strategy:1, httpPath:"/version", timeoutSeconds:300}}],
+        roleCloudInit:"#cloud-config
+write_files:
+  - path: /srv/page/version
+    content: one
+  - path: /etc/systemd/system/page.service
+    content: |
+      [Service]
+      ExecStart=/usr/bin/python3 -m http.server 8080 -d /srv/page
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  - systemctl enable --now page
+"}')" | jq -r .template.id)"
+    [ -n "$TEMPLATE" ] && [ "$TEMPLATE" != null ] || die "the template was not created"
+    publish "$TEMPLATE"
+}
+next_version() { # next_version <template id> <version> <script> [<artifact as JSON>]
+    local draft id
+    draft="$(api POST "/api/marketplace/templates/$1/revise")" || die "no new version of template $1"
+    id="$(jq -r .id <<<"$draft")"
+    [ -z "${4:-}" ] || api POST "/api/marketplace/templates/$id/artifacts" "$4" >/dev/null || die "the file was not added to the template"
+    api PUT "/api/marketplace/templates/$id" "$(jq --arg v "$2" --arg s "$3" '.version = $v | .upgradeScript = $s' <<<"$draft")" >/dev/null \
+        || die "version $2 was not saved"
+    publish "$id"
+}
+services_ready() { api GET "/api/vms/$1" | jq -e '.vm.services | length > 1 and all(.status == "Ready")' >/dev/null; }
+upgrade() { # upgrade <vm id> <number of the version>
+    services_ready "$1" || wait_for 300 "the services of VM $1 to be ready" services_ready "$1"
+    api POST "/api/vms/$1/upgrade" "{\"toNumber\":$2}" >/dev/null || die "the upgrade was refused"
+}
+upgrade_ended() { api GET "/api/vms/$1" | jq -e '.vm.upgrade == null and .vm.move == null' >/dev/null; }
+has_version() { # has_version <node container> <vm id> <version> <what its page says>
+    [ "$(api GET "/api/vms/$2" | jq -r .vm.templateVersion)" = "$3" ] || die "VM $2 counts as another version than $3: $(api GET "/api/vms/$2" | jq -c '.vm | {templateVersion, upgradeFailure, last: .messages[-1].text}')"
+    wait_for 300 "the page of VM $2" in_vm "$1" "$2" "curl -fsS -m 5 http://127.0.0.1:8080/version | grep -qx $4"
+}
+script_runs() { in_vm "$1" "$2" 'grep -qs . /root/runs'; } # script_runs <node container> <vm id>
+
+recipe_upgrade() {
+    say "Upgrade: a VM on each node, from two templates"
+    new_tenant
+    local one two first second files boot spec='{"virtualCpuCores":1,"memoryBytes":1073741824,"diskBytes":10737418240,"replicationFactor":0}'
+    page_template; one="$TEMPLATE"; line_vm lab-upgrade "$B_ID" "$spec" "$one"; first="$VM"
+    page_template; two="$TEMPLATE"; line_vm lab-upgrade-broken "$A_ID" "$spec" "$two"; second="$VM"
+    wait_for 1500 "VM $first to run" vm_is "$first" 3
+    wait_for 1500 "VM $second to run" vm_is "$second" 3
+    vm_is_ready "$NODE_B" "$first" "the first VM"; vm_is_ready "$NODE_A" "$second" "the second VM"
+    has_version "$NODE_B" "$first" 1.0.0 one
+
+    # The script brings a file of the template, and is in the middle when the node's program restarts.
+    say "Upgrade: one that works, though the node's program restarts in the middle"
+    next_version "$one" 2.0.0 'echo run >>/root/runs
+sleep 60
+curl -fsS -o /srv/page/version "${ARTIFACT_URL:version}"' '{"name":"version", "type":3, "content":"two\n"}'
+    boot="$(boot_id "$NODE_B" "$first")"
+    upgrade "$first" 2
+    wait_for 1800 "the script to run in VM $first" script_runs "$NODE_B" "$first"
+    [ "$(boot_id "$NODE_B" "$first")" = "$boot" ] || die "VM $first restarted before its script was done"
+    docker exec "$NODE_B" systemctl restart decloud-node-agent
+    wait_for 1200 "the upgrade to end" upgrade_ended "$first"
+    has_version "$NODE_B" "$first" 2.0.0 two
+    [ "$(in_vm "$NODE_B" "$first" 'wc -l </root/runs')" = 1 ] || die "the script ran more than once"
+    booted_again "$NODE_B" "$first" "$boot" || die "VM $first did not restart after the script"
+    api GET "/api/vms/$first/snapshots" | jq -e '.snapshots | length == 1 and .[0].keptUntil != null' >/dev/null || die "the old disk was not kept"
+
+    sign_in; say "Upgrade: one whose script fails, after it deleted a lot"
+    files="$(in_vm "$NODE_B" "$first" "$NOTE_FILES")" || die "noting the files of VM $first failed"
+    next_version "$one" 3.0.0 'find /usr/share /srv/page -type f -delete
+echo late >/root/late
+echo "there is no version three"
+exit 1'
+    # One snapshot at a time: that of the first upgrade may still be on its way to the other node.
+    wait_for 3600 "the first snapshot to be ready" snapshot_ready "$first" "$(api GET "/api/vms/$first/snapshots" | jq -r '.snapshots[0].id')"
+    sign_in; upgrade "$first" 3
+    wait_for 2400 "the upgrade to end" upgrade_ended "$first"
+    wait_for 600 "VM $first to boot with its old disk" vm_answers "$NODE_B" "$first"
+    has_version "$NODE_B" "$first" 2.0.0 two
+    api GET "/api/vms/$first" | jq -e '.vm.upgradeFailure.output | contains("there is no version three")' >/dev/null || die "the owner doesn't see what the script wrote"
+    [ "$(in_vm "$NODE_B" "$first" "$SAME_FILES")" = "$files" ] || die "files of VM $first are not back"
+    if in_vm "$NODE_B" "$first" 'test -e /root/late'; then die "VM $first still has what the failed script wrote"; fi
+
+    sign_in; say "Upgrade: one after which the VM doesn't start any more"
+    files="$(in_vm "$NODE_A" "$second" "$NOTE_FILES")" || die "noting the files of VM $second failed"
+    next_version "$two" 2.0.0 'find /boot -type f -delete
+echo done'
+    upgrade "$second" 2
+    wait_for 3600 "the upgrade to end" upgrade_ended "$second"
+    wait_for 600 "VM $second to boot with its old disk" vm_answers "$NODE_A" "$second"
+    has_version "$NODE_A" "$second" 1.0.0 one
+    api GET "/api/vms/$second" | jq -e '.vm.upgradeFailure.reason == "The VM didn'"'"'t start again after the upgrade."' >/dev/null \
+        || die "another reason was given: $(api GET "/api/vms/$second" | jq -c .vm.upgradeFailure)"
+    [ "$(in_vm "$NODE_A" "$second" "$SAME_FILES")" = "$files" ] || die "files of VM $second are not back"
+    say "$(head -n 1 <<<"$files") files are the same"
 }
 
 # ssh_vm <key|password> <container> <host> <port>: logs in as root, prints what root's id prints or the refusal.

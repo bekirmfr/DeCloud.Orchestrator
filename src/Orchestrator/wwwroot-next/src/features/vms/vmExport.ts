@@ -18,10 +18,10 @@ export interface VmExport {
 }
 
 /** Whether to offer it. The server decides. A container has no disk of its own. */
-export function canExport(vm: Pick<VmDetail, "status" | "complianceHold" | "move" | "spec">): boolean {
+export function canExport(vm: Pick<VmDetail, "status" | "complianceHold" | "move" | "spec" | "upgrade">): boolean {
   const container = vm.spec.deploymentMode === 1 || vm.spec.deploymentMode === "Container";
   const status = normalizeStatus(vm.status);
-  return (status === "Running" || status === "Stopped") && !vm.complianceHold && !vm.move && !container;
+  return (status === "Running" || status === "Stopped") && !vm.complianceHold && !vm.move && !vm.upgrade && !container;
 }
 
 /** The node runs a release that can't export yet. */

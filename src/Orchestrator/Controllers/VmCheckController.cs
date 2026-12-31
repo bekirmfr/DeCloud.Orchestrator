@@ -23,7 +23,7 @@ public class VmCheckController(VmChecks checks, DataStore dataStore, ILogger<VmC
         // One answer for "does not exist" and "not yours".
         if (await dataStore.GetVmAsync(vmId) is not { } vm || vm.OwnerId != User.FindFirstValue(ClaimTypes.NameIdentifier))
             return NotFound(ApiResponse<VmCheckCode>.Fail("NOT_FOUND", "VM not found"));
-        if (vm.Status != VmStatus.Running || vm.Move != null)
+        if (vm.Status != VmStatus.Running || vm.Move != null || vm.Upgrade != null)
             return Conflict(ApiResponse<VmCheckCode>.Fail("NOT_RUNNING", "The VM must be running, and not on its way to another node."));
         return ApiResponse<VmCheckCode>.Ok(new VmCheckCode(checks.NewCode(vm)));
     }

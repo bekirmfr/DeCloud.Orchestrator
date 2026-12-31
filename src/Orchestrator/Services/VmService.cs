@@ -798,7 +798,8 @@ public class VmService : IVmService
                 IsRecovering: v.IsRecovering,
                 Move: v.Move,
                 IsRestarting: v.IsRestarting,
-                MoveForTermsAt: v.MoveForTermsAt
+                MoveForTermsAt: v.MoveForTermsAt,
+                Upgrade: v.Upgrade
             );
         });
 
@@ -1481,17 +1482,7 @@ public class VmService : IVmService
 
             // Per-service readiness definitions for VmReadinessMonitor on the node agent.
             // CheckType travels as a string (matches SystemVmServiceDeclaration's convention).
-            Services = vm.Services.Select(s => new VmServiceDefinition
-            {
-                Name = s.Name,
-                Port = s.Port,
-                Protocol = s.Protocol,
-                CheckType = s.CheckType.ToString(),
-                HttpPath = s.HttpPath,
-                ExecCommand = s.ExecCommand,
-                LivenessCheck = s.LivenessCheck,
-                TimeoutSeconds = s.TimeoutSeconds
-            }).ToList(),
+            Services = DefinitionsOf(vm.Services),
 
             // P2.5 — node-side IVmDeploymentPipeline prefetches these into the
             // local artifact cache before VM creation. Empty list when no template
@@ -1577,7 +1568,7 @@ public class VmService : IVmService
     /// Always includes the implicit "System" (cloud-init) service as the first entry.
     /// Check strategies are inferred from port protocol unless explicitly overridden.
     /// </summary>
-    private static List<VmServiceModel> BuildServiceList(VmTemplate template)
+    internal static List<VmServiceModel> BuildServiceList(VmTemplate template)
     {
         var services = new List<VmServiceModel>
         {
@@ -1633,6 +1624,20 @@ public class VmService : IVmService
 
         return services;
     }
+
+    /// <summary>How the VM's node checks these services.</summary>
+    internal static List<VmServiceDefinition> DefinitionsOf(IEnumerable<VmServiceModel> services) =>
+        services.Select(s => new VmServiceDefinition
+        {
+            Name = s.Name,
+            Port = s.Port,
+            Protocol = s.Protocol,
+            CheckType = s.CheckType.ToString(),
+            HttpPath = s.HttpPath,
+            ExecCommand = s.ExecCommand,
+            LivenessCheck = s.LivenessCheck,
+            TimeoutSeconds = s.TimeoutSeconds
+        }).ToList();
 
     /// <summary>
     /// Default service list for VMs without a template (bare VMs).

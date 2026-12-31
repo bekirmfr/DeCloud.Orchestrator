@@ -19,6 +19,8 @@ services:
       OrchestratorClient__BaseUrl: http://198.51.100.10:5000
       # The simulated nodes' minute is too short for real disks: the usual 10.
       Move__CopyPatience: "00:10:00"
+      # A VM that never starts again is waited for this long (production: 10 minutes)
+      Upgrade__RestartPatience: "00:04:00"
 
 networks:
   # Created by lab.sh (a range reserved for examples, outside 10.20.0.0/16,

@@ -659,6 +659,10 @@ public class DataStore
         await VmsCollection!.Find(Builders<VirtualMachine>.Filter.Gt(vm => vm.Move!.TargetNodeId, ""))
             .Project(vm => vm.Id).ToListAsync();
 
+    public async Task<List<string>> GetUpgradingVmIdsAsync() =>
+        await VmsCollection!.Find(Builders<VirtualMachine>.Filter.Gt(vm => vm.Upgrade!.Id, ""))
+            .Project(vm => vm.Id).ToListAsync();
+
     /// <summary>VMs on nodes that have extra terms, and those that wait to be moved because of such terms.</summary>
     public async Task<List<string>> GetVmIdsWithNodeTermsAsync()
     {
@@ -1039,7 +1043,7 @@ public class DataStore
         // Determine if VM is "hot" (active). So is one that is off because it is being moved or
         // changed: of a VM in memory there is only one object. Read from the database, a heartbeat
         // and VmMover each had their own copy, and the older one undid what the newer one said.
-        var isActive = vm.Move != null && vm.Status != VmStatus.Deleted ||
+        var isActive = (vm.Move != null || vm.Upgrade != null) && vm.Status != VmStatus.Deleted ||
                       vm.Status == VmStatus.Running ||
                       vm.Status == VmStatus.Scheduling ||
                       vm.Status == VmStatus.Provisioning ||
@@ -2184,6 +2188,13 @@ public class DataStore
                 .SortByDescending(v => v.Number)
                 .Project(v => new TemplateVersionSummary(v.Number, v.Template.Version, v.PublishedAt))
                 .ToListAsync()
+            : [];
+
+    /// <summary>What was published after this version, the oldest first.</summary>
+    public async Task<List<TemplateVersion>> GetTemplateVersionsAfterAsync(string templateId, int number) =>
+        _useMongoDB
+            ? await TemplateVersionsCollection!.Find(v => v.TemplateId == templateId && v.Number > number)
+                .SortBy(v => v.Number).ToListAsync()
             : [];
 
     /// <summary>Whether an earlier version with other content already has this one's name.</summary>

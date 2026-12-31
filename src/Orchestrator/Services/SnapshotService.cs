@@ -39,7 +39,9 @@ public sealed class SnapshotService(
             ? map.Values.Distinct().Count() : null;
 
     /// <param name="ownerId">Who asks. The caller has checked that the VM is theirs.</param>
-    public async Task<VmSnapshot> TakeAsync(VirtualMachine vm, string ownerId, string name, int numberOfCopies, CancellationToken ct)
+    /// <param name="deleteAt">When it is deleted by itself. Null: its owner decides.</param>
+    public async Task<VmSnapshot> TakeAsync(
+        VirtualMachine vm, string ownerId, string name, int numberOfCopies, CancellationToken ct, DateTime? deleteAt = null)
     {
         name = name.Trim();
         if (name.Length is 0 or > 60) throw new SnapshotRefusedException("INVALID_NAME", "Give the snapshot a name of up to 60 characters.");
@@ -48,6 +50,7 @@ public sealed class SnapshotService(
         if (vm.Role != VmRole.General || vm.Spec.DeploymentMode == DeploymentMode.Container)
             throw new SnapshotRefusedException("NOT_SUPPORTED", "There are no snapshots of this kind of VM.");
         if (vm.Move != null) throw new SnapshotRefusedException("MOVING", "The VM is being changed or moved. Take the snapshot when that is done.");
+        if (vm.Upgrade != null) throw new SnapshotRefusedException("UPGRADING", "The VM is being upgraded. Take the snapshot when that is done.");
         if (vm.Status is not (VmStatus.Running or VmStatus.Stopped) || await dataStore.GetNodeAsync(vm.NodeId) is not { } node)
             throw new SnapshotRefusedException("INVALID_STATE", "The VM must be running or stopped.");
         if ((await KeepersAsync(vm, node.Id)).Count == 0)
@@ -69,6 +72,7 @@ public sealed class SnapshotService(
             {
                 OwnerId = ownerId, Name = name, VmId = vm.Id, VmName = vm.Name, NodeId = node.Id,
                 Architecture = node.Architecture, DiskBytes = vm.Spec.DiskBytes, Copies = numberOfCopies,
+                DeleteAt = deleteAt,
             };
             // Before the node is asked, or its store could take the blocks for those of something unknown.
             await dataStore.AddSnapshotAsync(snapshot);
@@ -121,6 +125,8 @@ public sealed class SnapshotService(
         if (await dataStore.GetVmAsync(snapshot.VmId) is { } vm)
         {
             if (vm.ComplianceHold) throw new SnapshotRefusedException("VM_HELD", "This VM is administratively held.");
+            if (vm.Upgrade?.SnapshotId == snapshot.Id)
+                throw new SnapshotRefusedException("IN_USE", "The VM is being upgraded and may need this snapshot. Delete it when that is done.");
             if (vm.Move?.SnapshotId == snapshot.Id)
                 throw new SnapshotRefusedException("IN_USE", "The VM is going back to this snapshot. Delete it when that is done.");
         }
@@ -129,7 +135,7 @@ public sealed class SnapshotService(
         await copies.ChargeAsync(snapshot, DateTime.UtcNow, final: true);
         snapshot.State = VmSnapshotState.Deleted;
         await dataStore.SaveSnapshotAsync(snapshot);
-        logger.LogInformation("Snapshot {SnapshotId} of VM {VmId} was deleted by its owner", snapshot.Id, snapshot.VmId);
+        logger.LogInformation("Snapshot {SnapshotId} of VM {VmId} was deleted", snapshot.Id, snapshot.VmId);
     }
 
     // ── While they are taken ─────────────────────────────────────────────────
@@ -142,6 +148,9 @@ public sealed class SnapshotService(
             {
                 foreach (var snapshot in (await dataStore.GetLiveSnapshotsAsync()).Where(s => s.State == VmSnapshotState.Taking))
                     await FollowAsync(snapshot, stoppingToken);
+                foreach (var snapshot in (await dataStore.GetLiveSnapshotsAsync()).Where(s => s.DeleteAt <= DateTime.UtcNow && s.State != VmSnapshotState.Taking))
+                    try { await DeleteAsync(snapshot); }
+                    catch (SnapshotRefusedException) { } // in use: later
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
