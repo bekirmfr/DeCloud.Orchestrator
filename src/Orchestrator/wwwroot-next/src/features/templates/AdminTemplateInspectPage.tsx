@@ -30,7 +30,7 @@ export function AdminTemplateInspectPage() {
 
     function onApprove() {
         if (!t) return;
-        if (window.confirm(`Approve and publish “${t.name}”?`)) approve.mutate(t.id, { onSuccess: () => navigate("/admin/templates") });
+        if (window.confirm(`Approve and publish “${t.name}”?`)) approve.mutate(t, { onSuccess: () => navigate("/admin/templates") });
     }
     function onReject() {
         if (!t) return;

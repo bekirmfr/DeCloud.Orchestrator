@@ -117,6 +117,7 @@ export interface VmTemplate {
   defaultUsername?: string;
   useGeneratedPassword?: boolean;
   visibility?: string | number;
+  updatedAt?: string;
   parentTemplateId?: string | null; // of a new version that is not published yet: the template it is for
   upgradeScript?: string | null;    // brings running VMs of the version before to this one; empty: nothing has to change in them; null: no way
   upgradesFromAnyVersion?: boolean; // that works from every older version: the scripts in between are skipped

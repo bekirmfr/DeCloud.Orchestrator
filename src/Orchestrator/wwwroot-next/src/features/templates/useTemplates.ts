@@ -160,12 +160,13 @@ export function usePendingTemplates(api: Api) {
 export function useApproveTemplate(api: Api) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (templateId: string) =>
-      api<VmTemplate>(`/api/marketplace/templates/${templateId}/approve`, { method: "POST" }),
-    onSuccess: () => {
+    // With the time of what the admin saw: the server refuses if the template changed since.
+    mutationFn: ({ id, updatedAt }: VmTemplate) =>
+      api<VmTemplate>(`/api/marketplace/templates/${id}/approve`, { method: "POST", body: JSON.stringify({ updatedAt }) }),
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ["pending-templates"] });
       qc.invalidateQueries({ queryKey: ["my-templates"] });
-      qc.invalidateQueries({ queryKey: ["template"] }); // the next review compares with this version
+      qc.invalidateQueries({ queryKey: ["template"] }); // after a refusal to see it as it is now, otherwise for the next review
     },
   });
 }

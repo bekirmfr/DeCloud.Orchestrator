@@ -69,8 +69,11 @@ public interface ITemplateService
     /// <summary>Author: withdraw a PendingReview submission → Draft so it can be edited again.</summary>
     Task<VmTemplate> CancelReviewAsync(string templateId, string requesterId);
 
-    /// <summary>Admin: approve a PendingReview community template → Published.</summary>
-    Task<VmTemplate> ApproveTemplateAsync(string templateId, string reviewerId);
+    /// <summary>
+    /// Admin: approve a PendingReview community template → Published. <paramref name="seen"/> is the
+    /// <see cref="VmTemplate.UpdatedAt"/> of what the admin read; anything saved since is refused.
+    /// </summary>
+    Task<VmTemplate> ApproveTemplateAsync(string templateId, string reviewerId, DateTime seen);
 
     /// <summary>Admin: reject a PendingReview community template → Rejected, with a reason.</summary>
     Task<VmTemplate> RejectTemplateAsync(string templateId, string reviewerId, string reason);
