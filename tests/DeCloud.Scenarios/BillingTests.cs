@@ -11,11 +11,15 @@ namespace DeCloud.Scenarios;
 /// </summary>
 [Collection(StackCollection.Name)]
 [Trait("Recipe", "billing")]
-public sealed class BillingTests
+public sealed class BillingTests : IAsyncLifetime
 {
+    private const decimal StoragePrice = 0.001024m; // much more than usual, so that there is something to charge soon
     private static readonly TimeSpan VmTimeout = TimeSpan.FromMinutes(3);
     private readonly Stack _stack;
     public BillingTests(Stack stack) => _stack = stack;
+
+    public Task InitializeAsync() => Task.CompletedTask;
+    public Task DisposeAsync() => SimNodes.SetPricesAsync(_stack, new { }); // the defaults again
 
     [Fact]
     public async Task A_running_vm_is_billed_for_all_of_its_time()
@@ -60,13 +64,15 @@ public sealed class BillingTests
         const int copies = 1;
         // Some 30 s after a replicated VM is ready, its simulated node reports 2001 blocks,
         // of which two are the same, so 2000 are stored (Sim:VmDiskBlocks in dev/compose.yml).
-        // 1 MB each, at Pricing:DefaultReplicationPerMbPerHour in appsettings.json.
-        const decimal perHour = 2000 * copies * 0.000001m;
+        // 1 MB each, at the node's storage price per GB.
+        const decimal perHour = 2000 * copies * StoragePrice / 1024m;
 
         var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
         // Big enough that a charge is made on every billing cycle.
         var vmId = await tenant.CreateVmAsync(cpuCores: 4, memoryGb: 4, replicationFactor: copies);
         var vm = await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
+        // Set only now, so that it is the price of the copies alone: the VM keeps the one it was placed at.
+        await SimNodes.SetPricesAsync(_stack, new { storagePerGbPerHour = StoragePrice });
 
         static bool IsReward(JsonElement charge) => charge.GetProperty("kind").GetString() == "StorageReward";
         static bool IsSettled(JsonElement charge) => charge.GetProperty("settled").GetBoolean();
@@ -74,6 +80,10 @@ public sealed class BillingTests
 
         await _stack.EventuallySettled("a storage reward to be settled", TimeSpan.FromMinutes(3), async () =>
             (await tenant.GetUsageAsync(vmId)).Any(u => IsReward(u) && IsSettled(u)));
+
+        // A node that asks more later doesn't get it for the copies that it keeps already.
+        await SimNodes.SetPricesAsync(_stack, new { storagePerGbPerHour = StoragePrice * 10 });
+        await Task.Delay(TimeSpan.FromSeconds(25)); // copies are checked every 10 s, and charged every 5 s
         await tenant.DeleteVmAsync(vmId);
 
         List<JsonElement> usage = new();
@@ -115,6 +125,30 @@ public sealed class BillingTests
             var earned = charges.Sum(Cost) * 0.85m;
             Assert.InRange(paid, earned - 0.000009m * transactions.Count, earned + 0.001m);
         }
+    }
+
+    [Fact]
+    public async Task A_price_rule_binds_the_vm_and_its_snapshots()
+    {
+        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
+        using var api = tenant.Api();
+        var atMost = new { target = "node.price.storage", @operator = "lte", value = 0.001 };
+        var cheap = SimNodes.Containers[0];
+        async Task<int> EligibleAsync() => (await Tenant.ReadAsync(await api.PostAsJsonAsync(
+            "/api/vms/scheduling/preview", new { constraints = new[] { atMost } }), "preview")).GetProperty("data").GetProperty("eligible").GetInt32();
+
+        await SimNodes.SetPricesAsync(_stack, new { storagePerGbPerHour = 0.002m });
+        Assert.Equal(0, await EligibleAsync());
+        await SimNodes.SetPriceAsync(_stack, cheap, new { });
+        Assert.Equal(1, await EligibleAsync());
+
+        var vmId = await tenant.CreateVmAsync(1, 1, 0, atMost);
+        await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
+        Assert.Equal(cheap, await ReplicationTests.HostOfAsync(vmId));
+        // Only the other node could keep a snapshot, and it asks too much.
+        using (var refused = await api.PostAsJsonAsync($"/api/vms/{vmId}/snapshots", new { name = "too dear", copies = 1 }))
+            Assert.Contains("No other node that fits this VM", await refused.Content.ReadAsStringAsync());
+        await tenant.DeleteVmAsync(vmId);
     }
 
     [Fact]

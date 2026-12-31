@@ -1194,7 +1194,7 @@ public class VmService : IVmService
         // to hardcode its own copy, which is how the two drifted apart.
         var hourlyRate = HourlyRateCalculator.Calculate(
             vm.Spec, selectedNode.Pricing, _pricingConfig, config,
-            vm.CurrentManifestBlockCount ?? 0);
+            CopyPricing.PerHour(vm, _pricingConfig));
         vm.BillingInfo.HourlyRateCrypto = hourlyRate.Total;
         vm.BillingInfo.HourlyRateSplit = hourlyRate.ToCostSplit();
     }

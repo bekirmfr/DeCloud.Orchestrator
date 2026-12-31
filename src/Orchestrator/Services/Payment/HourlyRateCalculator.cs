@@ -27,11 +27,10 @@ namespace Orchestrator.Services.Payment;
 ///       (vCPUs × cpuRate + memGb × memRate + diskGb × storageRate) × tierMultiplier
 ///   - Bandwidth (platform-priced, flat per hour by tier).
 ///   - GPU (operator-priced, per-GB-VRAM × allocated VRAM).
-///   - Replication (platform-priced, block-count × blockSizeMB × replicationFactor × rate).
-///     Zero when <c>ReplicationFactor == 0</c>. When <c>confirmedBlockCount</c> is
-///     null (a quote), assumes 5% of the disk. Billing passes the confirmed count
-///     and keeps this part up to date while the VM runs; the other parts stay as
-///     they were when the VM was scheduled.
+///   - Replication: the storage price of each node that keeps a copy (<see cref="CopyPricing"/>).
+///     Those nodes aren't known yet when a VM is quoted, so a quote takes the platform's
+///     default price and 5% of the disk. Billing keeps this part up to date while the VM
+///     runs; the other parts stay as they were when the VM was scheduled.
 ///
 /// Rate resolution (operator → default → floor) is delegated to
 /// <see cref="PricingResolver"/>: one rule, one place.
@@ -54,10 +53,9 @@ public static class HourlyRateCalculator
     /// to compute the platform-default rate (used by the public estimator).
     ///
     /// <para>
-    /// <paramref name="confirmedBlockCount"/> is how many blocks of the VM's disk
-    /// are confirmed to be stored on other nodes. Leave it null for a quote,
-    /// which then assumes 5% of the disk. Never for a bill: billing charges
-    /// what is stored, so 0 until the first copy is confirmed.
+    /// <paramref name="copiesPerHour"/> is what the VM's confirmed copies cost
+    /// (<see cref="CopyPricing"/>). Leave it null for a quote. Never for a bill: billing
+    /// charges what is stored, so 0 until the first copy is confirmed.
     /// </para>
     /// </summary>
     public static HourlyRateBreakdown Calculate(
@@ -65,7 +63,7 @@ public static class HourlyRateCalculator
         NodePricing? nodePricing,
         PricingConfig cfg,
         SchedulingConfig schedulingConfig,
-        int? confirmedBlockCount = null)
+        decimal? copiesPerHour = null)
     {
         // Resolve effective rates: operator's pricing where set, platform
         // defaults where not, every field clamped to floor. PricingResolver
@@ -122,9 +120,8 @@ public static class HourlyRateCalculator
         // or when GpuVramBytes is unset/zero (estimator with no GPU spec).
         var gpuCost = gpuVramGb * rates.GpuVramPerGbPerHour;
 
-        // Replication (platform-priced, block-based).
-        var replicationCost = ReplicationPerHour(
-            cfg, spec.ReplicationFactor, confirmedBlockCount ?? EstimatedBlockCount(spec));
+        var replicationCost = copiesPerHour
+            ?? EstimatedBlockCount(spec) * spec.ReplicationFactor * CopyPricing.PerBlockHour(null, cfg);
 
         var total = cpuCost + memoryCost + storageCost
                   + bandwidthCost + gpuCost + replicationCost;
@@ -139,18 +136,6 @@ public static class HourlyRateCalculator
             ReplicationCost: replicationCost,
             Total: total,
             Currency: rates.Currency);
-    }
-
-    /// <summary>
-    /// Price per hour of keeping <paramref name="blockCount"/> blocks of a VM's
-    /// disk in <paramref name="replicationFactor"/> copies. Platform-priced: the
-    /// operator has no say in it. A VM's disk is always cut into blocks of
-    /// <see cref="BlockSizeConstants.VmOverlayKb"/>.
-    /// </summary>
-    public static decimal ReplicationPerHour(PricingConfig cfg, int replicationFactor, int blockCount)
-    {
-        var pricePerMb = Math.Max(cfg.DefaultReplicationPerMbPerHour, cfg.FloorReplicationPerMbPerHour);
-        return blockCount * (BlockSizeConstants.VmOverlayKb / 1024m) * replicationFactor * pricePerMb;
     }
 
     /// <summary>For quotes: nobody knows yet how much of the disk will be written, so assume 5%.</summary>

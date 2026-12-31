@@ -40,6 +40,13 @@ describe("constraint names", () => {
     expect(describeRejection("Constraint #1 failed: node.platformOwned eq true", sent)).toBe("earned credits only pay on DeCloud's own nodes");
     expect(describeRejection("Load average too high: 9.5", sent)).toBe("Load average too high: 9.5");
   });
+  it("shows prices by the month and compares them by the hour", () => {
+    const first = valueChoices("node.price.storage", NODES, "")![0]!;
+    expect(first.value).toBeCloseTo(0.04 / 720, 12);
+    expect(describeConstraint({ target: "node.price.storage", operator: "lte", value: first.value }))
+      .toBe("Storage and copy price is at most 0.04 credits/month per GB");
+    expect(describeConstraint({ target: "node.price.cpu", operator: "lte", value: 0.004 })).toBe("CPU price is at most 2.88 credits/month per core");
+  });
   it("reads as a sentence", () => {
     expect(describeConstraint({ target: "node.locality.country", operator: "in", value: ["DE", "FR"] })).toBe("Country is one of Germany, France");
     expect(describeConstraint({ target: "node.gpu.vramBytes", operator: "gte", value: 16 * 1024 ** 3 })).toBe("GPU memory is at least 16 GB");

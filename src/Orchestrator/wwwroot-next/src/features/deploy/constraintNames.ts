@@ -43,8 +43,15 @@ const placeName = (code: string) =>
 /** The server counts where a node is only if its internet address is in the country it declares. */
 const confirmed = (nodes: NodeAdvertisement[]) => nodes.filter((n) => n.countryConfirmed);
 
+/** Prices are shown by the month (30 days) as elsewhere, and compared by the hour. */
+const HOURS_PER_MONTH = 24 * 30;
+const priceLabel = (perMonth: number, per: string) => `${perMonth} credits/month per ${per}`;
+const prices = (perMonth: number[], per: string): Choice[] =>
+  perMonth.map((v) => ({ value: v / HOURS_PER_MONTH, label: priceLabel(v, per) }));
+
 const YES_NO: Choice[] = [{ value: true, label: "yes" }, { value: false, label: "no" }];
 const AT_LEAST = ["gte", "lte"];
+const AT_MOST = ["lte", "gte"];
 const ONE_OF = ["in", "not_in"];
 const INCLUDES = ["contains", "not_contains"];
 
@@ -74,6 +81,11 @@ export const TARGET_NAMES: Record<string, TargetName> = {
   "node.gpu.vramBytes": { group: "GPU", label: "GPU memory", operators: AT_LEAST, choices: amounts([8, 12, 16, 24, 48, 80], " GB", 1024 ** 3) },
   "node.gpu.proxiedAvailable": { group: "GPU", label: "Shared GPU available", operators: ["eq"], choices: YES_NO },
   "node.gpu.passthroughAvailable": { group: "GPU", label: "Whole GPU available", operators: ["eq"], choices: YES_NO },
+  "node.price.storage": { group: "Price", label: "Storage and copy price", operators: AT_MOST,
+    choices: prices([0.04, 0.06, 0.1, 0.2, 0.5], "GB") },
+  "node.price.cpu": { group: "Price", label: "CPU price", operators: AT_MOST, choices: prices([3, 5, 10, 20], "core") },
+  "node.price.memory": { group: "Price", label: "Memory price", operators: AT_MOST, choices: prices([1.5, 3, 5, 10], "GB") },
+  "node.price.gpu": { group: "Price", label: "GPU memory price", operators: AT_MOST, choices: prices([3, 5, 10, 20], "GB") },
   "node.network.speedMbps": { group: "Network", label: "Network speed", operators: AT_LEAST, choices: amounts([10, 50, 100, 250, 500], " Mbps") },
   "node.network.highBandwidth": { group: "Network", label: "Over 1 Gbps network", operators: ["eq"], choices: YES_NO },
   "node.network.hasPublicIp": { group: "Network", label: "Public IP", operators: ["eq"], choices: YES_NO },
@@ -142,6 +154,8 @@ function valueName(target: string, value: unknown): string {
   if (target === "node.gpu.vramBytes") return `${Number(value) / 1024 ** 3} GB`;
   if (target === "node.reputation.uptimePercent") return `${value}%`;
   if (target === "node.network.speedMbps") return `${value} Mbps`;
+  if (target.startsWith("node.price."))
+    return priceLabel(Number((Number(value) * HOURS_PER_MONTH).toPrecision(3)), target === "node.price.cpu" ? "core" : "GB");
   return value === true ? "yes" : value === false ? "no" : String(value ?? "");
 }
 

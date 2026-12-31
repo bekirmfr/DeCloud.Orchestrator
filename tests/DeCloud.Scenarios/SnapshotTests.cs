@@ -13,10 +13,16 @@ namespace DeCloud.Scenarios;
 /// </summary>
 [Collection(StackCollection.Name)]
 [Trait("Recipe", "snapshots")]
-public sealed class SnapshotTests(Stack stack)
+public sealed class SnapshotTests(Stack stack) : IAsyncLifetime
 {
     private const int Blocks = 2000; // Sim__VmDiskBlocks in dev/compose.yml
     private const decimal PerBlockHour = 0.000001m;
+
+    public Task InitializeAsync() => Task.CompletedTask;
+    public Task DisposeAsync() => SimNodes.SetPricesAsync(stack, new { }); // the defaults again
+
+    /// <summary>Much more than usual, so that there is something to charge soon. A VM that runs already keeps its price.</summary>
+    private Task MakeStorageDearAsync() => SimNodes.SetPricesAsync(stack, new { storagePerGbPerHour = PerBlockHour * 1024 });
 
     [Fact]
     public async Task A_snapshot_costs_what_it_adds_and_outlives_its_vm()
@@ -24,6 +30,7 @@ public sealed class SnapshotTests(Stack stack)
         var owner = await Tenant.ReadyWithCreditsAsync(stack, 25m);
         var vmId = await owner.CreateSmallVmAsync(); // without copies, so every block is the snapshot's
         await owner.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.FromMinutes(3));
+        await MakeStorageDearAsync();
         using var api = owner.Api();
         var snapshots = $"/api/vms/{vmId}/snapshots";
 
@@ -112,6 +119,7 @@ public sealed class SnapshotTests(Stack stack)
         await owner.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.FromMinutes(3));
         await Stack.Eventually("the VM's copy", TimeSpan.FromMinutes(3), async () =>
             (await owner.GetVmAsync(vmId)).GetProperty("vm").GetProperty("lazysyncStatus").GetString() == "Protected");
+        await MakeStorageDearAsync();
         using var api = owner.Api();
 
         var id = await TakeAsync(api, vmId, "with copies");
@@ -132,6 +140,7 @@ public sealed class SnapshotTests(Stack stack)
         var vmId = await owner.CreateSmallVmAsync();
         await owner.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.FromMinutes(3));
         await owner.WaitForVmAsync(vmId, VmStatus.Stopped, TimeSpan.FromMinutes(6)); // the credit is used up
+        await MakeStorageDearAsync();
         using var api = owner.Api();
         // What is left, less than the smallest charge, would do for a small one. How big it is shows
         // only once the disk was read.

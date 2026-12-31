@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using DeCloud.Shared.Enums;
 using DeCloud.Shared.Models;
@@ -53,7 +54,7 @@ public sealed class VmRebuilder
             node.HardwareInventory.Gpus.FirstOrDefault()?.MemoryBytes is > 0 and var vram)
             spec.GpuVramBytes = vram;
         return HourlyRateCalculator.Calculate(
-            spec, node.Pricing, _pricing, await _scheduling.GetConfigAsync(), vm.CurrentManifestBlockCount ?? 0);
+            spec, node.Pricing, _pricing, await _scheduling.GetConfigAsync(), CopyPricing.PerHour(vm, _pricing));
     }
 
     /// <summary>
@@ -163,9 +164,11 @@ public sealed class VmRebuilder
     /// The new node has built the VM. Settles, before the VM counts as running again, what
     /// depends on its node: price, rules and custom ports. The caller saves the VM.
     /// </summary>
-    public async Task SettleOnNewNodeAsync(VirtualMachine vm)
+    /// <returns>What to tell its owner about the price, if it is on another node.</returns>
+    public async Task<string?> SettleOnNewNodeAsync(VirtualMachine vm)
     {
-        if (vm.MigrationSourceNodeId == null) return;
+        if (vm.MigrationSourceNodeId == null) return null;
+        string? priceNews = null;
 
         if (vm.Move is { } move)
         {
@@ -175,6 +178,7 @@ public sealed class VmRebuilder
         if (await _dataStore.GetNodeAsync(vm.NodeId) is { } node)
         {
             var rate = await RateAsync(vm, node);
+            priceNews = PriceNews(vm.BillingInfo.HourlyRateCrypto, rate.Total);
             vm.BillingInfo.HourlyRateCrypto = rate.Total;
             vm.BillingInfo.HourlyRateSplit = rate.ToCostSplit();
             if (vm.Spec.GpuMode == GpuMode.Passthrough &&
@@ -183,6 +187,16 @@ public sealed class VmRebuilder
         }
         await _directAccess.LeaveNodeAsync(vm, vm.MigrationSourceNodeId);
         vm.MigrationSourceNodeId = null; // there is no way back any more: the old node may delete its own
+        return priceNews;
+    }
+
+    /// <summary>The hourly rates in words, for a month of 30 days as everywhere on the website.</summary>
+    internal static string PriceNews(decimal before, decimal now)
+    {
+        static string Month(decimal perHour) => (perHour * 24 * 30).ToString("0.00", CultureInfo.InvariantCulture);
+        return Month(before) == Month(now)
+            ? $"Its price stays the same: about {Month(now)} credits a month."
+            : $"Its price is now about {Month(now)} credits a month instead of {Month(before)}, because the new node has other prices.";
     }
 
     /// <summary>

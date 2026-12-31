@@ -98,12 +98,17 @@ public sealed class SnapshotService(
         (await dataStore.GetAllNodesAsync())
             .Where(n => n.Id != hostId && n is { Status: NodeStatus.Online, BlockStoreInfo: not null } && Allows(vm, n)).ToList();
 
+    /// <summary>What a block of 1 MB can cost in one copy, in an hour.</summary>
+    public async Task<decimal> MostPerBlockHourAsync(VirtualMachine vm) =>
+        copies.MostPerBlockHour(await KeepersAsync(vm, vm.NodeId ?? ""));
+
     /// <summary>Why the owner's credit doesn't allow a snapshot of this many blocks, or null if it does.</summary>
     private async Task<string?> CreditRefusalAsync(string ownerId, VirtualMachine vm, string hostId, int blocks, int numberOfCopies)
     {
-        var most = blocks * numberOfCopies * copies.RatePerBlockHour;
         // The stores choose among them by themselves, so it can be any.
-        var elsewhere = (await KeepersAsync(vm, hostId)).All(platformNodes.IsOwn) ? 0m : most;
+        var keepers = await KeepersAsync(vm, hostId);
+        var most = blocks * numberOfCopies * copies.MostPerBlockHour(keepers);
+        var elsewhere = keepers.All(platformNodes.IsOwn) ? 0m : most;
         return await creditLimit.RefusalAsync(ownerId, [], (most, elsewhere));
     }
 

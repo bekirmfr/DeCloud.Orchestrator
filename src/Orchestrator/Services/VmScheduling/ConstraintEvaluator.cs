@@ -1,8 +1,11 @@
 ﻿using DeCloud.Shared.Enums;
+using DeCloud.Shared.Models;
 using MongoDB.Bson;
 using Orchestrator.Interfaces.VmScheduling;
 using Orchestrator.Models;
+using Orchestrator.Models.Payment;
 using Orchestrator.Services.Locality;
+using Orchestrator.Services.Payment;
 using System.Text.Json;
 
 namespace Orchestrator.Services.VmScheduling;
@@ -18,6 +21,7 @@ public class ConstraintEvaluator : IConstraintEvaluator
     public ConstraintEvaluator(
         ILocalityService locality,
         PlatformNodes platformNodes,
+        PricingConfig pricing,
         ILogger<ConstraintEvaluator> logger)
     {
         _locality = locality;
@@ -26,6 +30,15 @@ public class ConstraintEvaluator : IConstraintEvaluator
         _targets[ConstraintTargets.Node.PlatformOwned] = new TargetDescriptor(
             ConstraintTargets.Node.PlatformOwned, ConstraintValueType.Boolean,
             (n, _) => (object?)platformNodes.IsOwn(n));
+        foreach (var (target, price) in new (string, Func<NodePricing, decimal>)[]
+        {
+            (ConstraintTargets.Node.Price.Cpu, p => p.CpuPerHour),
+            (ConstraintTargets.Node.Price.Memory, p => p.MemoryPerGbPerHour),
+            (ConstraintTargets.Node.Price.Storage, p => p.StoragePerGbPerHour),
+            (ConstraintTargets.Node.Price.Gpu, p => p.GpuVramPerGbPerHour),
+        })
+            _targets[target] = new TargetDescriptor(target, ConstraintValueType.Numeric,
+                (n, _) => (object?)(double)price(PricingResolver.Resolve(n.Pricing, pricing)));
         _operators = BuildOperatorRegistry();
 
         _logger.LogInformation(

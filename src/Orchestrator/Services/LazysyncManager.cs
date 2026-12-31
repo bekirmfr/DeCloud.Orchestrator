@@ -4,6 +4,8 @@ using DeCloud.Shared.Json;
 using DeCloud.Shared.Models;
 using Orchestrator.Models;
 using Orchestrator.Persistence;
+using Orchestrator.Models.Payment;
+using Orchestrator.Services.Payment;
 using System.Text.Json;
 
 namespace Orchestrator.Services;
@@ -38,6 +40,7 @@ public class LazysyncManager : BackgroundService
     private readonly IServiceProvider _serviceProvider;
     private readonly CopyConfirmations _confirmations;
     private readonly SnapshotCopies _snapshots;
+    private readonly PricingConfig _pricing;
     private readonly ILogger<LazysyncManager> _logger;
     private readonly HttpClient _httpClient;
     private readonly LazysyncOptions _options;
@@ -48,11 +51,13 @@ public class LazysyncManager : BackgroundService
         IHttpClientFactory httpClientFactory,
         CopyConfirmations confirmations,
         SnapshotCopies snapshots,
+        PricingConfig pricing,
         IOptions<LazysyncOptions> options)
     {
         _options = options.Value;
         _confirmations = confirmations;
         _snapshots = snapshots;
+        _pricing = pricing;
         _serviceProvider = serviceProvider;
         _logger = logger;
         _httpClient = httpClientFactory.CreateClient("lazysync-audit");
@@ -320,7 +325,7 @@ public class LazysyncManager : BackgroundService
     }
 
     /// <summary>All copies of the confirmed version were found, so they are billed.</summary>
-    private static async Task<VirtualMachine?> MarkProtectedAsync(
+    private async Task<VirtualMachine?> MarkProtectedAsync(
         ManifestRecord manifest, int blockCount, Dictionary<string, decimal> shares, DataStore dataStore)
     {
         var vm = await dataStore.GetVmAsync(manifest.VmId);
@@ -331,6 +336,7 @@ public class LazysyncManager : BackgroundService
         {
             vm.CurrentManifestBlockCount = blockCount;
             vm.ReplicaShares = shares;
+            vm.ReplicaPrices = await CopyPricing.SettleAsync(vm.ReplicaPrices, shares.Keys, dataStore.GetNodeAsync, _pricing);
             vm.CurrentManifestBlockSizeKb = manifest.BlockSizeKb;
             vm.LastLazysyncAt = DateTime.UtcNow;
             if (manifest.ConfirmedVersion >= manifest.ReadersSince) vm.CopyReaders = manifest.Readers;

@@ -1,6 +1,8 @@
 using Orchestrator.Interfaces.VmScheduling;
 using Orchestrator.Models;
+using Orchestrator.Models.Payment;
 using Orchestrator.Persistence;
+using Orchestrator.Services.Payment;
 using Orchestrator.Services;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
@@ -296,6 +298,7 @@ public class BlockStoreService : IBlockStoreService
     private readonly DataStore _dataStore;
     private readonly IConstraintEvaluator _constraintEvaluator;
     private readonly PlatformNodes _platformNodes;
+    private readonly PricingConfig _pricing;
     private readonly ILogger<BlockStoreService> _logger;
 
     // Secondary CID index: CID → set of nodeIds claiming to have it.
@@ -311,11 +314,12 @@ public class BlockStoreService : IBlockStoreService
 
     public BlockStoreService(
         DataStore dataStore, IConstraintEvaluator constraintEvaluator,
-        PlatformNodes platformNodes, ILogger<BlockStoreService> logger)
+        PlatformNodes platformNodes, PricingConfig pricing, ILogger<BlockStoreService> logger)
     {
         _dataStore = dataStore;
         _constraintEvaluator = constraintEvaluator;
         _platformNodes = platformNodes;
+        _pricing = pricing;
         _logger = logger;
     }
 
@@ -349,7 +353,7 @@ public class BlockStoreService : IBlockStoreService
             var wallet = string.IsNullOrEmpty(node.WalletAddress) ? node.Id : node.WalletAddress;
             owners.TryAdd(wallet, owners.Count);
             // Everything that a rule which binds copies can ask for.
-            var place = $"{_platformNodes.IsOwn(node)} {JsonSerializer.Serialize(node.Locality)}";
+            var place = $"{_platformNodes.IsOwn(node)} {CopyPricing.PerBlockHour(node, _pricing)} {JsonSerializer.Serialize(node.Locality)}";
             places.TryAdd(place, (places.Count, node));
             stores.Add(new GuestStore(store, owners[wallet], places[place].Number));
         }

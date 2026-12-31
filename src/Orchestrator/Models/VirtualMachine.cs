@@ -259,6 +259,13 @@ public class VirtualMachine
     public Dictionary<string, decimal>? ReplicaShares { get; set; }
 
     /// <summary>
+    /// What each node in <see cref="ReplicaShares"/> is paid per block of 1 MB and hour, as agreed
+    /// when it started to keep a copy (<see cref="Services.Payment.CopyPricing"/>). Null for VMs last
+    /// checked before this was recorded.
+    /// </summary>
+    public Dictionary<string, decimal>? ReplicaPrices { get; set; }
+
+    /// <summary>
     /// Block size in KB for this VM's manifest type.
     /// Set from ManifestRecord.BlockSizeKb on first lazysync cycle. Informational:
     /// the node reports it, so billing uses the fixed 1 MB instead.

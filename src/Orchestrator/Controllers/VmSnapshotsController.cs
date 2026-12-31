@@ -24,15 +24,14 @@ public class VmSnapshotsController(
     public Task<ActionResult<ApiResponse<SnapshotList>>> List(string vmId) => AnswerAsync(async () =>
     {
         var vm = await OwnVmAsync(vmId);
-        var perHour = copies.RatePerBlockHour;
         var fee = await dataStore.GetTemplateOfVmAsync(vm) is { } template
             ? template.FeeDue(new VirtualMachine { OwnerId = vm.OwnerId }) : 0m;
         return new SnapshotList(
             (await dataStore.GetSnapshotsAsync(UserId, vmId)).Select(s => new SnapshotRow(
                 s.Id, s.Name, s.State, s.Error, s.CreatedAt, s.TakenAt, s.Blocks, s.Copies, s.Holders.Count,
-                s.Progress, s.Readers, copies.PerHour(s), s.Blocks * s.Copies * perHour,
+                s.Progress, s.Readers, copies.PerHour(s), copies.MostPerHour(s),
                 s.UnpaidSince?.AddDays(30), s.DeleteAt)).ToList(),
-            perHour, await snapshots.ExpectedBlocksAsync(vm), (int)Math.Min(vm.Spec.DiskBytes / (1024 * 1024), int.MaxValue), fee);
+            await snapshots.MostPerBlockHourAsync(vm), await snapshots.ExpectedBlocksAsync(vm), (int)Math.Min(vm.Spec.DiskBytes / (1024 * 1024), int.MaxValue), fee);
     });
 
     /// <summary>The caller's deleted VMs that still have snapshots: no list of VMs shows them.</summary>
@@ -94,7 +93,7 @@ public class VmSnapshotsController(
     public sealed record TakeSnapshotRequest(string? Name, int Copies);
     public sealed record NewVmFromSnapshotRequest(string? Name);
 
-    /// <param name="PerBlockHour">What one block of 1 MB costs in one copy, in an hour.</param>
+    /// <param name="PerBlockHour">What one block of 1 MB can cost in one copy, in an hour: on the dearest node that may keep it.</param>
     /// <param name="ExpectedBlocks">What a snapshot taken now would have at most; null if that isn't known.</param>
     /// <param name="MostBlocks">What it can have if the disk is full.</param>
     /// <param name="NewVmFee">What the author of the VM's template gets once for a new VM.</param>

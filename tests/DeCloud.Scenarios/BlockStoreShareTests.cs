@@ -99,7 +99,7 @@ public sealed class BlockStoreShareTests
     /// <summary>
     /// Each block store decides by itself which copies it keeps. This list tells it which VMs
     /// have copies, which store speaks for each, who shares an owner, and where a customer's
-    /// location rule allows copies.
+    /// rules on location and price allow copies.
     /// </summary>
     [Fact]
     public async Task Block_stores_learn_where_vms_run_and_where_their_copies_may_be()
@@ -124,8 +124,13 @@ public sealed class BlockStoreShareTests
             new { target = "node.cpu.cores", @operator = "gte", value = 1 }); // says nothing about copies
         var onlyIn = await tenant.CreateVmAsync(1, 1, 1,
             new { target = "node.locality.country", @operator = "in", value = new[] { "DE", "FR", "NL" } });
+        using (var dear = await germanApi.PatchAsJsonAsync("/api/nodes/me/pricing", new { storagePerGbPerHour = 0.002m }))
+            dear.EnsureSuccessStatusCode();
+        var notDear = await tenant.CreateVmAsync(1, 1, 1,
+            new { target = "node.price.storage", @operator = "lte", value = 0.001 },
+            new { target = "node.price.cpu", @operator = "lte", value = 1 }); // says nothing about copies
         var withoutCopies = await tenant.CreateSmallVmAsync();
-        foreach (var vm in new[] { anywhere, restricted, onlyIn, withoutCopies })
+        foreach (var vm in new[] { anywhere, restricted, onlyIn, notDear, withoutCopies })
             await tenant.WaitForVmAsync(vm, VmStatus.Running, TimeSpan.FromMinutes(3));
 
         var proof = Proof(germanStore.AuthToken, german);
@@ -158,6 +163,11 @@ public sealed class BlockStoreShareTests
         Assert.DoesNotContain(Of(frenchStore.PeerId, "place"), places); // allowed there, but not confirmed
         Assert.Contains(Of(host, "place"), places);
 
+        places = Places(notDear);
+        Assert.DoesNotContain(Of(germanStore.PeerId, "place"), places);
+        Assert.Contains(Of(frenchStore.PeerId, "place"), places);
+        Assert.Contains(Of(host, "place"), places);
+
         // Only a VM that was really deleted is named as such.
         var asked = new[] { anywhere, restricted, "no-such-vm" };
         Assert.Empty((await DeletedAsync(german, proof, asked))!);
@@ -172,6 +182,7 @@ public sealed class BlockStoreShareTests
 
         await tenant.DeleteVmAsync(restricted);
         await tenant.DeleteVmAsync(onlyIn);
+        await tenant.DeleteVmAsync(notDear);
         await tenant.DeleteVmAsync(withoutCopies);
         await Tenant.ReadAsync(
             await germanApi.PostAsJsonAsync($"/api/nodes/{german}/deregister", new { reason = "scenario test" }), "deregister");
