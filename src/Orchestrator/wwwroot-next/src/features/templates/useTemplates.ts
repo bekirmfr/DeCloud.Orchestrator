@@ -165,6 +165,7 @@ export function useApproveTemplate(api: Api) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["pending-templates"] });
       qc.invalidateQueries({ queryKey: ["my-templates"] });
+      qc.invalidateQueries({ queryKey: ["template"] }); // the next review compares with this version
     },
   });
 }
