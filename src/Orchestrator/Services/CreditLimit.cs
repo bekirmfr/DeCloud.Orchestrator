@@ -24,7 +24,7 @@ namespace Orchestrator.Services;
 /// runs is not touched by it: billing warns, and stops the VM once the credit is used up.
 /// </summary>
 public sealed class CreditLimit(
-    DataStore dataStore, IBalanceService balance, PlatformNodes platformNodes, ISchedulingConfigService scheduling,
+    DataStore dataStore, IBalanceService balance, SnapshotCopies snapshots, PlatformNodes platformNodes, ISchedulingConfigService scheduling,
     IOptions<PricingConfig> pricing, IOptions<BillingOptions> options)
 {
     private readonly TimeSpan _duration = options.Value.LowCreditWarning;
@@ -57,10 +57,12 @@ public sealed class CreditLimit(
 
     /// <summary>Why the owner's credit doesn't allow all of these at once, or null if it does.</summary>
     /// <param name="starting">New VMs, and running ones that will cost more, with the node each will be on. Without any, all is allowed.</param>
+    /// <param name="newSnapshot">What a snapshot that is to be taken will cost per hour, and the part of it that others than DeCloud may be paid.</param>
     public async Task<string?> RefusalAsync(
-        string ownerId, IReadOnlyList<(VirtualMachine Vm, decimal HourlyRate, string? NodeId)> starting)
+        string ownerId, IReadOnlyList<(VirtualMachine Vm, decimal HourlyRate, string? NodeId)> starting,
+        (decimal All, decimal Elsewhere)? newSnapshot = null)
     {
-        if (starting.Count == 0) return null;
+        if (starting.Count == 0 && newSnapshot == null) return null;
         var ids = starting.Select(s => s.Vm.Id).ToHashSet();
 
         // All that run or are about to. One that is shutting down soon costs nothing.
@@ -68,8 +70,9 @@ public sealed class CreditLimit(
             .Where(v => !ids.Contains(v.Id) && v.Status != VmStatus.Stopping)
             .ToList();
 
-        var perHour = 0m;
-        var elsewherePerHour = 0m;
+        var (perHour, elsewherePerHour) = await snapshots.PerHourAsync(ownerId);
+        perHour += newSnapshot?.All ?? 0m;
+        elsewherePerHour += newSnapshot?.Elsewhere ?? 0m;
         async Task AddAsync(decimal hourlyRate, string? nodeId)
         {
             perHour += hourlyRate;
@@ -90,11 +93,11 @@ public sealed class CreditLimit(
 
         var available = Math.Max(0m, credit.Total);
         if (available >= needed)
-            return $"Earned credits only pay for VMs on DeCloud's own nodes with free templates. You need {Credits(elsewhere, up: true)} "
-                + $"bought credits to run this for {Describe(_duration)}{(others.Count > 0 ? " together with your other VMs" : "")}, "
+            return $"Earned credits only pay for {(newSnapshot == null ? "VMs on DeCloud's own nodes with free templates" : "what is kept on DeCloud's own nodes")}. You need {Credits(elsewhere, up: true)} "
+                + $"bought credits to {(newSnapshot == null ? "run" : "keep")} this for {Describe(_duration)}{(others.Count > 0 ? " together with your other VMs" : "")}, "
                 + $"and have {Credits(Math.Max(0m, credit.Elsewhere), up: false)}.";
 
-        return $"You need {Credits(needed, up: true)} credits to run this for {Describe(_duration)}"
+        return $"You need {Credits(needed, up: true)} credits to {(newSnapshot == null ? "run" : "keep")} this for {Describe(_duration)}"
             + (others.Count > 0 ? " together with your other VMs" : "")
             + (fees > 0m ? $", including {Credits(fees, up: true)} in one-time template fees" : "")
             + $". You have {Credits(available, up: false)}.";

@@ -76,12 +76,14 @@ public static class BlockLists
             .ToList();
 
     /// <summary>The name of a block follows from its content: CIDv1, raw, SHA-256.</summary>
-    public static string NameOf(ReadOnlySpan<byte> block)
+    public static string NameOf(ReadOnlySpan<byte> block) => NameOfDigest(SHA256.HashData(block));
+
+    private const string Base32 = "abcdefghijklmnopqrstuvwxyz234567";
+
+    /// <summary>The name of the block with this SHA-256.</summary>
+    public static string NameOfDigest(ReadOnlySpan<byte> digest)
     {
-        const string alphabet = "abcdefghijklmnopqrstuvwxyz234567";
-        Span<byte> cid = stackalloc byte[36];
-        cid[0] = 0x01; cid[1] = 0x55; cid[2] = 0x12; cid[3] = 0x20;
-        SHA256.HashData(block, cid[4..]);
+        ReadOnlySpan<byte> cid = [0x01, 0x55, 0x12, 0x20, .. digest];
 
         var name = new StringBuilder("b");
         int buffer = 0, bits = 0;
@@ -89,11 +91,29 @@ public static class BlockLists
         {
             buffer = (buffer << 8) | b;
             for (bits += 8; bits >= 5; bits -= 5)
-                name.Append(alphabet[(buffer >> (bits - 5)) & 31]);
+                name.Append(Base32[(buffer >> (bits - 5)) & 31]);
             buffer &= (1 << bits) - 1;
         }
-        if (bits > 0) name.Append(alphabet[(buffer << (5 - bits)) & 31]);
+        if (bits > 0) name.Append(Base32[(buffer << (5 - bits)) & 31]);
         return name.ToString();
+    }
+
+    /// <summary>The SHA-256 in a block's name, or null if it isn't such a name.</summary>
+    public static byte[]? DigestOf(string name)
+    {
+        var cid = new byte[36];
+        int buffer = 0, bits = 0, length = 0;
+        foreach (var letter in name.AsSpan(1))
+        {
+            var value = Base32.IndexOf(letter);
+            if (value < 0) return null;
+            buffer = (buffer << 5) | value;
+            if ((bits += 5) < 8) continue;
+            if (length == cid.Length) return null;
+            cid[length++] = (byte)(buffer >> (bits -= 8));
+            buffer &= (1 << bits) - 1;
+        }
+        return length == cid.Length && cid.AsSpan(0, 4).SequenceEqual<byte>([0x01, 0x55, 0x12, 0x20]) ? cid[4..] : null;
     }
 
     /// <summary>Where the blocks of a disk belong, or null if the lists don't say it properly.</summary>

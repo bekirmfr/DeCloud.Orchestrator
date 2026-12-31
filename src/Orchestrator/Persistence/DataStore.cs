@@ -91,6 +91,8 @@ public class DataStore
 
     private IMongoCollection<Solution>? SolutionsCollection =>
         _database?.GetCollection<Solution>("solutions");
+    private IMongoCollection<VmSnapshot>? SnapshotsCollection =>
+        _database?.GetCollection<VmSnapshot>("vmSnapshots");
 
     public DataStore(
         IMongoDatabase? database,
@@ -248,6 +250,16 @@ public class DataStore
                 new CreateIndexModel<Solution>(
                     Builders<Solution>.IndexKeys.Ascending(s => s.OwnerId),
                     new CreateIndexOptions { Name = "idx_owner" })
+            ]).Wait();
+
+            TryCreateIndexesAsync(SnapshotsCollection!, "vmSnapshots",
+            [
+                new CreateIndexModel<VmSnapshot>(
+                    Builders<VmSnapshot>.IndexKeys.Ascending(s => s.OwnerId),
+                    new CreateIndexOptions { Name = "idx_owner" }),
+                new CreateIndexModel<VmSnapshot>(
+                    Builders<VmSnapshot>.IndexKeys.Ascending(s => s.State),
+                    new CreateIndexOptions { Name = "idx_state" })
             ]).Wait();
 
             // Template indexes
@@ -674,7 +686,8 @@ public class DataStore
 
     /// <summary>
     /// Those of the given VMs that no longer have copies: they were deleted, or never had any
-    /// but for a move that is over. An unknown VM is not among them.
+    /// but for a move that is over. Also the snapshots among them that are not kept any more.
+    /// An unknown one is not among them.
     /// </summary>
     public async Task<List<string>> GetDeletedVmsAsync(IEnumerable<string> vmIds)
     {
@@ -683,12 +696,55 @@ public class DataStore
             return ids.Where(id => ActiveVMs.TryGetValue(id, out var vm) &&
                                    (vm.Status == VmStatus.Deleted || vm.Spec.ReplicationFactor == 0 && vm.Move == null)).ToList();
 
-        return await VmsCollection!
+        var gone = await VmsCollection!
             .Find(vm => ids.Contains(vm.Id) &&
                         (vm.Status == VmStatus.Deleted || vm.Spec.ReplicationFactor == 0 && vm.Move == null))
             .Project(vm => vm.Id)
             .ToListAsync();
+        gone.AddRange(await SnapshotsCollection!
+            .Find(s => ids.Contains(s.Id) && (s.State == VmSnapshotState.Failed || s.State == VmSnapshotState.Deleted))
+            .Project(s => s.Id)
+            .ToListAsync());
+        return gone;
     }
+
+    // Snapshots are always read from the database: nothing needs them often.
+
+    /// <summary>All that are taken or kept now, the oldest first.</summary>
+    public async Task<List<VmSnapshot>> GetLiveSnapshotsAsync(string? ownerId = null)
+    {
+        if (!_useMongoDB) return [];
+        VmSnapshotState[] live = [VmSnapshotState.Taking, VmSnapshotState.Copying, VmSnapshotState.Ready];
+        return await SnapshotsCollection!
+            .Find(s => live.Contains(s.State) && (ownerId == null || s.OwnerId == ownerId))
+            .SortBy(s => s.CreatedAt).ToListAsync();
+    }
+
+    /// <summary>What an owner sees: also those that failed, until they remove them.</summary>
+    public async Task<List<VmSnapshot>> GetSnapshotsAsync(string ownerId, string? vmId = null) =>
+        _useMongoDB
+            ? await SnapshotsCollection!
+                .Find(s => s.OwnerId == ownerId && (vmId == null || s.VmId == vmId) && s.State != VmSnapshotState.Deleted)
+                .SortBy(s => s.CreatedAt).ToListAsync()
+            : [];
+
+    public async Task<VmSnapshot?> GetSnapshotAsync(string id) =>
+        _useMongoDB ? await SnapshotsCollection!.Find(s => s.Id == id).FirstOrDefaultAsync() : null;
+
+    /// <summary>Whether a new VM is being made from it.</summary>
+    public async Task<bool> IsMadeFromSnapshotAsync(string snapshotId) =>
+        _useMongoDB && await VmsCollection!.Find(
+            Builders<VirtualMachine>.Filter.Eq("FromSnapshot.SnapshotId", snapshotId) &
+            Builders<VirtualMachine>.Filter.Eq(vm => vm.Status, VmStatus.Provisioning)).AnyAsync();
+
+    public Task AddSnapshotAsync(VmSnapshot snapshot) => SnapshotsCollection!.InsertOneAsync(snapshot);
+
+    /// <summary>False if its owner deleted it meanwhile: then it stays deleted.</summary>
+    /// <param name="chargedUntil">Only if this is still until when the stored one is charged for.</param>
+    public async Task<bool> SaveSnapshotAsync(VmSnapshot snapshot, DateTime? chargedUntil = null) =>
+        (await SnapshotsCollection!.ReplaceOneAsync(
+            s => s.Id == snapshot.Id && s.State != VmSnapshotState.Deleted && (chargedUntil == null || s.ChargedUntil == chargedUntil),
+            snapshot)).MatchedCount == 1;
 
     /// <summary>
     /// Get all active VMs - returns in-memory collection (fast)

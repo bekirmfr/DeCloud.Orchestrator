@@ -16,6 +16,7 @@ export interface VmMove {
   targetNodeName: string;
   waitForOwner: boolean;
   staysOnNode?: boolean;         // it only gets a new size: Stopping, then Starting
+  snapshotId?: string | null;    // it goes back to this snapshot: Copying (its node builds the disk), Stopping, Starting
   step: VmMoveStep;
   offSince?: string | null;
   blocksThere?: number | null;   // blocks of the disk that the new node has; null = not counted yet
@@ -69,9 +70,14 @@ export const isSwitchingOver = (move?: VmMove | null) =>
 
 /** What a VM's badge says. Its own status only tells what the old or new node does with it. */
 export const vmBadge = (vm: Pick<VmDetail, "status" | "isRecovering" | "move" | "isRestarting">): { label: string; tone: BadgeTone } =>
-  isSwitchingOver(vm.move) ? (vm.move?.staysOnNode ? { label: "Changing size", tone: "transitional" } : vmStatusBadge("Migrating"))
+  isSwitchingOver(vm.move) ? (vm.move?.snapshotId ? { label: "Going back", tone: "transitional" }
+    : vm.move?.staysOnNode ? { label: "Changing size", tone: "transitional" } : vmStatusBadge("Migrating"))
     : vm.isRestarting ? { label: "Restarting", tone: "transitional" }
     : vmStatusBadge(vm.status, vm.isRecovering);
+
+/** What the list says next to its name. */
+export const moveNote = (move: VmMove) =>
+  move.snapshotId ? "going back to a snapshot" : move.staysOnNode ? "changing size" : `migrating to ${move.targetNodeName}`;
 
 /** Whether to offer it. The server decides (VmMover.StartAsync). A container has no disk to copy. */
 export function canMigrate(vm: Pick<VmDetail, "status" | "complianceHold" | "move" | "spec">): boolean {
@@ -90,6 +96,22 @@ function pace(blocksLeft: number, perMinute?: number | null): string {
 
 /** The things an owner sees happen. */
 export function moveStages(move: VmMove): MoveStage[] {
+  if (move.snapshotId) {
+    const { blocksThere: done, blocksTotal: all } = move;
+    const counted = done != null && !!all;
+    const at = ["Copying", "Stopping", "Starting"].indexOf(move.step);
+    const state = (stage: number) => (at < stage ? "next" : at > stage ? "done" : "now");
+    return [
+      {
+        label: "Build the disk of the snapshot", state: state(0),
+        ...(at === 0 && counted && { percent: Math.floor((done / all) * 100) }),
+        detail: at > 0 ? "The disk is ready."
+          : `Your VM stays as it is until then.${counted ? ` ${done.toLocaleString("en")} of ${all.toLocaleString("en")} blocks${done < all ? pace(all - done, move.blocksPerMinute) : ""}` : ""}`,
+      },
+      { label: "Shut down", state: state(1), detail: at === 1 ? "The VM is shutting down." : at > 1 ? "The VM is off." : "Starts by itself when the disk is ready." },
+      { label: "Start with the disk of the snapshot", state: state(2), detail: "If it doesn't start, it gets its last disk back." },
+    ];
+  }
   if (move.staysOnNode) {
     const starting = move.step === "Starting";
     return [

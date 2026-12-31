@@ -37,6 +37,7 @@ public class BillingService : BackgroundService
     private readonly IVmNotificationService _notifications;
     private readonly NoticeService _notices;
     private readonly CreditLedger _credits;
+    private readonly SnapshotCopies _snapshots;
     private readonly PlatformNodes _platformNodes;
     private readonly ILogger<BillingService> _logger;
     private readonly BillingOptions _options;
@@ -53,6 +54,7 @@ public class BillingService : BackgroundService
         IVmNotificationService notifications,
         NoticeService notices,
         CreditLedger credits,
+        SnapshotCopies snapshots,
         PlatformNodes platformNodes,
         IOptions<BillingOptions> options,
         PricingConfig pricing,
@@ -65,6 +67,7 @@ public class BillingService : BackgroundService
         _notifications = notifications;
         _notices = notices;
         _credits = credits;
+        _snapshots = snapshots;
         _platformNodes = platformNodes;
         _options = options.Value;
         _pricing = pricing;
@@ -528,14 +531,15 @@ public class BillingService : BackgroundService
         var charged = (await _dataStore.GetVmsByUserAsync(vm.OwnerId!))
             .Where(v => v.Status == VmStatus.Running && v.BillingInfo?.IsPaused != true)
             .ToList();
-        var perHour = charged.Sum(v => v.BillingInfo?.HourlyRateCrypto ?? 0m);
+        var snapshots = await _snapshots.PerHourAsync(vm.OwnerId!);
+        var perHour = charged.Sum(v => v.BillingInfo?.HourlyRateCrypto ?? 0m) + snapshots.All;
         if (perHour <= 0m) return;
 
         var hours = Math.Min(left.Total / perHour, 100_000m);
         var bought = false;
         if (paysOthers && left.OwnNodesOnly > 0m)
         {
-            var elsewhere = 0m;
+            var elsewhere = snapshots.Elsewhere;
             foreach (var v in charged)
                 if (!await _platformNodes.IsOwnAsync(v.NodeId)) elsewhere += v.BillingInfo?.HourlyRateCrypto ?? 0m;
             bought = elsewhere > 0m && left.Elsewhere / elsewhere < hours;

@@ -2176,6 +2176,7 @@ public class NodeService : INodeService
 
             // A confirmed create means the VM exists on a node again.
             affectedVm.NodeReportedMissingAt = null;
+            affectedVm.FromSnapshot = null; // its disk is its own from now on
 
             // Clear compliance flag after successful migration
             if (affectedVm.NonCompliantSince != null)

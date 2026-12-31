@@ -123,6 +123,7 @@ export interface VmDetail {
   stoppedAt?: string | null;
   billingInfo?: { unpaidStopAt?: string | null; hourlyRateCrypto?: number } | null;
   move?: VmMove | null;                      // set while it is migrated to another node
+  fromSnapshot?: { snapshotId: string; vmId: string } | null; // until a VM made from a snapshot runs
   isRestarting?: boolean;
   lastCheck?: VmCheck | null;                // what its owner's last test from inside found
   messages?: VmLogEntry[] | null;            // its log, oldest first
@@ -236,7 +237,11 @@ export function useVmAction(api: Api) {
 export function useDeleteVm(api: Api) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => api<boolean>(`/api/vms/${id}`, { method: "DELETE" }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["vms"] }),
+    mutationFn: ({ id, snapshots }: { id: string; snapshots?: boolean }) =>
+      api<boolean>(`/api/vms/${id}${snapshots ? "?snapshots=true" : ""}`, { method: "DELETE" }),
+    onSuccess: () => Promise.all([
+      qc.invalidateQueries({ queryKey: ["vms"] }),
+      qc.invalidateQueries({ queryKey: ["deleted-with-snapshots"] }),
+    ]),
   });
 }

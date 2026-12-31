@@ -19,17 +19,20 @@ export const giveLock = (api: Api, signature: string) =>
     body: JSON.stringify({ publicKey: toBase64(copyKeyOwner(signature).publicKey) }),
   });
 
+/** A new VM from a snapshot opens blocks that were locked for the VM that the snapshot is of. */
+interface LockedVm { id: string; fromSnapshot?: { vmId: string } | null }
+
 /** Opens what the VM's new node waits for. Only the opened keys leave the browser. */
-export async function openCopies(api: Api, vmId: string, locks: string[], signMessage: SignMessage): Promise<void> {
+export async function openCopies(api: Api, vm: LockedVm, locks: string[], signMessage: SignMessage): Promise<void> {
   const owner = copyKeyOwner(await signMessage(ENCRYPTION_MESSAGE));
   for (const lock of locks) {
     let key: Uint8Array;
     try {
-      key = owner.open(fromBase64(lock), vmId);
+      key = owner.open(fromBase64(lock), vm.fromSnapshot?.vmId ?? vm.id);
     } catch {
       throw new Error("This wallet can't open the copies. Use the one that the VM belongs to.");
     }
-    await api<boolean>(`/api/vms/${vmId}/copy-key`, { method: "POST", body: JSON.stringify({ key: toBase64(key) }) });
+    await api<boolean>(`/api/vms/${vm.id}/copy-key`, { method: "POST", body: JSON.stringify({ key: toBase64(key) }) });
   }
 }
 
@@ -52,10 +55,10 @@ export function useGiveLock(api: Api, signMessage: SignMessage) {
   });
 }
 
-export function useOpenCopies(api: Api, vmId: string, signMessage: SignMessage) {
+export function useOpenCopies(api: Api, vm: LockedVm, signMessage: SignMessage) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (locks: string[]) => openCopies(api, vmId, locks, signMessage),
-    onSettled: () => qc.invalidateQueries({ queryKey: ["copy-locks", vmId] }),
+    mutationFn: (locks: string[]) => openCopies(api, vm, locks, signMessage),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["copy-locks", vm.id] }),
   });
 }

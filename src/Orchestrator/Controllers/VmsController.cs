@@ -242,8 +242,10 @@ public class VmsController : ControllerBase
     /// <summary>
     /// Delete a VM
     /// </summary>
+    /// <param name="snapshots">Its snapshots too. Otherwise they are kept, and still cost what they do.</param>
     [HttpDelete("{vmId}")]
-    public async Task<ActionResult<ApiResponse<bool>>> Delete(string vmId)
+    public async Task<ActionResult<ApiResponse<bool>>> Delete(
+        string vmId, [FromServices] SnapshotService snapshotService, [FromQuery] bool snapshots = false)
     {
         var userId = GetUserId();
         var vm = await _dataStore.GetVmAsync(vmId);
@@ -272,6 +274,10 @@ public class VmsController : ControllerBase
         {
             return BadRequest(ApiResponse<bool>.Fail("DELETE_FAILED", "Failed to delete VM"));
         }
+
+        if (snapshots && vm.OwnerId == userId)
+            foreach (var snapshot in await _dataStore.GetSnapshotsAsync(userId, vmId))
+                await snapshotService.DeleteAsync(snapshot);
 
         return Ok(ApiResponse<bool>.Ok(true));
     }

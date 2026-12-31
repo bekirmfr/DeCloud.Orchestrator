@@ -42,7 +42,7 @@ public sealed class CopyKeyService(DataStore dataStore, NoticeService notices, I
         if (_own != null)
             try
             {
-                return new CopyKey(CopyKeyLock.Open(locked.Orchestrator, _own, vm.Id), ByOwner: false);
+                return new CopyKey(CopyKeyLock.Open(locked.Orchestrator, _own, LockedFor(vm)), ByOwner: false);
             }
             catch (CryptographicException)
             {
@@ -55,6 +55,9 @@ public sealed class CopyKeyService(DataStore dataStore, NoticeService notices, I
                 $"Your VM {vm.Name} can come back from its copies, but only your wallet can open them.", $"/vms/{vm.Id}");
         return waiting.Key;
     }
+
+    /// <summary>The VM that the blocks were locked for: with a new VM from a snapshot, the one that it was taken of.</summary>
+    public static string LockedFor(VirtualMachine vm) => vm.FromSnapshot?.VmId ?? vm.Id;
 
     /// <summary>What the owner has to open.</summary>
     public IReadOnlyList<LockedCopyKey> WaitingFor(string vmId) =>

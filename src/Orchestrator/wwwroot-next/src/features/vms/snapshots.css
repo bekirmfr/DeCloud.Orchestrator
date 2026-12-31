@@ -1,0 +1,28 @@
+.snapshots-card { border: 1px solid var(--border-subtle); border-radius: var(--radius-card); padding: var(--space-5); background: var(--surface-1); display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3); min-width: 0; }
+.snapshots-card h2 { font-family: var(--font-display); font-size: var(--text-md); font-weight: 600; }
+.snapshots-card p { color: var(--text-secondary); font-size: var(--text-sm); }
+.snapshots-card p strong { color: var(--text-primary); font-weight: var(--fw-medium); }
+.snapshots-card p.snapshots-error { color: var(--danger); }
+.snapshots-card p.snapshots-warning { color: var(--warning); }
+.snapshots-card ul { list-style: none; margin: 0; padding: 0; width: 100%; }
+.snapshots-card li { border-top: 1px solid var(--border-subtle); }
+.snapshots-card summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px var(--space-3); padding: 10px 0; cursor: pointer; font-size: var(--text-sm); }
+.snapshots-card summary > span:first-child { min-width: 0; overflow-wrap: anywhere; font-weight: var(--fw-medium); }
+.snapshots-card summary > span:first-child::before { content: "▸ "; color: var(--text-secondary); }
+.snapshots-card details[open] > summary > span:first-child::before { content: "▾ "; }
+.snapshots-card summary > span:nth-child(2) { color: var(--text-secondary); }
+.snapshots-card summary > span[data-state="Failed"] { color: var(--danger); }
+.snapshots-card details > * + * { margin-bottom: var(--space-3); }
+.snapshots-card dl { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); font-size: var(--text-sm); }
+.snapshots-card dt, .snapshots-card dd { margin: 0; padding: 6px 0; border-top: 1px solid var(--border-subtle); }
+.snapshots-card dt { color: var(--text-secondary); }
+.snapshots-card dd { text-align: right; font-family: var(--font-mono); font-size: 12.5px; padding-left: var(--space-3); overflow-wrap: anywhere; }
+.snapshots-card form { width: 100%; display: grid; gap: var(--space-2); }
+.snapshots-card label { font-size: var(--text-sm); color: var(--text-secondary); }
+.snapshots-card input, .snapshots-card select { width: 100%; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--canvas); color: var(--text-primary); font: inherit; }
+.snapshots-question { padding: var(--space-3); border-radius: var(--radius-sm); background: var(--surface-2); display: grid; gap: var(--space-3); }
+.snapshots-buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.snapshots-delete { color: var(--danger); border-color: var(--danger); }
+.snapshots-progress { flex: 1 0 100%; color: var(--text-secondary); }
+.snapshots-bar { display: block; height: 6px; margin: 4px 0; border-radius: var(--radius-pill); background: var(--surface-2); overflow: hidden; }
+.snapshots-bar span { display: block; height: 100%; background: var(--accent); transition: width var(--dur) var(--ease); }

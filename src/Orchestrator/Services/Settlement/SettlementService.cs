@@ -81,10 +81,11 @@ public class SettlementService : ISettlementService
         string nodeId,
         decimal amount,
         DateTime periodStart,
-        DateTime periodEnd) =>
+        DateTime periodEnd,
+        bool forSnapshot = false) =>
         SaveChargeAsync(new UsageRecord
         {
-            Kind = UsageKind.StorageReward,
+            Kind = forSnapshot ? UsageKind.Snapshot : UsageKind.StorageReward,
             UserId = userId,
             VmId = vmId,
             NodeId = nodeId,
@@ -156,7 +157,7 @@ public class SettlementService : ISettlementService
     /// </summary>
     private async Task<string?> RelayOfAsync(UsageRecord charge)
     {
-        if (charge.Kind is not (UsageKind.Compute or UsageKind.StorageReward) || charge.TotalCost == 0m || _config.RelayShareRatio == 0m)
+        if (charge.Kind is not (UsageKind.Compute or UsageKind.StorageReward or UsageKind.Snapshot) || charge.TotalCost == 0m || _config.RelayShareRatio == 0m)
             return null;
         if ((await _dataStore.GetNodeAsync(charge.NodeId))?.CgnatInfo?.AssignedRelayNodeId is not { Length: > 0 } relayNodeId)
             return null;
@@ -186,7 +187,7 @@ public class SettlementService : ISettlementService
 
         // A charge is owed to the operator of the node on it (which ran the VM, holds
         // its copies or is the relay), or to the wallet named on it (a template's author).
-        static bool IsOwedToNode(UsageRecord c) => c.Kind is UsageKind.Compute or UsageKind.StorageReward or UsageKind.Relay;
+        static bool IsOwedToNode(UsageRecord c) => c.Kind is UsageKind.Compute or UsageKind.StorageReward or UsageKind.Snapshot or UsageKind.Relay;
         var nodeWallets = new Dictionary<string, string?>();
         foreach (var nodeId in owed.Where(IsOwedToNode).Select(c => c.NodeId).Distinct())
             nodeWallets[nodeId] = await PayableWalletAsync((await _dataStore.GetNodeAsync(nodeId))?.WalletAddress, $"node {nodeId}");

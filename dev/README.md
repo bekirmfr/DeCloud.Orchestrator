@@ -101,6 +101,7 @@ run everything; recipes are for working on one area. On GitHub: Actions, *stack-
 | `copies` | confirmed copies, rebuilding a lost VM | 12 min |
 | `migration` | moving a VM, and its web address, to another node: by itself, on its owner's word, cancelled, with the new node lost | 9 min |
 | `export` | the image of a VM reaches only its owner, whole or in parts, and not while the VM is held | 1 min |
+| `snapshots` | what a snapshot costs, going back to it, a new VM from it after the first is deleted, and that nobody else can use it | 2 min |
 | `billing` | running time, copies, low credit, stop at zero, how much credit a new VM needs | 8 min |
 | `solutions` | several VMs together: rules between them, the dry run, credit for all of them, what is wrong with a solution, applying it, VMs of a lost node that have to stay together | 10 min |
 | `settlement` | payouts on the local chain, and the payout contract's own tests | 4 min |
@@ -115,6 +116,7 @@ filter like any `dotnet test`: `dev/decloud-dev test --filter credits`.
 carrier's. It covers only essential security and operations that the simulated stack can't
 prove. On GitHub: Actions, *network-lab*, Run workflow, before a node release. On your own
 machine (needs `/dev/kvm`): `dev/decloud-dev up`, then `dev/lab/lab.sh up <recipe>`, one recipe for each fresh stack.
+To test a block store that isn't released yet, give its branch as `builds_ref` (on your own machine: have DeCloud.Builds next to this repository).
 
 | Recipe | What it proves |
 |---|---|
@@ -125,6 +127,7 @@ machine (needs `/dev/kvm`): `dev/decloud-dev up`, then `dev/lab/lab.sh up <recip
 | `security` | attacks from the internet: no path through a VM's web address (".." in six spellings) leads to the node's commands, its SSH signing, another customer's site or another port; a visitor can't bring a key; the node's API refuses the internet; a node set up the old way stops letting certificates log in to it, and signs nothing; a caller who arrives from 127.0.0.1 (through a forward on the node) is not the node's own machine, the node's tools come through a socket only root opens, and the web dashboard opens for the owner's wallet signature and only to look |
 | `ssh-keys` | a VM with "SSH key only" on every system we offer: from the internet the owner's key opens it and the password doesn't, from its own node the password still does; behind a relay and on a public node, after a restart and after a move |
 | `export` | the image of a running and of a stopped VM, downloaded with a break, starts on plain QEMU with every file the same and a network; the VM keeps running and loses nothing it wrote meanwhile |
+| `snapshots` | a snapshot of a VM that runs and writes; files are deleted, and the VM goes back with every file the same; a second snapshot costs only what changed; new VMs from the first, next to the VM and after it was deleted, have every file the same and are machines of their own |
 | `copy-encryption` | a node can't read the copies it keeps; the orchestrator opens them for a move; when its own key is lost, only the owner's wallet brings the VM back |
 | `system-vm-update` | system VMs change version only while their node is logged out; a store and a relay in a bad version give way to the old one, with every block; a customer's port behind the relay comes back; a customer's VM can't get the keys meanwhile |
 | `lines` | private connections: a VM of each system we offer reaches a database VM, on the same node and through the relay, only on its port and with a login of its own; again after a restart and after the database VM moved; nothing is left once they are removed |

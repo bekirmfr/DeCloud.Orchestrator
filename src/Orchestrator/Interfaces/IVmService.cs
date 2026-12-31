@@ -8,6 +8,11 @@ public interface IVmService
 {
     Task<CreateVmResponse> CreateVmAsync(string userId, CreateVmRequest request, string? targetNodeId = null);
 
+    /// <summary>
+    /// A new VM with the disk, size and rules that the VM of this snapshot had. That VM isn't touched.
+    /// </summary>
+    Task<CreateVmResponse> CreateFromSnapshotAsync(string userId, VmSnapshot snapshot, string name);
+
     // The steps of CreateVmAsync, for several VMs that are started together (SolutionService).
 
     /// <summary>Why this customer may not start anything, or null.</summary>
@@ -28,7 +33,7 @@ public interface IVmService
 
     Task<List<VirtualMachine>> GetVmsByUserAsync(string userId, VmStatus? statusFilter = null);
     Task<PagedResult<VmSummaryDto>> ListVmsAsync(string? userId, ListQueryParams queryParams);
-    Task<bool> PerformVmActionAsync(string vmId, VmAction action, string? userId = null, bool forMove = false, VmSize? size = null);
+    Task<bool> PerformVmActionAsync(string vmId, VmAction action, string? userId = null, bool forMove = false, VmSize? size = null, string? snapshotId = null);
 
     /// <summary>
     /// Admin compliance hold on a single VM. held=true stops it (if running) and sets

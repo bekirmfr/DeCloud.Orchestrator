@@ -37,6 +37,7 @@ public class LazysyncManager : BackgroundService
 
     private readonly IServiceProvider _serviceProvider;
     private readonly CopyConfirmations _confirmations;
+    private readonly SnapshotCopies _snapshots;
     private readonly ILogger<LazysyncManager> _logger;
     private readonly HttpClient _httpClient;
     private readonly LazysyncOptions _options;
@@ -46,10 +47,12 @@ public class LazysyncManager : BackgroundService
         ILogger<LazysyncManager> logger,
         IHttpClientFactory httpClientFactory,
         CopyConfirmations confirmations,
+        SnapshotCopies snapshots,
         IOptions<LazysyncOptions> options)
     {
         _options = options.Value;
         _confirmations = confirmations;
+        _snapshots = snapshots;
         _serviceProvider = serviceProvider;
         _logger = logger;
         _httpClient = httpClientFactory.CreateClient("lazysync-audit");
@@ -83,7 +86,7 @@ public class LazysyncManager : BackgroundService
     }
 
     /// <summary>The block store of a node. Url is null when it can't be asked now.</summary>
-    private sealed record BlockStore(string NodeId, string? PeerId, string? Url);
+    internal sealed record BlockStore(string NodeId, string? PeerId, string? Url);
 
     private async Task RunAuditCycleAsync(CancellationToken ct)
     {
@@ -91,7 +94,8 @@ public class LazysyncManager : BackgroundService
         var dataStore = scope.ServiceProvider.GetRequiredService<DataStore>();
 
         var vmIds = await dataStore.GetReplicatedManifestVmIdsAsync();
-        if (vmIds.Count == 0) return;
+        var hasSnapshots = (await dataStore.GetLiveSnapshotsAsync()).Any(s => s.IsKept);
+        if (vmIds.Count == 0 && !hasSnapshots) return;
 
         _logger.LogInformation("LazysyncManager: auditing {Count} manifest(s)", vmIds.Count);
 
@@ -108,6 +112,8 @@ public class LazysyncManager : BackgroundService
                 _logger.LogError(ex, "VM {VmId}: audit failed", vmId);
             }
         }
+        if (hasSnapshots)
+            await _snapshots.CheckAsync(stores, (store, cids, id) => AskForBlocksAsync(store, cids, id, ct), ct);
     }
 
     /// <summary>

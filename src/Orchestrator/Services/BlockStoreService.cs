@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using DeCloud.Shared.Contracts;
+using DeCloud.Shared.Enums;
 using DeCloud.Shared.Json;
 using DeCloud.Shared.Models;
 
@@ -208,11 +209,15 @@ public class BlockStoreStats
 /// The VMs that have copies. One that is missing here is not necessarily deleted: see
 /// <see cref="IBlockStoreService.GetDeletedVmsAsync"/>.
 /// </param>
+/// <param name="Snapshots">
+/// Apart from the VMs, so that a store of an earlier release doesn't take them for some.
+/// </param>
 /// <param name="StoresConfirm">
 /// The orchestrator rebuilds a VM from the newest version that the stores confirmed. So they
 /// may delete older ones without asking it.
 /// </param>
-public record BlockStoreGuests(List<string> PeerIds, List<GuestStore> Stores, List<GuestVm> Vms, bool StoresConfirm = true);
+public record BlockStoreGuests(List<string> PeerIds, List<GuestStore> Stores, List<GuestVm> Vms,
+    List<GuestSnapshot> Snapshots, bool StoresConfirm = true);
 
 /// <param name="Owner">Stores with the same number belong to the same wallet.</param>
 /// <param name="Place">Stores with the same number are in the same place, see <see cref="GuestVm.Places"/>.</param>
@@ -230,6 +235,15 @@ public record GuestVm(
     string VmId, string Host, int Copies,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<int>? Places,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Next = null);
+
+/// <summary>A snapshot that the stores keep, see <see cref="GuestVm"/>.</summary>
+/// <param name="VmId">Its own id. In the stores it owns blocks as a VM does.</param>
+/// <param name="Of">The VM that it was taken of. It is kept where that VM's copies are, so shared blocks are stored once.</param>
+/// <param name="Host">The block store on the VM's node, or empty: it is the last choice for keeping it.</param>
+/// <param name="Lists">The blocks that say which others it consists of.</param>
+public record GuestSnapshot(
+    string VmId, string Of, string Host, int Copies,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<int>? Places, List<string> Lists);
 
 public interface IBlockStoreService
 {
@@ -349,17 +363,32 @@ public class BlockStoreService : IBlockStoreService
             if (hostId == null || !storeOf.TryGetValue(hostId, out var host)) continue;
             var next = move == null ? null : storeOf.GetValueOrDefault(move.TargetNodeId);
             if (vm.Spec.ReplicationFactor == 0 && next == null) continue;
-            var rules = (vm.Spec.Constraints ?? [])
-                .Where(c => ConstraintTargets.Node.BindsCopies(c.Target))
-                .ToList();
-            vms.Add(new GuestVm(vm.Id, host, vm.Spec.ReplicationFactor, rules.Count == 0
+            vms.Add(new GuestVm(vm.Id, host, vm.Spec.ReplicationFactor, PlacesFor(vm), next));
+        }
+
+        var snapshots = new List<GuestSnapshot>();
+        foreach (var s in await _dataStore.GetLiveSnapshotsAsync())
+        {
+            if (!s.IsKept) continue;
+            // Also a deleted VM still says where its data may be.
+            var vm = await _dataStore.GetVmAsync(s.VmId);
+            // Until another node has all of it, the blocks are on the node that took it.
+            var hostId = s.State == VmSnapshotState.Copying ? s.NodeId : vm is { Status: not VmStatus.Deleted } ? vm.NodeId : null;
+            snapshots.Add(new GuestSnapshot(s.Id, s.VmId, storeOf.GetValueOrDefault(hostId ?? "", ""), s.Copies,
+                vm == null ? null : PlacesFor(vm), s.Lists));
+        }
+        return new BlockStoreGuests(peerIds, stores, vms, snapshots);
+
+        List<int>? PlacesFor(VirtualMachine vm)
+        {
+            var rules = (vm.Spec.Constraints ?? []).Where(c => ConstraintTargets.Node.BindsCopies(c.Target)).ToList();
+            return rules.Count == 0
                 ? null
                 : places.Values
                     .Where(p => rules.All(r => _constraintEvaluator.Evaluate(r, p.Example).Passed))
                     .Select(p => p.Number)
-                    .ToList(), next));
+                    .ToList();
         }
-        return new BlockStoreGuests(peerIds, stores, vms);
     }
 
     public Task<List<string>> GetDeletedVmsAsync(IEnumerable<string> vmIds) => _dataStore.GetDeletedVmsAsync(vmIds);

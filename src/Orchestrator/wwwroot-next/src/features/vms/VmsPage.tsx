@@ -3,7 +3,8 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import { useVms, VMS_PAGE_SIZE, type VmSummary } from "./useVms";
 import { unpaidStopTime, type BadgeTone } from "./vmStatus";
-import { vmBadge } from "./migration";
+import { moveNote, vmBadge } from "./migration";
+import { DeletedVmsWithSnapshots } from "./DeletedVmsWithSnapshots";
 import { useMediaQuery, MOBILE_QUERY } from "../../app/useMediaQuery";
 import type { AppError } from "../../api/errors";
 import { VmSpec } from "./VmSpec";
@@ -51,7 +52,7 @@ function VmName({ vm }: { vm: VmSummary }) {
         <span style={{ marginLeft: 8, fontSize: "var(--text-xs)", color: "var(--warning)" }}>held</span>
       )}
       {vm.move && (
-        <span style={{ marginLeft: 8, fontSize: "var(--text-xs)", color: "var(--warning)" }}>{vm.move.staysOnNode ? "changing size" : `migrating to ${vm.move.targetNodeName}`}</span>
+        <span style={{ marginLeft: 8, fontSize: "var(--text-xs)", color: "var(--warning)" }}>{moveNote(vm.move)}</span>
       )}
       {vm.moveForTermsAt && !vm.move && (
         <span style={{ marginLeft: 8, fontSize: "var(--text-xs)", color: "var(--warning)" }}>its node has new terms</span>
@@ -165,6 +166,7 @@ export function VmsPage() {
           )}
         </>
       )}
+      <DeletedVmsWithSnapshots />
     </section>
   );
 }

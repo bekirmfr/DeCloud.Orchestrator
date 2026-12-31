@@ -35,7 +35,7 @@ export function CopyReadersNote({ readers }: { readers?: CopyReaders | null }) {
 export function OpenCopies({ vm }: { vm: VmDetail }) {
   const { api, signMessage } = useAuth();
   const { data: locks } = useWaitingLocks(api, vm);
-  const open = useOpenCopies(api, vm.id, signMessage);
+  const open = useOpenCopies(api, vm, signMessage);
 
   if (!locks?.length) return null;
   return (

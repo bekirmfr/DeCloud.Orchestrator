@@ -14,7 +14,7 @@ interface CostSplit {
 }
 export interface SpendingRow {
   start: string; vmId: string; vmName?: string | null;
-  total: number; resources: CostSplit; templateFees: number; unspecified: number;
+  total: number; resources: CostSplit; templateFees: number; snapshots: number; unspecified: number;
 }
 export interface EarningsRow {
   start: string; source: "Node" | "Template"; sourceId: string; sourceName?: string | null;
@@ -30,6 +30,7 @@ export const PARTS = [
   { key: "bandwidth", label: "Bandwidth", color: "var(--series-4)" },
   { key: "gpu", label: "GPU", color: "var(--series-5)" },
   { key: "replication", label: "Replication", color: "var(--series-6)" },
+  { key: "snapshots", label: "Snapshots", color: "var(--series-9)" },
   { key: "templateFees", label: "Template fees", color: "var(--series-7)" },
   { key: "relay", label: "Relay", color: "var(--series-8)" },
   { key: "unspecified", label: "Not recorded", color: "var(--series-none)" },
@@ -44,7 +45,7 @@ const shortId = (id: string) => (id.length > 12 ? `${id.slice(0, 8)}…` : id);
 
 export const fromSpending = (r: SpendingRow): StatRow => ({
   start: Date.parse(r.start), id: r.vmId, name: r.vmName || shortId(r.vmId), total: r.total,
-  parts: { ...r.resources, templateFees: r.templateFees, relay: 0, unspecified: r.unspecified },
+  parts: { ...r.resources, snapshots: r.snapshots, templateFees: r.templateFees, relay: 0, unspecified: r.unspecified },
 });
 
 export const fromEarnings = (r: EarningsRow): StatRow => {
@@ -53,7 +54,7 @@ export const fromEarnings = (r: EarningsRow): StatRow => {
     start: Date.parse(r.start), id: `${r.source}:${r.sourceId}`,
     name: r.sourceName || (r.sourceId ? shortId(r.sourceId) : "Unknown template"),
     total: r.total, settled: r.settled,
-    parts: { ...r.resources, templateFees: template ? r.total : 0, relay: r.relay, unspecified: template ? 0 : r.unspecified },
+    parts: { ...r.resources, snapshots: 0, templateFees: template ? r.total : 0, relay: r.relay, unspecified: template ? 0 : r.unspecified },
   };
 };
 
@@ -131,7 +132,7 @@ export interface TransactionRow {
 export interface Transaction { txHash: string; sentAt?: string | null; lastChargeAt: string; total: number; platformFee: number; parts: Parts }
 
 export const fromTransaction = ({ resources, templateFees, relay, unspecified, ...t }: TransactionRow): Transaction =>
-  ({ ...t, parts: { ...resources, templateFees, relay, unspecified } });
+  ({ ...t, parts: { ...resources, snapshots: 0, templateFees, relay, unspecified } });
 
 /** Credits added to the account. No transaction: the balance carried over from the old contract. */
 /** kind 1: carried over, 2: bought, 3: earned, with what for in `text`. */
@@ -143,6 +144,8 @@ export const originOf = (p: Purchase) =>
   isEarned(p) ? `Earned credits${p.text ? `: ${p.text}` : ""}` : "Carried over from the old contract";
 
 // Lists as text: tabs to paste into a sheet or commas for a CSV file. Plain digits, never 1e-7.
+// What a node earns with snapshots counts as replication, here and in the payout contract.
+const EARNED = PARTS.filter((p) => p.key !== "snapshots");
 const digits = (n: number) => n.toFixed(9).replace(/\.?0+$/, "");
 const asText = (lines: string[][], separator: "\t" | ",") => lines.map((line) => line.join(separator)).join("\r\n");
 
@@ -152,9 +155,9 @@ const name = (text: string) => `"${text.replace(/^[=+\-@\t\r]/, "'$&").replace(/
 /** The transactions with every column and digit. */
 export function transactionsText(rows: Transaction[], symbol: string, separator: "\t" | ","): string {
   return asText([
-    ["Sent (UTC)", "Transaction", `Earned (${symbol})`, ...PARTS.map((p) => p.label), "Platform fee (not in earned)"],
+    ["Sent (UTC)", "Transaction", `Earned (${symbol})`, ...EARNED.map((p) => p.label), "Platform fee (not in earned)"],
     ...rows.map((t) => [t.sentAt ?? `after ${t.lastChargeAt}`, t.txHash, digits(t.total),
-      ...PARTS.map((p) => digits(t.parts[p.key])), digits(t.platformFee)]),
+      ...EARNED.map((p) => digits(t.parts[p.key])), digits(t.platformFee)]),
   ], separator);
 }
 
@@ -168,9 +171,9 @@ export function purchasesText(rows: Purchase[], separator: "\t" | ","): string {
 /** The platform's fees with every digit: a line for each source in each period. */
 export function platformText(rows: StatRow[], symbol: string, separator: "\t" | ","): string {
   return asText([
-    ["From (UTC)", "Source", `Fee (${symbol})`, ...PARTS.map((p) => p.label)],
+    ["From (UTC)", "Source", `Fee (${symbol})`, ...EARNED.map((p) => p.label)],
     ...rows.map((r) => [new Date(r.start).toISOString(), name(r.name), digits(r.total),
-      ...PARTS.map((p) => digits(r.parts[p.key]))]),
+      ...EARNED.map((p) => digits(r.parts[p.key]))]),
   ], separator);
 }
 
