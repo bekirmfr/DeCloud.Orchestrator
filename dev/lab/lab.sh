@@ -13,7 +13,7 @@
 #   dev/decloud-dev up        first, the usual stack
 #   dev/lab/lab.sh up <recipe>   then this: isolation, network, lost-node,
 #                             migration, export, snapshots, system-vm-update,
-#                             security, ssh-keys, lines, upgrade or busy-disk;
+#                             security, ssh-keys, lines, upgrade, busy-disk or busy-line;
 #                             needs /dev/kvm and WireGuard in the kernel
 #   dev/lab/lab.sh logs       nodes, VMs, tunnels
 #   dev/lab/lab.sh down       remove the lab (then dev/decloud-dev down)
@@ -38,6 +38,7 @@ NAT=decloud-lab-nat
 NAT_PUBLIC_IP=198.51.100.30
 NAT_CARRIER_IP=100.64.1.2
 NODE_A=decloud-lab-node-a
+SPEED_SERVER=decloud-lab-speed # only for the busy-line recipe
 NODE_B=decloud-lab-node-b
 NODE_C=decloud-lab-node-c
 ORCH=decloud-dev-orchestrator-1
@@ -327,7 +328,7 @@ blockstore_vm() {
 
 # --- The recipes. Each starts from a fresh, ready lab (cmd_up) and may leave it
 # broken: a recipe is free to lose a node for good.
-RECIPES=(isolation network lost-node migration export snapshots copy-encryption system-vm-update security ssh-keys lines upgrade busy-disk)
+RECIPES=(isolation network lost-node migration export snapshots copy-encryption system-vm-update security ssh-keys lines upgrade busy-disk busy-line)
 
 # customer_vm <name> <copies> [<node id>]: a VM on that node or node B, running; its id in VM.
 customer_vm() {
@@ -402,6 +403,86 @@ kill "$churn"; wait "$churn" 2>/dev/null
 iptables -t nat -F LAB_CHURN 2>/dev/null; iptables -t nat -X LAB_CHURN 2>/dev/null
 echo "$cut"
 EOF
+}
+
+# --- One VM that wants the whole network line.
+# A line of 60 Mbps in both directions on node A, and a server in the internet that sends and takes data without end.
+SPEED_URL=http://198.51.100.60:8000
+slow_line() {
+    docker exec "$NODE_A" sh -ec 'dev="$(ip -4 -o addr show | awk "/198\.51\.100\./ {print \$2; exit}")"
+        tc qdisc add dev "$dev" root tbf rate 60mbit burst 256k latency 100ms
+        tc qdisc add dev "$dev" handle ffff: ingress
+        tc filter add dev "$dev" parent ffff: protocol all prio 1 u32 match u32 0 0 police rate 60mbit burst 512k drop'
+}
+start_speed_server() {
+    docker run -d --rm --name "$SPEED_SERVER" --network decloud-lab-internet --ip 198.51.100.60 python:3-alpine python3 -c '
+from http.server import *
+class Speed(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers()
+        while True: self.wfile.write(bytes(65536))
+    def do_POST(self):
+        while self.rfile.read(65536): pass
+    def log_message(self, *_): pass
+ThreadingHTTPServer(("", 8000), Speed).serve_forever()' >/dev/null
+}
+# gets, sends <vm id>: its speed in kbit/s over 12 seconds, on node A
+gets() { in_vm "$NODE_A" "$1" "curl -s -m 12 -o /dev/null -w '%{speed_download}' $SPEED_URL || true" | awk '{print int($1 / 125)}'; }
+sends() { in_vm "$NODE_A" "$1" "head -c 2000000000 /dev/zero | curl -s -m 12 -o /dev/null -H 'Expect:' -H 'Content-Length: 2000000000' -X POST -T - -w '%{speed_upload}' $SPEED_URL || true" | awk '{print int($1 / 125)}'; }
+between() { [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] || die "$1: $2 kbit/s, expected $3 to $4"; say "Busy line: $1: $2 kbit/s"; }
+shaped_cards() { docker exec "$NODE_A" sh -c 'for d in /sys/class/net/virbr0/brif/*; do tc filter show dev "${d##*/}" egress 2>/dev/null; done' | grep -c 'device vms-in' || true; }
+small_is_limited() { docker exec "$NODE_A" tc class show dev vms-in | grep -q 'ceil 10Mbit'; }
+all_cards_shaped() { [ "$(shaped_cards)" = "$(docker exec "$NODE_A" sh -c 'ls /sys/class/net/virbr0/brif | wc -l')" ]; }
+
+recipe_busy_line() {
+    local small middle greedy line part alone beside without
+    say "Busy line: node A gets a line of 60 Mbps, and the orchestrator measures it"
+    slow_line || die "node A's line could not be made slower"
+    start_speed_server || die "no server to test the speed with"
+    on_node "$NODE_A" -fsS -X POST -H 'Content-Type: application/json' -d '{}' http://localhost/api/orchestrator/evaluate >/dev/null || die "node A was not evaluated"
+    new_tenant
+    line="$(api GET "/api/nodes/$A_ID" | jq '.networkSpeed.downloadBitsPerSecond / 1000 | floor')"
+    between "node A's line as measured" "$line" 25000 66000
+
+    line_vm lab-small "$A_ID" '{"virtualCpuCores":1,"memoryBytes":1073741824,"diskBytes":10737418240,"replicationFactor":0,"bandwidthTier":0}'; small="$VM"
+    line_vm lab-middle "$A_ID" '{"virtualCpuCores":1,"memoryBytes":1073741824,"diskBytes":10737418240,"replicationFactor":0,"bandwidthTier":1}'; middle="$VM"
+    line_vm lab-greedy "$A_ID" '{"virtualCpuCores":1,"memoryBytes":1073741824,"diskBytes":10737418240,"replicationFactor":0,"bandwidthTier":3}'; greedy="$VM"
+    for VM in "$small" "$middle" "$greedy"; do
+        wait_for 1500 "VM $VM to run" vm_is "$VM" 3
+        vm_is_ready "$NODE_A" "$VM" "VM $VM"
+        in_vm "$NODE_A" "$VM" 'systemctl mask --now unattended-upgrades apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1; command -v curl' >/dev/null || die "VM $VM has no curl"
+    done
+    # A VM has no limit until its setup is over.
+    wait_for 360 "node A to limit the VM with the smallest plan" small_is_limited
+    all_cards_shaped || die "not every VM's network card goes through the sharing"
+    docker exec "$NODE_A" tc class show dev vms-in
+
+    say "Busy line: a VM never gets more than its plan"
+    between "plan of 10 Mbps, receiving" "$(gets "$small")" 7500 10800
+    between "plan of 10 Mbps, sending" "$(sends "$small")" 7500 11500
+
+    say "Busy line: a VM without a limit takes all it can get, over 16 connections"
+    alone="$(gets "$middle")"
+    in_vm "$NODE_A" "$greedy" "for i in \$(seq 16); do setsid sh -c 'while :; do curl -s -o /dev/null $SPEED_URL; sleep 1; done' >/dev/null 2>&1 </dev/null & done" || die "VM $greedy doesn't start"
+    sleep 10
+    beside="$(gets "$middle")"
+    # 5 of 25 parts, and those of the node's own VMs that need nothing now.
+    part=$((line * 95 / 100 * 5 / 25))
+    # The same without sharing, to see that it is what makes the difference.
+    docker exec "$NODE_A" sh -c 'for d in /sys/class/net/virbr0/brif/*; do tc qdisc del dev "${d##*/}" clsact; done'
+    sleep 5; without="$(gets "$middle")"
+    say "Busy line: the plan of 50 Mbps gets $alone kbit/s alone, $beside next to the greedy VM and $without without sharing; its part is $part"
+    [ "$alone" -gt $((part * 3 / 2)) ] || die "alone it gets hardly more than its part"
+    [ "$beside" -ge $((part * 7 / 10)) ] || die "next to a greedy VM it gets less than its part"
+    [ "$without" -lt $((beside * 7 / 10)) ] || die "without sharing it gets as much, so this check shows nothing"
+
+    say "Busy line: the node's program starts again and shares the line among the running VMs"
+    docker exec "$NODE_A" systemctl restart decloud-node-agent
+    wait_for 300 "node A to share its line again" all_cards_shaped
+    between "plan of 50 Mbps next to the greedy VM" "$(gets "$middle")" $((part * 7 / 10)) 52000
+    between "plan of 10 Mbps next to the greedy VM" "$(gets "$small")" $((part * 14 / 100)) 10800
+    for VM in "$small" "$middle" "$greedy"; do delete_vm "$VM"; done
+    docker rm -f "$SPEED_SERVER" >/dev/null
 }
 
 # Who can reach what they must not. Next to every refusal stands something that
@@ -712,7 +793,7 @@ cmd_logs() {
 }
 
 cmd_down() {
-    docker rm -f "$NODE_A" "$NODE_B" "$NODE_C" "$NAT" >/dev/null 2>&1 || true
+    docker rm -f "$NODE_A" "$NODE_B" "$NODE_C" "$NAT" "$SPEED_SERVER" >/dev/null 2>&1 || true
     if [ -f "$RUN_DIR/stack.env" ]; then
         # The lab orchestrator holds the lab network; dev/decloud-dev up makes a plain one again.
         lab_compose rm -sf orchestrator caddy >/dev/null 2>&1 || true

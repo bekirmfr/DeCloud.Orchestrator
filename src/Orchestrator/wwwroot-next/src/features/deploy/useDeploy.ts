@@ -181,7 +181,7 @@ export const CUSTOMIZE_HINTS = {
   replication: "Copies of the VM's disk kept across nodes. Ephemeral is cheapest but data is lost if its node goes offline; more copies survive failures and cost more (billed per copy).",
   os: "Base operating system image. Templates that need a specific OS pin it; otherwise leave Recommended default and the platform picks a content-verified image.",
   tier: "How CPU is shared: Guaranteed dedicates a core (most consistent, priciest); higher tiers pack more VMs per core for less. Limited to this template's minimum.",
-  bandwidth: "The most the VM may use; higher tiers cost more and Unmetered has no limit. The node's own line, which its VMs share, can be slower.",
+  bandwidth: "The most the VM can get, not a promised speed. All VMs on a node share its line: when it is full, a dearer plan gets a bigger part. Unmetered has no limit of its own.",
   gpu: "For AI and other work that uses an NVIDIA graphics card. Shared: other VMs use the same card, but not your part of its memory.",
   gpuMemory: "The most the VM may use. 0.4 GB of it goes to the sharing itself, so 6 GB leaves 5.6 GB for your programs. An AI chat model of 8 billion parameters needs about 7 GB. If you install Ollama, its installer says that it finds no GPU. It uses the card anyway.",
 } as const;

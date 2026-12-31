@@ -53,6 +53,7 @@ export interface OrchNode {
   allocatedResources?: NodeResources;
   reservedResources?: NodeResources;
   networkSpeed?: NetworkSpeed | null;
+  runningVms?: number;             // customers' VMs that share the line now
   processorSpeed?: ProcessorSpeed | null;
   terms?: NodeTerms | null;        // on top of DeCloud's own; null = none
   vmsWithoutTerms?: number;        // VMs on it whose owners haven't accepted them; owner only
@@ -91,6 +92,7 @@ export interface NodeAdvertisement {
   capabilities?: NodeCapabilities;
   uptimePercentage?: number;
   totalVmsHosted?: number;
+  runningVms?: number;
   successfulVmCompletions?: number;
   registeredAt?: string;
   isOnline?: boolean;

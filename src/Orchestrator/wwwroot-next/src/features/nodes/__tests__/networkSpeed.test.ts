@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mbps, slowerThanPlan } from "../networkSpeed";
+import { mbps, sharedBy, slowerThanPlan } from "../networkSpeed";
 
 const measured = (down: number, up: number) => ({
   downloadBitsPerSecond: down * 1e6, uploadBitsPerSecond: up * 1e6,
@@ -15,6 +15,12 @@ describe("a node's network speed", () => {
   it("gives a warning when one direction is slower than the plan", () => {
     expect(slowerThanPlan(measured(90, 4.2), 1)).toContain("up to 50 Mbps. It was measured at 90 Mbps down and 4.2 Mbps up");
     expect(slowerThanPlan(measured(90, 50), 1)).toBeNull();
+  });
+
+  it("comes with how many VMs share it", () => {
+    expect(sharedBy(0)).toBe("no other VM uses it now");
+    expect(sharedBy(1)).toBe("shared with 1 other VM");
+    expect(sharedBy(6)).toBe("shared with 6 other VMs");
   });
 
   it("says nothing without a measurement or a limit", () => {

@@ -120,7 +120,8 @@ public class NodeMarketplaceService : INodeMarketplaceService
         }
 
         // Convert to advertisements
-        var advertisements = nodes.Select(n => ToAdvertisement(n)).ToList();
+        var running = await _dataStore.CountRunningVmsAsync();
+        var advertisements = nodes.Select(n => ToAdvertisement(n, running)).ToList();
 
         // Sort
         advertisements = criteria.SortBy?.ToLower() switch
@@ -137,7 +138,7 @@ public class NodeMarketplaceService : INodeMarketplaceService
             _ => advertisements.OrderByDescending(a => a.UptimePercentage).ToList() // Default sort by uptime
         };
 
-        return await Task.FromResult(advertisements);
+        return advertisements;
     }
 
     public async Task<List<NodeAdvertisement>> GetFeaturedNodesAsync()
@@ -148,6 +149,7 @@ public class NodeMarketplaceService : INodeMarketplaceService
         // 3. Online
         // 4. Has description (curated)
 
+        var running = await _dataStore.CountRunningVmsAsync();
         var featuredNodes = _dataStore.ActiveNodes.Values
             .Where(n =>
                 n.Status == NodeStatus.Online &&
@@ -159,10 +161,10 @@ public class NodeMarketplaceService : INodeMarketplaceService
             .OrderByDescending(n => n.UptimePercentage)
             .ThenByDescending(n => n.TotalVmsHosted)
             .Take(10)
-            .Select(n => ToAdvertisement(n))
+            .Select(n => ToAdvertisement(n, running))
             .ToList();
 
-        return await Task.FromResult(featuredNodes);
+        return featuredNodes;
     }
 
     public async Task<NodeAdvertisement?> GetNodeAdvertisementAsync(string nodeId)
@@ -171,7 +173,7 @@ public class NodeMarketplaceService : INodeMarketplaceService
         if (node == null)
             return null;
 
-        return ToAdvertisement(node);
+        return ToAdvertisement(node, await _dataStore.CountRunningVmsAsync());
     }
 
     public async Task<bool> UpdateNodeProfileAsync(string nodeId, NodeProfileUpdate update)
@@ -225,7 +227,7 @@ public class NodeMarketplaceService : INodeMarketplaceService
     /// <summary>
     /// Convert Node to NodeAdvertisement (DTO for marketplace)
     /// </summary>
-    private NodeAdvertisement ToAdvertisement(Node node)
+    private NodeAdvertisement ToAdvertisement(Node node, Dictionary<string, int> running)
     {
         return new NodeAdvertisement
         {
@@ -262,6 +264,7 @@ public class NodeMarketplaceService : INodeMarketplaceService
 
             UptimePercentage = node.UptimePercentage,
             TotalVmsHosted = node.TotalVmsHosted,
+            RunningVms = running.GetValueOrDefault(node.Id),
             SuccessfulVmCompletions = node.SuccessfulVmCompletions,
             RegisteredAt = node.RegisteredAt,
             Pricing = PricingResolver.Resolve(node.Pricing, _pricingConfig),

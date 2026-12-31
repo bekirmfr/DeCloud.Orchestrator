@@ -43,6 +43,8 @@ public class NodeAdvertisement
     // Trust signals
     public double UptimePercentage { get; set; }
     public int TotalVmsHosted { get; set; }
+    /// <summary>Customers' VMs that run there now and share the network line.</summary>
+    public int RunningVms { get; set; }
     public int SuccessfulVmCompletions { get; set; }
     public DateTime RegisteredAt { get; set; }
     public NodePricing Pricing { get; set; } = new();

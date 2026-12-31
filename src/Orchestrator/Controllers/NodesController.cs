@@ -410,7 +410,8 @@ public class NodesController : ControllerBase
         }
 
         var nodes = await _dataStore.GetAllNodesAsync(statusFilter);
-        var views = nodes.Select(n => NodeView.From(n, CallerOwnsOrAdmin(n))).ToList();
+        var running = await _dataStore.CountRunningVmsAsync();
+        var views = nodes.Select(n => NodeView.From(n, CallerOwnsOrAdmin(n), running.GetValueOrDefault(n.Id))).ToList();
         if (User.IsInRole("Admin"))
         {
             var low = await _dataStore.CountLowChecksAsync();
@@ -504,7 +505,7 @@ public class NodesController : ControllerBase
 
     private async Task<NodeView> ViewAsync(Node node)
     {
-        var view = NodeView.From(node, CallerOwnsOrAdmin(node));
+        var view = NodeView.From(node, CallerOwnsOrAdmin(node), (await _dataStore.CountRunningVmsAsync()).GetValueOrDefault(node.Id));
         if (CallerOwnsOrAdmin(node)) view.VmsWithoutTerms = await _dataStore.CountVmsWithoutTermsAsync(node);
         return view;
     }

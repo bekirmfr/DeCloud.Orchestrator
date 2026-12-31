@@ -37,6 +37,8 @@ public sealed class NodeView
     public ResourceSnapshot? TotalResources { get; set; }
     public ResourceSnapshot? AllocatedResources { get; set; }
     public NetworkSpeed? NetworkSpeed { get; set; }
+    /// <summary>Customers' VMs that share the line now.</summary>
+    public int RunningVms { get; set; }
     public ProcessorSpeed? ProcessorSpeed { get; set; }
     public NodeTerms? Terms { get; set; }
 
@@ -68,7 +70,7 @@ public sealed class NodeView
     /// Gates the operational tier. Never gates secrets — those are not projected
     /// at all.
     /// </param>
-    public static NodeView From(Node n, bool ownerOrAdmin)
+    public static NodeView From(Node n, bool ownerOrAdmin, int runningVms)
     {
         var v = new NodeView
         {
@@ -84,6 +86,7 @@ public sealed class NodeView
             TotalResources = n.TotalResources,
             AllocatedResources = n.AllocatedResources,
             NetworkSpeed = n.NetworkSpeed,
+            RunningVms = runningVms,
             ProcessorSpeed = n.ProcessorSpeed,
             Terms = n.Terms,
         };

@@ -61,10 +61,15 @@ export function NodeAvailability({ node }: { node: OrchNode }) {
 }
 
 /** Measured by the server, not what the node says of itself. */
-export function MeasuredSpeed({ node: { networkSpeed: s } }: { node: OrchNode }) {
-    return <KV k="Network speed" v={s
-        ? `${mbps(s.downloadBitsPerSecond)} down, ${mbps(s.uploadBitsPerSecond)} up (to DeCloud's server, ${new Date(s.measuredAt).toLocaleDateString()})`
-        : "not measured yet"} />;
+export function MeasuredSpeed({ node: { networkSpeed: s, runningVms } }: { node: OrchNode }) {
+    return (
+        <>
+            <KV k="Network speed" v={s
+                ? `${mbps(s.downloadBitsPerSecond)} down, ${mbps(s.uploadBitsPerSecond)} up (to DeCloud's server, ${new Date(s.measuredAt).toLocaleDateString()})`
+                : "not measured yet"} />
+            {runningVms != null && <KV k="VMs sharing the line" v={`${runningVms} running now`} />}
+        </>
+    );
 }
 
 /** The claim next to what the server measured, and where the other numbers come from. */

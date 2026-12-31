@@ -13,7 +13,13 @@ export function mbps(bitsPerSecond: number): string {
   return `${value < 10 ? Number(value.toFixed(1)) : Math.round(value)} Mbps`;
 }
 
-// BandwidthTier: the average that the node limits a VM to. Unmetered (3) has none.
+/** How crowded the line is, so that nobody takes its speed for the VM's own. */
+export function sharedBy(vms: number | undefined): string {
+  if (vms == null) return "";
+  return vms === 0 ? "no other VM uses it now" : vms === 1 ? "shared with 1 other VM" : `shared with ${vms} other VMs`;
+}
+
+// BandwidthTier: the most that the node limits a VM to. Unmetered (3) has none.
 const TIER_MBPS: Record<number, number> = { 0: 10, 1: 50, 2: 200 };
 
 /** What to say when a VM's bandwidth plan is more than the node was measured to have; else null. */
