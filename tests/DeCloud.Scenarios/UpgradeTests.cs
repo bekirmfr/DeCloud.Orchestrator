@@ -59,7 +59,9 @@ public sealed class UpgradeTests(Stack stack)
         Assert.Equal("1.2.0", vm.GetProperty("templateVersion").GetString());
         Assert.False(vm.TryGetProperty("upgradeFailure", out _));
         Assert.Null(await OfferOrNoneAsync(api, vmId));
-        Assert.Single(await owner.NoticesAboutAsync("now has version 1.2.0"));
+        // The owner is told once the new ports are open, a moment after the upgrade ended.
+        await Stack.Eventually("the notice about the new version", Patience, async () =>
+            (await owner.NoticesAboutAsync("now has version 1.2.0")).Count == 1);
         await Stack.Eventually("the port of the new version", Patience, async () =>
             PortsOf((await owner.GetVmAsync(vmId)).GetProperty("vm")).Contains(NewPort));
 
