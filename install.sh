@@ -542,9 +542,9 @@ validate_private_key() {
         return 1
     fi
     
-    # Check format (0x followed by 64 hex characters)
-    if ! [[ "$key" =~ ^0x[a-fA-F0-9]{64}$ ]]; then
-        log_warn "Private key format may be invalid (expected: 0x + 64 hex chars)"
+    # Check format (64 hex characters; wallet apps leave out the 0x)
+    if ! [[ "$key" =~ ^(0x)?[a-fA-F0-9]{64}$ ]]; then
+        log_warn "Private key format may be invalid (expected: 64 hex chars, with or without 0x)"
         if ! ask "Continue anyway?"; then
             return 1
         fi
