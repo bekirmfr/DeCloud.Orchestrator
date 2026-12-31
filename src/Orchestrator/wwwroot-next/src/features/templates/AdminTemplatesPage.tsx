@@ -61,7 +61,7 @@ export function AdminTemplatesPage() {
               <div style={{ display: "flex", gap: 8, whiteSpace: "nowrap" }}>
                 <Link className="btn-ghost" to={`/admin/templates/${t.id}`} style={sm}>Inspect</Link>
                 <button className="btn-ghost" style={sm} disabled={busy}
-                  onClick={() => { if (window.confirm(`Approve and publish “${t.name}”?`)) approve.mutate(t.id); }}>
+                  onClick={() => { if (window.confirm(`Approve and publish “${t.name}”?`)) approve.mutate(t); }}>
                   Approve
                 </button>
                 <button className="btn-ghost" style={{ ...sm, color: "var(--danger)" }} disabled={busy}

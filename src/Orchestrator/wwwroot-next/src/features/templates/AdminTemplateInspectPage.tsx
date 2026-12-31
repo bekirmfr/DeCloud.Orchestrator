@@ -1,9 +1,11 @@
+import { useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import { useTemplate } from "../deploy/useDeploy";
 import { useApproveTemplate, useRejectTemplate, templateStatus } from "./useTemplates";
 import { VISIBILITIES, PRICING_MODELS } from "./templateForm";
-import { TemplateInspectSections, label } from "./TemplateInspectSections";
+import { TemplateChanges } from "./TemplateChanges";
+import { TabBtn, TemplateInspectSections, label } from "./TemplateInspectSections";
 
 // Phase 5 · Admin template inspect (read-only). Reviewers land here from the
 // queue to read the full template — specs, variables, artifacts, ports, and the
@@ -17,6 +19,9 @@ export function AdminTemplateInspectPage() {
     const { api } = useAuth();
     const navigate = useNavigate();
     const { data: t, isLoading, isError } = useTemplate(api, id);
+    // A new version replaces the published one only when it is approved, so that one is still there.
+    const published = useTemplate(api, t?.parentTemplateId ?? "");
+    const [full, setFull] = useState(false);
     const approve = useApproveTemplate(api);
     const reject = useRejectTemplate(api);
 
@@ -25,7 +30,7 @@ export function AdminTemplateInspectPage() {
 
     function onApprove() {
         if (!t) return;
-        if (window.confirm(`Approve and publish “${t.name}”?`)) approve.mutate(t.id, { onSuccess: () => navigate("/admin/templates") });
+        if (window.confirm(`Approve and publish “${t.name}”?`)) approve.mutate(t, { onSuccess: () => navigate("/admin/templates") });
     }
     function onReject() {
         if (!t) return;
@@ -69,7 +74,17 @@ export function AdminTemplateInspectPage() {
 
             {err && <p style={{ color: "var(--danger)" }}>{err.message || "Action failed."}</p>}
 
-            <TemplateInspectSections template={t} />
+            {t.parentTemplateId && (
+                <div style={{ display: "flex", gap: 2, borderBottom: "1px solid var(--border-subtle)" }}>
+                    <TabBtn active={!full} onClick={() => setFull(false)}>Changes{published.data ? ` since v${published.data.version}` : ""}</TabBtn>
+                    <TabBtn active={full} onClick={() => setFull(true)}>Full template</TabBtn>
+                </div>
+            )}
+            {!t.parentTemplateId || full ? <TemplateInspectSections template={t} />
+                : published.data && !published.isError ? <TemplateChanges published={published.data} next={t} />
+                    : <p style={{ margin: 0, color: "var(--text-secondary)" }}>
+                        {published.isError ? "Couldn't load the published version to compare with. Please check the full template." : "Loading…"}
+                    </p>}
         </div>
     );
 }

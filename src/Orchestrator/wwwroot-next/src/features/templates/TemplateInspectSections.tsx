@@ -54,7 +54,7 @@ function decodeB64(b64: string): string {
     }
 }
 
-function TabBtn({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
+export function TabBtn({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
     return (
         <button onClick={onClick} style={{
             padding: "6px 12px", background: "none", border: "none", cursor: "pointer",
@@ -109,6 +109,17 @@ function ArtifactModal({ artifact, onClose }: { artifact: TemplateArtifact; onCl
     );
 }
 
+/** What the new version does with VMs of the versions before. */
+export function UpgradeSection({ template: t }: { template: VmTemplate }) {
+    if (!t.parentTemplateId && t.upgradeScript == null) return null;
+    return sec(`VMs that already run${t.upgradesFromAnyVersion ? ", of every older version" : ""}`, (
+        t.upgradeScript?.trim() ? <pre style={preStyle}>{t.upgradeScript}</pre>
+            : <span style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>
+                {t.upgradeScript == null ? "They stay on their version." : "Nothing has to change in them. They only get the new version number."}
+            </span>
+    ));
+}
+
 /** Read-only detail sections for a template. The caller renders the header. */
 export function TemplateInspectSections({ template: t }: { template: VmTemplate }) {
     const [tab, setTab] = useState<"role" | "composed">("role");
@@ -127,12 +138,7 @@ export function TemplateInspectSections({ template: t }: { template: VmTemplate 
                 </div>
             ))}
 
-            {(t.parentTemplateId || t.upgradeScript != null) && sec(`VMs that already run${t.upgradesFromAnyVersion ? ", of every older version" : ""}`, (
-                t.upgradeScript?.trim() ? <pre style={preStyle}>{t.upgradeScript}</pre>
-                    : <span style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>
-                        {t.upgradeScript == null ? "They stay on their version." : "Nothing has to change in them. They only get the new version number."}
-                    </span>
-            ))}
+            <UpgradeSection template={t} />
 
             {t.variables && t.variables.length > 0 && sec("Variables", (
                 <div style={{ overflowX: "auto", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-sm)" }}>

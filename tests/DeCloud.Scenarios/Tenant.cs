@@ -323,8 +323,13 @@ public sealed class Tenant
         var admin = Admin(stack);
         await admin.SignInAsync();
         using var api = admin.Api();
-        await ReadAsync(await api.PostAsync($"/api/marketplace/templates/{templateId}/approve", null), "approve template");
+        var seen = await ReadAsync(await api.GetAsync($"/api/marketplace/templates/{templateId}"), "read the template");
+        await ReadAsync(await ApproveAsync(api, seen), "approve template");
     }
+
+    /// <summary>Approves a template as it was when the admin read it.</summary>
+    public static Task<HttpResponseMessage> ApproveAsync(HttpClient admin, JsonElement seen) => admin.PostAsJsonAsync(
+        $"/api/marketplace/templates/{seen.GetProperty("data").GetProperty("id")}/approve", new { updatedAt = seen.GetProperty("data").GetProperty("updatedAt") });
 
     public async Task<HttpResponseMessage> TryStartVmAsync(string vmId)
     {
