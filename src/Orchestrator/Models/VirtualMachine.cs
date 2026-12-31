@@ -391,11 +391,13 @@ public class VmSpec
 
     /// <summary>
     /// VRAM quota for Proxied GPU access, in bytes.
-    /// Resolved at scheduling time from the template MinimumSpec or user request.
+    /// A customer's VM must name at least <see cref="LeastSharedVramBytes"/> (VmService).
     /// Carried through the CreateVm command and enforced by the node's GPU proxy daemon.
-    /// Null = no quota. Not applicable for Passthrough mode.
+    /// Null = no quota (only VMs from before that rule). For Passthrough, the memory of the whole card.
     /// </summary>
     public long? GpuVramBytes { get; set; }
+
+    public const long LeastSharedVramBytes = 1024L * 1024 * 1024;
 
     /// <summary>
     /// Convenience property: true when GpuMode requires any GPU access.

@@ -22,6 +22,7 @@ export interface VmSpec {
   diskBytes: number;
   replicationFactor?: number;     // copies of the disk kept on other nodes (0 = none)
   gpuMode?: string | number;      // GpuMode enum (0 = None) — already serialized in `spec`
+  gpuVramBytes?: number | null;   // its part of a shared card, or the size of a whole one
   qualityTier?: string | number;  // QualityTier enum — already serialized in `spec`
   deploymentMode?: string | number; // DeploymentMode enum (1 = Container: no disk of its own)
   constraints?: Constraint[] | null;

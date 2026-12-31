@@ -33,6 +33,8 @@ import { AdminNodesPage } from "../features/nodes/AdminNodesPage";
 import { AdminNodeInspectPage } from "../features/nodes/AdminNodeInspectPage";
 import { AdminCompliancePage } from "../features/admin/AdminCompliancePage";
 import { AdminAbusePage } from "../features/admin/AdminAbusePage";
+import { AdminRewardsPage } from "../features/admin/AdminRewardsPage";
+import { EarnPage } from "../features/earn/EarnPage";
 import { AdminEarningsPage } from "../features/admin/AdminEarningsPage";
 import { ProfilePage } from "../features/profile/ProfilePage";
 import { SettingsPage } from "../features/settings/SettingsPage";
@@ -72,6 +74,7 @@ export const router = createBrowserRouter(
       children: [
         { index: true, element: <DashboardPage /> },              // Phase 3 · operate+fund home
         { path: "wallet", element: <WalletPage /> },              // Phase 6 · wallet (read-only)
+        { path: "earn", element: <EarnPage /> },                  // credits for telling others
         { path: "profile", element: <ProfilePage /> },            // Phase 6 · profile
         { path: "deploy", element: <DeploySourcePage /> },        // Phase 5 · deployment-source chooser
         { path: "deploy/repository", element: <RepoDeployPage /> }, // Phase 5 · repo deploy (form WIP)
@@ -116,6 +119,7 @@ export const router = createBrowserRouter(
             { path: "compliance", element: <AdminCompliancePage /> },
             { path: "abuse", element: <AdminAbusePage /> },
             { path: "earnings", element: <AdminEarningsPage /> },
+            { path: "rewards", element: <AdminRewardsPage /> },
           ],
         },
       ],

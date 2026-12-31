@@ -398,7 +398,7 @@ public sealed partial class TenantVmTemplateSeeder
         {
             Name = "Stable Diffusion WebUI Forge",
             Slug = "stable-diffusion-webui",
-            Version = "2.0.0",
+            Version = "2.0.1",
             Category = "ai-ml",
             Description = "Stable Diffusion WebUI Forge with popular models pre-installed. Generate images from text prompts using cutting-edge AI models.",
             LongDescription = @"## Features
@@ -438,7 +438,8 @@ public sealed partial class TenantVmTemplateSeeder
                 MemoryBytes = 32L * 1024 * 1024 * 1024, // 32 GB
                 DiskBytes = 100L * 1024 * 1024 * 1024,  // 100 GB
                 GpuMode = GpuMode.Passthrough,
-                GpuModel = "NVIDIA RTX 3090"
+                GpuModel = "NVIDIA RTX 3090",
+                GpuVramBytes = 7L * 1024 * 1024 * 1024  // 8 GB cards report a little less than 8
             },
 
             RequiresGpu = true,
@@ -607,7 +608,7 @@ final_message: |
         {
             Name = "FLUX.1 Image Generation",
             Slug = "flux-image-generation",
-            Version = "1.1.0",
+            Version = "1.1.1",
             Category = "ai-ml",
             Description = "FLUX.1-dev (NF4 quantized) via SD WebUI Forge. Best-in-class open-source image generation, unrestricted, on 8GB+ VRAM.",
             LongDescription = @"## Features
@@ -649,7 +650,8 @@ final_message: |
                 MemoryBytes = 32L * 1024 * 1024 * 1024,  // 32GB — no swap needed, full speed
                 DiskBytes = 100L * 1024 * 1024 * 1024,
                 GpuMode = GpuMode.Passthrough,
-                GpuModel = "NVIDIA RTX 4070"
+                GpuModel = "NVIDIA RTX 4070",
+                GpuVramBytes = 7L * 1024 * 1024 * 1024  // 8 GB cards report a little less than 8
             },
 
             RequiresGpu = true,
@@ -2085,7 +2087,7 @@ final_message: |
         {
             Name = "vLLM Inference Server",
             Slug = "vllm-inference-server",
-            Version = "2.0.0",
+            Version = "2.0.1",
             Category = "ai-ml",
             Description = "Production-ready LLM inference server with OpenAI-compatible API. Serve Llama, Mistral, Qwen, and other models with GPU acceleration.",
             LongDescription = @"## Production LLM Inference API
@@ -2193,7 +2195,8 @@ nginx (:8080) → Bearer token auth → vLLM OpenAI Server (:8000)
                 MemoryBytes = 32L * 1024 * 1024 * 1024,
                 DiskBytes = 80L * 1024 * 1024 * 1024,
                 GpuMode = GpuMode.Proxied,
-                GpuModel = "NVIDIA RTX 4070"
+                GpuModel = "NVIDIA RTX 4070",
+                GpuVramBytes = 7L * 1024 * 1024 * 1024  // 8 GB cards report a little less than 8
             },
 
             RequiresGpu = true,
@@ -2422,7 +2425,7 @@ final_message: |
         {
             Name = "PyTorch + JupyterLab",
             Slug = "pytorch-jupyter",
-            Version = "1.0.0",
+            Version = "1.0.1",
             Category = "ai-ml",
             Description = "GPU-accelerated PyTorch 2.x with JupyterLab. Run training, fine-tuning, and inference notebooks with full CUDA support via DeCloud GPU proxy.",
             LongDescription = @"
@@ -2450,7 +2453,8 @@ final_message: |
                 VirtualCpuCores = 8,
                 MemoryBytes = 16L * 1024 * 1024 * 1024,  // 16 GB RAM
                 DiskBytes = 80L * 1024 * 1024 * 1024,    // 80 GB (datasets + checkpoints)
-                GpuMode = GpuMode.Proxied
+                GpuMode = GpuMode.Proxied,
+                GpuVramBytes = 6L * 1024 * 1024 * 1024
             },
 
             RequiresGpu = true,

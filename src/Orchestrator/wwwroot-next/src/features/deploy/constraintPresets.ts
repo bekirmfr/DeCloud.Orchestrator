@@ -12,7 +12,7 @@ export interface ConstraintPreset {
 export const CONSTRAINT_PRESETS: ConstraintPreset[] = [
   { label: "EU only", hint: "The node's owner says it is in the EU and its internet address agrees. A strong hint, not a proof.",
     constraint: { target: "node.locality.jurisdictionTags", operator: "contains", value: "EU" } },
-  { label: "Has a GPU", hint: "The node has at least one GPU.",
+  { label: "Has a GPU", hint: "Only picks a node that has a GPU. To give the VM one, choose it under Graphics card.",
     constraint: { target: "node.gpu.present", operator: "eq", value: true } },
   { label: "NVMe storage", hint: "The node has at least one NVMe drive, which is faster for databases.",
     constraint: { target: "node.storage.nvme", operator: "eq", value: true } },

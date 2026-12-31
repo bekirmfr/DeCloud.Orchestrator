@@ -645,6 +645,11 @@ public class VmService : IVmService
             }
         }
 
+        // The amount is what a shared GPU is paid by, what the node must have free, and the
+        // limit that the node enforces, so there has to be one.
+        if (!isSystemVm && request.Spec.GpuMode == GpuMode.Proxied && !(request.Spec.GpuVramBytes >= VmSpec.LeastSharedVramBytes))
+            return Refuse("A shared graphics card needs at least 1 GB of graphics card memory. Choose how much the VM gets.", "GPU_MEMORY_REQUIRED");
+
         if (!isSystemVm)
             request.Spec.ComputePointCost = (await _configService.GetConfigAsync()).PointsFor(request.Spec);
 
@@ -1171,9 +1176,9 @@ public class VmService : IVmService
         vm.NetworkConfig.IsIpAssigned = false;
 
         // For Passthrough mode, stamp GpuVramBytes from the selected node's GPU so
-        // billing uses the same per-GB-per-hour formula as Proxied mode. Only set
-        // when the scheduler hasn't already provided a value.
-        if (vm.Spec.GpuMode == GpuMode.Passthrough && !(vm.Spec.GpuVramBytes > 0))
+        // billing uses the same per-GB-per-hour formula as Proxied mode. The VM gets
+        // the whole card, so an amount in the request doesn't count (as in VmRebuilder).
+        if (vm.Spec.GpuMode == GpuMode.Passthrough)
         {
             var assignedGpuVram = selectedNode.HardwareInventory.Gpus.FirstOrDefault()?.MemoryBytes ?? 0L;
             if (assignedGpuVram > 0)

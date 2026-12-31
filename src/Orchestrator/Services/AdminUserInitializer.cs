@@ -1,10 +1,12 @@
 using Nethereum.Util;
 using Orchestrator.Interfaces;
+using Orchestrator.Persistence;
 
 namespace Orchestrator.Services;
 
 /// <summary>
-/// Hosted service that ensures an admin user exists on startup
+/// Makes the wallet in Admin:WalletAddress the only admin at every start. An admin from before
+/// must not stay one: a wallet is often replaced because somebody else knows its key.
 /// </summary>
 public class AdminUserInitializer : IHostedService
 {
@@ -44,6 +46,14 @@ public class AdminUserInitializer : IHostedService
             // Normalize to checksum format
             var normalizedAddress = new AddressUtil().ConvertToChecksumAddress(adminWalletAddress);
             _logger.LogInformation("Admin wallet address (checksum): {Address}", normalizedAddress);
+
+            foreach (var former in scope.ServiceProvider.GetRequiredService<DataStore>().Users.Values.ToList())
+            {
+                if (former.WalletAddress.Equals(normalizedAddress, StringComparison.OrdinalIgnoreCase)
+                    || former.Roles.RemoveAll(role => role == "Admin") == 0) continue;
+                await userService.UpdateUserAsync(former);
+                _logger.LogWarning("{Wallet} is no longer an admin: the settings name another wallet", former.WalletAddress);
+            }
 
             // Check if admin user exists
             var existingUser = await userService.GetUserByWalletAsync(normalizedAddress);

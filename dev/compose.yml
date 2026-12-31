@@ -164,6 +164,8 @@ services:
       # The copies of VMs are encrypted. With another key, only their owners can open them.
       CopyKeys__PrivateKey: ${COPY_PRIVATE_KEY:?start the stack with dev/decloud-dev up}
       Jwt__Key: ${JWT_KEY:?start the stack with dev/decloud-dev up}
+      # As if the login key had just been replaced (NodeTokenTests).
+      Jwt__OldKeyForNodes: ${OLD_JWT_KEY:?start the stack with dev/decloud-dev up}
       # Wallet sign-in is accepted only for the address the stack is reached at.
       Auth__SiweDomains__0: 127.0.0.1:5050
       Auth__SiweDomains__1: localhost:5050
@@ -224,6 +226,11 @@ services:
       SocialSignIn__github__TokenEndpoint: http://accounts:8000/token
       SocialSignIn__github__UserInformationEndpoint: http://accounts:8000/user
       EarnedCredits__Connect: "5"
+      EarnedCredits__Share: "7"
+      EarnedCredits__Content: "8"
+      EarnedCredits__Invite: "5"
+      EarnedCredits__MaximumFriends: "2"
+      EarnedCredits__CheckSeconds: "2"
       EarnedCredits__DailyMaximum: "500"
       # Notices are also written to the log, as if by email (production: no channel yet)
       Notices__LogChannel: "true"
