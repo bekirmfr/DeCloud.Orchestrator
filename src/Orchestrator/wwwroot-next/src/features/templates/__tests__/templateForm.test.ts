@@ -98,3 +98,17 @@ describe("artifactChanges", () => {
     expect(c.update.map((u) => u.id)).toEqual(["1"]);
   });
 });
+
+describe("the way to a version for VMs that run", () => {
+  const load = (upgradeScript?: string | null) => fromTemplate({ id: "t", slug: "s", name: "N", upgradeScript } as unknown as VmTemplate);
+
+  it("keeps none, nothing to change, and a script apart", () => {
+    expect(toPayload(load()).upgradeScript).toBeNull();
+    expect(toPayload(load("")).upgradeScript).toBe("");
+    expect(toPayload(load("echo hi\n")).upgradeScript).toBe("echo hi\n");
+  });
+  it("forgets a script that was not chosen in the end", () => {
+    expect(toPayload({ ...load("echo hi"), upgradeWay: "nothing" }).upgradeScript).toBe("");
+    expect(toPayload({ ...load("echo hi"), upgradeWay: "none" }).upgradeScript).toBeNull();
+  });
+});

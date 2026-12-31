@@ -204,6 +204,9 @@ services:
       Move__CountInterval: "00:00:01"
       Move__CopyPatience: "00:01:00"
       Move__RetryInterval: "00:00:01"
+      # Upgrades go on every second, and new versions are noticed sooner (production: 5 s, 5 min)
+      Upgrade__Interval: "00:00:01"
+      Upgrade__NewsInterval: "00:00:02"
       # The simulated nodes share one machine, so their processor test only has to work
       # (production: 4 s per round)
       ProcessorTest__Round: "00:00:00.1"

@@ -230,6 +230,22 @@ public class VmTemplate
     /// </summary>
     public Dictionary<string, string> DefaultEnvironmentVariables { get; set; } = new();
 
+    /// <summary>
+    /// Brings a running VM from the version before to this one: a script that runs in it as root.
+    /// Empty: nothing has to change in a running VM. Null: there is no way, VMs of the version
+    /// before stay as they are. It belongs to one version only, so the next one starts without.
+    /// </summary>
+    public string? UpgradeScript { get; set; }
+
+    /// <summary>
+    /// The way above works from every older version, not only from the one before. VMs skip the
+    /// scripts in between: that is how an author gets them past one that always fails.
+    /// </summary>
+    public bool UpgradesFromAnyVersion { get; set; }
+
+    /// <summary>A script goes into the VM in one call, which can't be longer.</summary>
+    public const int LongestUpgradeScript = 32 * 1024;
+
 
     // ============================================
     // ACCESS & PORTS

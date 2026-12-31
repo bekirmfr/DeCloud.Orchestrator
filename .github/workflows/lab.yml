@@ -14,7 +14,7 @@ on:
       recipe:
         description: What to check (dev/README.md)
         type: choice
-        options: [all, isolation, network, lost-node, migration, export, snapshots, copy-encryption, system-vm-update, security, ssh-keys, lines]
+        options: [all, isolation, network, lost-node, migration, export, snapshots, copy-encryption, system-vm-update, security, ssh-keys, lines, upgrade]
       nodeagent_ref:
         description: NodeAgent branch, tag or commit (empty = default branch)
         type: string
@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        recipe: ${{ fromJSON((inputs.recipe || 'all') == 'all' && '["isolation", "network", "lost-node", "migration", "export", "snapshots", "copy-encryption", "system-vm-update", "security", "ssh-keys", "lines"]' || format('["{0}"]', inputs.recipe)) }}
+        recipe: ${{ fromJSON((inputs.recipe || 'all') == 'all' && '["isolation", "network", "lost-node", "migration", "export", "snapshots", "copy-encryption", "system-vm-update", "security", "ssh-keys", "lines", "upgrade"]' || format('["{0}"]', inputs.recipe)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:

@@ -32,6 +32,7 @@ export interface Solution extends SolutionDesign { id: string; revision: number 
 export interface PartHealth {
   name: string; vmId?: string | null; vmName?: string | null; status?: number | string | null;
   nodeName?: string | null; problem?: string | null;
+  newerVersion?: string | null; // of its template, that it can be upgraded to
 }
 /** planned: comes with the next apply. leaving: goes with it. */
 export type LineState = "planned" | "up" | "down" | "leaving";

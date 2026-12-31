@@ -34,7 +34,7 @@ on:
       recipe:
         description: Which area to test
         type: choice
-        options: [all, security, ops, copies, migration, export, snapshots, billing, settlement, solutions]
+        options: [all, security, ops, copies, migration, export, snapshots, upgrades, billing, settlement, solutions]
       orchestrator_ref:
         description: Orchestrator branch, tag or commit (empty = the branch chosen above)
         type: string

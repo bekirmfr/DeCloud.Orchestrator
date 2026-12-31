@@ -205,6 +205,12 @@ public class VirtualMachine
     /// </summary>
     public int TemplateVersionNumber { get; set; }
 
+    /// <summary>Set while the VM is brought to a newer version of its template.</summary>
+    public VmUpgrade? Upgrade { get; set; }
+
+    /// <summary>Why the last upgrade failed.</summary>
+    public VmUpgradeFailure? UpgradeFailure { get; set; }
+
     /// <summary>Which ports open to the internet by themselves. Null: all public ones of its template, and its web address.</summary>
     public List<int>? PublicPorts { get; set; }
 
@@ -847,7 +853,8 @@ public record VmSummaryDto(
     bool IsRecovering = false,      // down, and going to be rebuilt from its confirmed copy
     VmMove? Move = null,            // set while it is migrated to another node
     bool IsRestarting = false,      // running, but its restart isn't finished yet
-    DateTime? MoveForTermsAt = null // its node has new terms: when it is moved unless its owner accepts them
+    DateTime? MoveForTermsAt = null, // its node has new terms: when it is moved unless its owner accepts them
+    VmUpgrade? Upgrade = null       // set while it is brought to a newer version of its template
 );
 
 /// <summary>One line of a VM's log, for the list over all VMs of an owner.</summary>

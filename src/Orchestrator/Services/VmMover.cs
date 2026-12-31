@@ -225,8 +225,9 @@ public sealed class VmMover : BackgroundService
     }
 
     /// <summary>Why neither the VM's place nor its size or rules can be changed now, or null if they can.</summary>
-    private static MoveRefusedException? WhyNotChange(VirtualMachine vm) =>
+    internal static MoveRefusedException? WhyNotChange(VirtualMachine vm, bool forItsUpgrade = false) =>
         vm.Move != null ? new("ALREADY_MOVING", "This VM is already being moved.")
+        : vm.Upgrade != null && !forItsUpgrade ? new("UPGRADING", "This VM is being upgraded. Try again when that is done.")
         : vm.ComplianceHold ? new("VM_HELD", "This VM is administratively held and cannot be moved.")
         : vm.Status != VmStatus.Running || vm.Role != VmRole.General
             ? new("INVALID_STATE", "Only a running VM can be changed or moved. Start it first.")
@@ -417,7 +418,9 @@ public sealed class VmMover : BackgroundService
         {
             var vm = await _dataStore.GetVmAsync(vmId) ?? throw new MoveRefusedException("NOT_FOUND", "VM not found.");
             // One that is off may be so because its disk is broken.
-            if (vm.Status != VmStatus.Stopped && WhyNotChange(vm) is { } fixedHere) throw fixedHere;
+            var forItsUpgrade = vm.Upgrade is { Stage: VmUpgradeStage.GoingBack } upgrade && upgrade.SnapshotId == snapshot.Id;
+            if (vm.Status != VmStatus.Stopped && WhyNotChange(vm, forItsUpgrade) is { } fixedHere) throw fixedHere;
+            if (vm.Upgrade != null && !forItsUpgrade) throw new MoveRefusedException("UPGRADING", "This VM is being upgraded. Try again when that is done.");
             if (vm.Move != null) throw new MoveRefusedException("ALREADY_MOVING", "This VM is already being moved.");
             if (vm.ComplianceHold) throw new MoveRefusedException("VM_HELD", "This VM is administratively held.");
 
@@ -806,7 +809,10 @@ public sealed class VmMover : BackgroundService
     private async Task AdvanceGoingBackAsync(VirtualMachine vm)
     {
         if (vm.Status == VmStatus.Running)
+        {
+            if (vm.Upgrade?.SnapshotId == vm.Move!.SnapshotId) vm.Upgrade!.WentBack = true;
             await EndAsync(vm, "The VM went back to the snapshot and runs again.", VmMessageLevel.Info);
+        }
         else if (vm.Status is VmStatus.Error or VmStatus.Stopped)
             await EndAsync(vm, "The VM didn't start with the disk of the snapshot. It keeps the one it had and starts again.", VmMessageLevel.Error);
         else if (DateTime.UtcNow - vm.Move!.LastProgressAt > _options.BuildPatience)

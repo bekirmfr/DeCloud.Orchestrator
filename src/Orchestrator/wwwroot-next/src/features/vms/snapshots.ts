@@ -21,6 +21,7 @@ export interface Snapshot {
   perHour: number;                // without the blocks that the VM's copies or older snapshots have
   mostPerHour: number;            // once nothing else has any of its blocks
   deletedOn?: string | null;      // if there is no credit until then
+  keptUntil?: string | null;      // from before an upgrade: it is deleted by itself then
 }
 
 export interface Snapshots {

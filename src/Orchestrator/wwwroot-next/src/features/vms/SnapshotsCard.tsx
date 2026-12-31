@@ -108,6 +108,7 @@ function Row({ vm, snapshot: s, fee, onTakeFirst }: { vm: VmDetail; snapshot: Sn
         <dl>
           {s.takenAt && <><dt>Taken</dt><dd>{new Date(s.takenAt).toLocaleString()}</dd></>}
           {s.blocks > 0 && <><dt>Size</dt><dd>{formatSize(s.blocks * 1024 ** 2)}</dd></>}
+          {s.keptUntil && <><dt>Kept until</dt><dd>{new Date(s.keptUntil).toLocaleString()}</dd></>}
           <dt>Kept on</dt><dd>{s.copiesNow} of {s.copies} other {s.copies === 1 ? "node" : "nodes"}</dd>
           {ready && <><dt>Price now</dt><dd>{rate(s.perHour)}</dd></>}
           {ready && s.mostPerHour > s.perHour && <><dt>At most</dt><dd>{rate(s.mostPerHour)}</dd></>}

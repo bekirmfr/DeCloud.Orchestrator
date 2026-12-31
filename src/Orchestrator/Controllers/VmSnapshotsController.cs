@@ -31,7 +31,7 @@ public class VmSnapshotsController(
             (await dataStore.GetSnapshotsAsync(UserId, vmId)).Select(s => new SnapshotRow(
                 s.Id, s.Name, s.State, s.Error, s.CreatedAt, s.TakenAt, s.Blocks, s.Copies, s.Holders.Count,
                 s.Progress, s.Readers, copies.PerHour(s), s.Blocks * s.Copies * perHour,
-                s.UnpaidSince?.AddDays(30))).ToList(),
+                s.UnpaidSince?.AddDays(30), s.DeleteAt)).ToList(),
             perHour, await snapshots.ExpectedBlocksAsync(vm), (int)Math.Min(vm.Spec.DiskBytes / (1024 * 1024), int.MaxValue), fee);
     });
 
@@ -104,7 +104,8 @@ public class VmSnapshotsController(
     /// <param name="PerHour">What it costs now: without blocks that the VM's copies or older snapshots have too.</param>
     /// <param name="MostPerHour">What it costs once nothing else has any of its blocks.</param>
     /// <param name="DeletedOn">If its owner has no credit until then.</param>
+    /// <param name="KeptUntil">The disk from before an upgrade is deleted by itself then.</param>
     public sealed record SnapshotRow(
         string Id, string Name, VmSnapshotState State, string? Error, DateTime CreatedAt, DateTime? TakenAt, int Blocks,
-        int Copies, int CopiesNow, CopyProgress? Progress, CopyReaders Readers, decimal PerHour, decimal MostPerHour, DateTime? DeletedOn);
+        int Copies, int CopiesNow, CopyProgress? Progress, CopyReaders Readers, decimal PerHour, decimal MostPerHour, DateTime? DeletedOn, DateTime? KeptUntil);
 }

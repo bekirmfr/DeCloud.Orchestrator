@@ -3,13 +3,13 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import type { AppError } from "../../api/errors";
 import { useTemplate } from "../deploy/useDeploy";
-import { useCreateTemplate, useUpdateTemplate } from "./useTemplates";
+import { statusNum, useCreateTemplate, useUpdateTemplate } from "./useTemplates";
 import {
     emptyForm, fromTemplate, specError, type TemplateForm,
     GPU_MODES, BANDWIDTH_TIERS, VISIBILITIES, PRICING_MODELS,
     QUALITY_TIERS, VARIABLE_KINDS, WATCHER_SCOPES, ARTIFACT_TYPES, CHECK_STRATEGIES,
     PROTOCOLS, ARCHITECTURES, IMAGE_OPTIONS, CATEGORIES,
-    emptyVar, emptyPort, emptyArtifact,
+    emptyVar, emptyPort, emptyArtifact, type UpgradeWay,
     type EnvRow, type PortRow, type VarRow, type ArtifactRow, type ArtifactMode,
 } from "./templateForm";
 
@@ -81,11 +81,19 @@ const HELP = {
     varScope: "Dynamic-only: what the in-VM watcher does when this value changes — nothing, reload (SIGHUP), or restart the service.",
     varResolverKey: "Advanced: bind to a platform resolver with a different name. Defaults to the variable name.",
     artifacts: "Files attached to the template. External (HTTPS + SHA256) or inline (small text/config, or an uploaded file). Binaries must be external.",
+    upgrade: "Owners decide whether they upgrade, and see the script first. It runs as root in a VM of the version before this one, then the VM restarts and its ports are checked. If the script ends with an error or a port doesn't get ready, the VM gets its old disk back. Artifact variables such as ${ARTIFACT_URL:name} work as in cloud-init.",
+    upgradesFromAnyVersion: "Without the tick, a VM that is several versions behind goes through each version in between. With it, the VM skips them. Use it if one of the older scripts turned out to be broken.",
     visibility: "Public appears in the marketplace; Private is visible only to you.",
     pricingModel: "Free, or a one-time fee charged each time someone deploys it. A customer can also export an image of their VM and run it elsewhere without another fee.",
     templatePrice: "Credits charged per deploy, used when pricing is Per deploy. One credit is 1 USD; your share is paid out in USDC.",
     estimatedCostPerHour: "Your estimate of the hourly running cost in credits, shown to deployers.",
 };
+
+const UPGRADE_WAYS: [UpgradeWay, string][] = [
+    ["none", "They stay on their version"],
+    ["nothing", "Nothing has to change in them"],
+    ["script", "They run this script"],
+];
 
 // (i) icon with a hover/focus popup. Self-contained (no CSS file, no dep).
 function Help({ text }: { text: string }) {
@@ -145,6 +153,9 @@ export function CreateTemplatePage() {
     function set(k: keyof TemplateForm, v: unknown) { setForm((f) => ({ ...f, [k]: v }) as TemplateForm); }
     const busy = create.isPending || update.isPending;
     const err = (create.error || update.error) as Error | undefined;
+    // Only a version that follows another has VMs to bring along.
+    const followsAnother = !!existing.data?.parentTemplateId || statusNum(existing.data?.status) === 1;
+    const scriptMissing = form.upgradeWay === "script" && !form.upgradeScript.trim();
     const specErr = specError(form);   // RecommendedSpec must meet/exceed MinimumSpec
 
     function insertStarter() {
@@ -153,7 +164,7 @@ export function CreateTemplatePage() {
     }
 
     async function save() {
-        if (specError(form)) return;
+        if (specError(form) || scriptMissing) return;
         try {
             const result = existing.data
                 ? await update.mutateAsync({ loaded: existing.data, form })
@@ -259,6 +270,23 @@ export function CreateTemplatePage() {
                 {row(<>{txt("Default access URL", "defaultAccessUrl", "https://${DECLOUD_DOMAIN}:8080", HELP.defaultAccessUrl)}{txt("Default username", "defaultUsername", "", HELP.defaultUsername)}</>)}
                 {chk("Generate a password at deploy", "useGeneratedPassword", HELP.useGeneratedPassword)}
             </div>
+
+            {/* Running VMs */}
+            {followsAnother && (
+                <div style={sectionStyle}>
+                    <strong style={headStyle}>VMs that already run <Help text={HELP.upgrade} /></strong>
+                    {UPGRADE_WAYS.map(([way, label]) => (
+                        <label key={way} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: "var(--text-sm)" }}>
+                            <input type="radio" name="upgradeWay" checked={form.upgradeWay === way} onChange={() => set("upgradeWay", way)} />{label}
+                        </label>
+                    ))}
+                    {form.upgradeWay === "script" && (
+                        <textarea aria-label="Upgrade script" style={{ width: "100%", minHeight: 160, fontFamily: "var(--font-mono)" }} value={form.upgradeScript}
+                            placeholder={"#!/bin/bash\nset -euo pipefail\napt-get update\napt-get install -y my-app=2.0"} onChange={(e) => set("upgradeScript", e.target.value)} />
+                    )}
+                    {form.upgradeWay !== "none" && chk("This works from every older version", "upgradesFromAnyVersion", HELP.upgradesFromAnyVersion)}
+                </div>
+            )}
 
             {/* Environment variables */}
             <div style={sectionStyle}>
@@ -412,7 +440,7 @@ export function CreateTemplatePage() {
 
             {!warnings && (
                 <div style={{ display: "flex", gap: 8 }}>
-                    <button className="btn-primary" disabled={busy || !!specErr || !form.name.trim() || !form.slug.trim() || !form.category} onClick={save}>
+                    <button className="btn-primary" disabled={busy || !!specErr || scriptMissing || !form.name.trim() || !form.slug.trim() || !form.category} onClick={save}>
                         {busy ? "Saving…" : isEdit ? "Save changes" : "Create draft"}
                     </button>
                     <Link className="btn-ghost" to="/my-templates">Cancel</Link>

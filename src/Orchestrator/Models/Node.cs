@@ -196,6 +196,9 @@ public class Node
     /// <summary>The node's program can set up private connections between VMs.</summary>
     public bool CanConnectVms { get; set; }
 
+    /// <summary>The node's program can bring a VM to a newer version of its template.</summary>
+    public bool CanUpgradeVms { get; set; }
+
     /// <summary>The node's program can build a VM from encrypted copies.</summary>
     public bool CanOpenCopies { get; set; }
 
