@@ -636,6 +636,7 @@ TEXT
 finish_login() {
     local old away
     [ -n "$(in_use Jwt__OldKeyForNodes)" ] || die "There is nothing to finish."
+    echo "Looking for nodes that still use the old key ..."
     old="$(nodes_with_old_login)"
     [ -z "$old" ] || die "These nodes have not registered again. Without the old key they would look dead, and their VMs would be moved:
 $(sed 's/^/  /' <<< "$old")
