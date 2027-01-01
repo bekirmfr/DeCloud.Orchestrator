@@ -1,4 +1,5 @@
 import type { NetworkSpeed } from "./networkSpeed";
+import type { RelayInfo } from "./relayTraffic";
 import type { ProcessorSpeed } from "./processorSpeed";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Api } from "../../api/client";
@@ -62,7 +63,7 @@ export interface OrchNode {
   isBehindCgnat?: boolean;
   tags?: string[];
   // Role participation — presence (non-null) is what we render; shapes live in Shared.
-  relayInfo?: unknown;
+  relayInfo?: RelayInfo | null;
   dhtInfo?: unknown;
   blockStoreInfo?: unknown;
 }

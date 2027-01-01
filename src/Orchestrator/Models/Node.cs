@@ -490,6 +490,9 @@ public class RelayNodeInfo
     /// Last health check timestamp
     /// </summary>
     public DateTime LastHealthCheck { get; set; } = DateTime.UtcNow;
+
+    /// <summary>How much went through it lately. Null until it was asked twice.</summary>
+    public RelayTraffic? Traffic { get; set; }
 }
 
 public enum RelayStatus

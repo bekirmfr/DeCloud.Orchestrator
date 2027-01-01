@@ -38,6 +38,10 @@ public class RelayHealthMonitor : BackgroundService
     // the orchestrator the count starts again, so a restart cannot move nodes.
     private readonly Dictionary<string, DateTime> _silentSince = new();
 
+    // What each relay had counted when it was last asked. Also only in memory: after a
+    // restart the next check is the first one.
+    private readonly Dictionary<string, RelayCounters> _counters = new();
+
     public RelayHealthMonitor(
         DataStore dataStore,
         IWireGuardManager wireGuardManager,
@@ -323,6 +327,11 @@ public class RelayHealthMonitor : BackgroundService
                 _logger.LogWarning("Relay API response missing 'peers' property");
                 return;
             }
+
+            var counters = RelayCounters.Read(peersArray, DateTime.UtcNow);
+            if (_counters.TryGetValue(relay.Id, out var before))
+                relay.RelayInfo!.Traffic = RelayTraffic.Between(before, counters, relay.RelayInfo.Traffic);
+            _counters[relay.Id] = counters;
 
             // ========================================
             // STEP 1: Get actual peer public keys from relay VM

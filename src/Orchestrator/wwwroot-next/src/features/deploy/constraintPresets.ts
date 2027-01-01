@@ -9,6 +9,8 @@ export interface ConstraintPreset {
   constraint: Constraint;
 }
 
+const PUBLIC_IP: Constraint = { target: "node.network.hasPublicIp", operator: "eq", value: true };
+
 export const CONSTRAINT_PRESETS: ConstraintPreset[] = [
   { label: "EU only", hint: "The node's owner says it is in the EU and its internet address agrees. A strong hint, not a proof.",
     constraint: { target: "node.locality.jurisdictionTags", operator: "contains", value: "EU" } },
@@ -23,11 +25,21 @@ export const CONSTRAINT_PRESETS: ConstraintPreset[] = [
   { label: "Top reputation", hint: "Reputation score of 0.90 or more, from uptime and successful VMs. A node that has not hosted a VM yet cannot reach it.",
     constraint: { target: "node.reputation.score", operator: "gte", value: 0.9 } },
   { label: "Public IP", hint: "The node is reachable directly, without a relay.",
-    constraint: { target: "node.network.hasPublicIp", operator: "eq", value: true } },
+    constraint: PUBLIC_IP },
 ];
 
 export const sameConstraint = (a: Constraint, b: Constraint) =>
   a.target === b.target && a.operator === b.operator && JSON.stringify(a.value) === JSON.stringify(b.value); // a value may be a list
+
+const FAST_BANDWIDTH = 2; // Performance; Unmetered is 3
+
+/**
+ * The rule to offer next to a fast bandwidth plan: visitors reach a node without a public address
+ * through a relay, whose line it shares with other nodes. Null when there is nothing to offer.
+ */
+export function publicIpAdvice(bandwidthTier: number, constraints: Constraint[]): Constraint | null {
+  return bandwidthTier >= FAST_BANDWIDTH && !constraints.some((c) => c.target === PUBLIC_IP.target) ? PUBLIC_IP : null;
+}
 
 /** Add the preset's constraint, or take it out if it is already there. */
 export function togglePreset(value: Constraint[], preset: Constraint): Constraint[] {
