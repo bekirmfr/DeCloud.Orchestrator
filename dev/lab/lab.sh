@@ -1781,6 +1781,7 @@ disk_limit() { # disk_limit <node container> <vm id> [--config]: "<bytes per sec
 }
 limit_is() { [ "$(disk_limit "$1" "$2")" = "$3" ]; }
 written() { docker exec "$1" virsh domblkstat "$2" vda | awk '$2 == "wr_bytes" {print $3}'; }
+unsaved_more_than() { in_vm "$1" "$2" "awk -v least=$3 '\$1 == \"Dirty:\" {exit !(\$2 > least)}' /proc/meminfo"; } # unsaved_more_than <node container> <vm id> <KB>
 save_time() { # save_time <node container> <vm id>: ms for a small save that must be on the disk (of 300, one after another)
     in_vm "$1" "$2" 's=$(date +%s%N); dd if=/dev/zero of=/root/small bs=4k count=300 oflag=dsync 2>/dev/null; echo $(( ($(date +%s%N) - s) / 300000000 ))'
 }
@@ -1818,11 +1819,10 @@ recipe_busy_disk() {
     # For a copy the VM must be still for a moment, with everything it has in memory on the disk.
     # Its node waits 30 seconds for that; with this limit it would need more.
     say "Busy disk: the busy VM is copied, also with more unsaved data than its limit lets out in time"
-    local slow="6291456 500" unsaved version log
+    local slow="6291456 500" version log
     docker exec "$NODE_B" virsh blkdeviotune "$greedy" vda --total-bytes-sec 6291456 --total-iops-sec 500 --live --config >/dev/null
-    sleep 30
-    unsaved="$(in_vm "$NODE_B" "$greedy" "awk '\$1 == \"Dirty:\" {print \$2 * 1024}' /proc/meminfo")"
-    [ "$unsaved" -gt $((6291456 * 45)) ] || die "only $unsaved bytes are unsaved in VM $greedy, so this check shows nothing"
+    # Such a VM answers its node slowly, so a question can go unanswered.
+    wait_for 300 "VM $greedy to have that much unsaved data" unsaved_more_than "$NODE_B" "$greedy" $((6291456 * 45 / 1024))
     wait_for 1200 "the first version of the copy" manifest_exists "$greedy"
     log="$(docker exec "$NODE_B" sh -c 'wc -l </var/log/decloud/agent.log')"
     version="$(( $(manifest "$greedy" m.Version) + 2 ))"
@@ -1832,10 +1832,10 @@ recipe_busy_disk() {
     if grep -E 'fsfreeze failed|fsthaw failed|guest agent unresponsive|disk limit back' <<<"$log"; then die "VM $greedy was not still for its copy"; fi
     wait_for 120 "VM $greedy to have its limit again" limit_is "$NODE_B" "$greedy" "$slow"
 
-    say "Busy disk: a VM that lost its limit has it again once its node evaluates"
+    say "Busy disk: a VM that lost its limit has it again once its node evaluates, and the node tells that its disk was busy"
     docker exec "$NODE_B" virsh blkdeviotune "$greedy" vda --total-bytes-sec 0 --total-iops-sec 0 --live --config >/dev/null
     on_node "$NODE_B" -fsS -X POST -H 'Content-Type: application/json' -d '{}' http://localhost/api/orchestrator/evaluate \
-        | jq -ec .diskSpeed || die "node B did not measure its disk"
+        | jq -ec '.diskSpeed | ., .wasBusy' || die "node B did not measure its disk, or took a busy disk for a quiet one"
     read -r bytes operations <<<"$(disk_limit "$NODE_B" "$greedy")"
     [ "$bytes" -ge 20971520 ] && [ "$operations" -ge 500 ] || die "VM $greedy has no disk limit after the evaluation"
     delete_vm "$greedy"
