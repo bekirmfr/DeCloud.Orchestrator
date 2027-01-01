@@ -130,6 +130,7 @@ public sealed class RelayView
     public string? Region { get; set; }
     public RelayStatus Status { get; set; }
     public DateTime LastHealthCheck { get; set; }
+    public RelayTraffic? Traffic { get; set; }
     // WireGuardPrivateKey is deliberately NOT projected.
 
     public static RelayView? From(Node n) => n.RelayInfo is not { } r ? null : new RelayView
@@ -145,6 +146,7 @@ public sealed class RelayView
         Region = r.Region,
         Status = r.Status,
         LastHealthCheck = r.LastHealthCheck,
+        Traffic = r.Traffic,
     };
 }
 

@@ -260,6 +260,10 @@ manifest() { # manifest <vm id> <mongosh expression on m>
     docker exec "$MONGO" mongosh --quiet decloud_dev --eval \
         "const m = db.blockstore_manifests.findOne({VmId: '$1'}); if (m) print($2)"
 }
+relay_traffic_known() {
+    [ "$(docker exec "$MONGO" mongosh --quiet decloud_dev --eval \
+        "const t = db.nodes.findOne({_id: '$A_ID'}).RelayInfo.Traffic; print(t.BitsPerSecond > 0 && !!t.BusiestNodeId && t.Hours.length > 0)" 2>/dev/null)" = true ]
+}
 manifest_exists() { [ -n "$(manifest "$1" m.Version)" ]; }
 by_the_stores() { [ "$(manifest "$1" m.ConfirmedByStores)" = true ]; }
 confirmed_from() { local v; v="$(manifest "$1" m.ConfirmedVersion)"; [ "${v:-0}" -ge "$2" ]; }
@@ -650,6 +654,9 @@ recipe_network() {
     port="$(api POST "/api/vms/$vm/direct-access/ports" '{"vmPort":22,"label":"ssh"}' | jq -er .publicPort)" \
         || die "no custom port was opened"
     wait_for 600 "the tenant VM's SSH server on 198.51.100.21:$port" custom_port_answers "$port"
+
+    say "Network: the admin page gets the relay's traffic"
+    wait_for 300 "the relay's traffic" relay_traffic_known
 
     # As releases up to v2.2.85 left them: the port rule of a VM that is gone.
     say "Network: a port rule left behind goes when node A's agent starts; the open port stays"

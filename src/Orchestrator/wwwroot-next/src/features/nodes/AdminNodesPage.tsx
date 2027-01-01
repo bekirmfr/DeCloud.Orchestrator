@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
+import { relayLine } from "./relayTraffic";
 import { useAllNodes, useRemoveNode, nodeStatus, type OrchNode } from "./useNodes";
 
 // Phase 5 · Admin node manager (slice 3). Whole-fleet list with the one
@@ -19,7 +20,7 @@ const ago = (iso?: string) => {
   return `${Math.round(s / 86400)}d ago`;
 };
 
-function Row({ n, onRemove, busy }: { n: OrchNode; onRemove: () => void; busy: boolean }) {
+function Row({ n, nameOf, onRemove, busy }: { n: OrchNode; nameOf: (id: string) => string; onRemove: () => void; busy: boolean }) {
   const st = nodeStatus(n.status, n.isSchedulingReady);
   return (
     <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-3)", padding: "var(--space-3)", border: "1px solid var(--border)", borderRadius: "var(--radius)", background: "var(--surface-1)" }}>
@@ -40,6 +41,11 @@ function Row({ n, onRemove, busy }: { n: OrchNode; onRemove: () => void; busy: b
             </span>
           )}
         </div>
+        {n.relayInfo && (
+          <div style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)", marginTop: 4 }}>
+            {relayLine(n.relayInfo, n.networkSpeed, nameOf)}
+          </div>
+        )}
       </div>
       <div style={{ display: "flex", gap: 8, whiteSpace: "nowrap" }}>
         <Link className="btn-ghost" to={`/admin/nodes/${n.id}`} style={sm}>Inspect</Link>
@@ -77,7 +83,7 @@ export function AdminNodesPage() {
 
       {nodes && nodes.length > 0 && (
         <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
-          {nodes.map((n) => <Row key={n.id} n={n} busy={remove.isPending} onRemove={() => onRemove(n)} />)}
+          {nodes.map((n) => <Row key={n.id} n={n} nameOf={(id) => nodes.find((o) => o.id === id)?.name ?? short(id)} busy={remove.isPending} onRemove={() => onRemove(n)} />)}
         </div>
       )}
     </div>

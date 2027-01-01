@@ -10,6 +10,7 @@ import {
 } from "./useDeploy";
 import { gpuChoices, DEFAULT_VRAM_GB, GPU_CHOICES, NO_GPU, SHARED_GPU, WHOLE_GPU } from "./gpuChoice";
 import { ConstraintBuilder, MatchingNodes } from "./ConstraintBuilder";
+import { publicIpAdvice } from "./constraintPresets";
 import { shouldRevealPassword, takesSshKeys, type DeployResult, type TemplateSpec, type Constraint } from "./deploySubmit";
 import { useDeployTerms } from "./useDeployTerms";
 import { DeployTarget } from "./DeployTarget";
@@ -159,6 +160,7 @@ export function DeployPage() {
     // otherwise drops the template's, same rule as bandwidth/GPU/image).
     const lockedConstraints = rec?.constraints ?? [];
     const allConstraints = [...lockedConstraints, ...userConstraints];
+    const publicIp = pinnedNodeId ? null : publicIpAdvice(effBwTier, allConstraints);
 
     const customSpec: TemplateSpec = {
         virtualCpuCores: effCpu,
@@ -478,6 +480,15 @@ export function DeployPage() {
                                 ))}
                             </select>
                             <Hint>{CUSTOMIZE_HINTS.bandwidth}</Hint>
+                            {publicIp && (
+                                <Hint>
+                                    For a busy website or a proxy, choose a node with a public address. Others share a relay&apos;s line.{" "}
+                                    <button type="button" className="btn-ghost" style={{ fontSize: "inherit" }}
+                                        onClick={() => setUserConstraints([...userConstraints, publicIp])}>
+                                        Only nodes with a public address
+                                    </button>
+                                </Hint>
+                            )}
                         </label>
 
                         <div style={{ gridColumn: "1 / -1" }}>
