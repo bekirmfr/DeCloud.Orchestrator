@@ -521,7 +521,10 @@ recipe_busy_line() {
     say "Busy line: the line has 60 Mbps again"
     line_is 60 || die "node A's line could not be made faster"
     wait_for 240 "node A to find out that its line is faster" all_may_get_between 45000 70000
-    between "plan of 50 Mbps next to the greedy VM on the fast line" "$(gets "$middle")" $((part * 7 / 10)) 52000
+    # It is still trying how much more there is, and what is too much isn't shared.
+    sleep 20; again="$(gets "$middle")"
+    line_diary 60
+    between "plan of 50 Mbps next to the greedy VM on the fast line" "$again" $((part * 7 / 10)) 52000
     for VM in "$small" "$middle" "$greedy"; do delete_vm "$VM"; done
     docker rm -f "$SPEED_SERVER" >/dev/null
 }
