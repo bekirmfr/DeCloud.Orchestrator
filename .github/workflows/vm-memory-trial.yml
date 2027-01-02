@@ -1,0 +1,33 @@
+# Trial, not for master: see dev/trials/vm-memory.py.
+name: vm-memory-trial
+on:
+  push:
+    branches: [claude/vm-memory-trial]
+permissions:
+  contents: read
+jobs:
+  trial:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ubuntu-24.04, sha: ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2, url: "https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img" }
+          - { name: ubuntu-22.04, sha: 3b788f8261b332ecda073aae2d3eed458b54a824479c045a4902bc4861932143, url: "https://cloud-images.ubuntu.com/releases/jammy/release-20261213/ubuntu-22.04-server-cloudimg-amd64.img" }
+          - { name: debian-12, sha: 5ed2aa781af2e9a3d686f34cc0c9d0a19fcdcc022afa032d840b522020884e0f, url: "https://cloud.debian.org/images/cloud/bookworm/20260518-2482/debian-12-generic-amd64-20260518-2482.qcow2" }
+          - { name: alpine-3.25, sha: d4b629ff291d20b96d4d8a2bd136bdd355faee3e48fe4352926f68c2a8503c58, url: "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/cloud/alpine-3.25.1-x86_64-cloudinit-r0.qcow2" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Measure
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
+          sudo chmod 666 /dev/kvm
+          cat /sys/kernel/mm/transparent_hugepage/enabled; uname -r; qemu-system-x86_64 --version | head -1; free -m
+          mkdir "$RUNNER_TEMP/trial" && cd "$RUNNER_TEMP/trial"
+          curl -fsSL --retry 3 -o image '${{ matrix.url }}'
+          echo '${{ matrix.sha }}  image' | sha256sum -c
+          python3 "$GITHUB_WORKSPACE/dev/trials/vm-memory.py" image '${{ matrix.name }}' 2
