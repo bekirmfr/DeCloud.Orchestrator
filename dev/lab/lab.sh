@@ -1137,9 +1137,36 @@ blocks_are_there() { # blocks_are_there <node container> <vm id>
         | tail -5  # a store that is still starting would fill the log with every block
 }
 
+# restart_like_wsl <node container>: every program is gone at once, but Windows keeps the kernel. The
+# VMs' bridge stays behind in it, and libvirt can't start their network while it is there.
+restart_like_wsl() {
+    docker exec "$1" bash -c '
+        touch /dev/dxg  # how the node program knows that it runs in WSL
+        systemctl stop decloud-node-agent libvirtd.socket libvirtd-ro.socket libvirtd-admin.socket libvirtd
+        pkill -9 qemu-system; pkill -9 dnsmasq
+        while pgrep qemu-system >/dev/null; do sleep 1; done
+        rm -rf /run/libvirt/network /run/libvirt/qemu
+        systemctl start libvirtd && sleep 10
+        [ -d /sys/class/net/virbr0 ] && [ -z "$(virsh net-list --name | xargs)" ] && [ -z "$(virsh list --name | xargs)" ]' \
+        || die "the restart did not leave the node without its VM network"
+    docker exec "$1" systemctl start decloud-node-agent
+}
+kept_and_answers() { # kept_and_answers <node container> <vm id>
+    docker exec "$1" virsh dominfo "$2" >/dev/null 2>&1 || die "the node replaced its system VM $2 instead of starting it"
+    vm_answers "$1" "$2"
+}
+
 # System VMs change their version only when the operator says so, during
-# maintenance, and a bad version ends with the old VM at work again.
+# maintenance, and a bad version ends with the old VM at work again. A restart
+# of the node replaces none of them.
 recipe_system_vm_update() {
+    say "Update: after a restart that leaves the VM network broken, node B starts its system VMs again"
+    local kept_dht kept_store; kept_dht="$(system_vm "$NODE_B" Dht)"; kept_store="$(system_vm "$NODE_B" BlockStore)"
+    restart_like_wsl "$NODE_B"
+    wait_for 600 "node B's DHT VM to answer" kept_and_answers "$NODE_B" "$kept_dht"
+    wait_for 600 "node B's store VM to answer" kept_and_answers "$NODE_B" "$kept_store"
+    wait_for 600 "node B to be ready again" ready lab-node-b
+
     say "Update: a VM on node B, behind node A's relay, with its copy on node A"
     new_tenant
     local vm; customer_vm lab-customer-vm 1; vm="$VM"
