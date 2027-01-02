@@ -1160,12 +1160,26 @@ kept_and_answers() { # kept_and_answers <node container> <vm id>
 # maintenance, and a bad version ends with the old VM at work again. A restart
 # of the node replaces none of them.
 recipe_system_vm_update() {
+    say "Update: a node says itself how its system VMs are doing"
+    local c; for c in "$NODE_A" "$NODE_B"; do
+        docker cp -q "$ROOT/DeCloud.NodeAgent/cli/decloud" "$c:/usr/local/bin/decloud"
+        docker exec "$c" mkdir -p /usr/local/share/decloud
+        docker cp -q "$ROOT/DeCloud.NodeAgent/cli/system-vms-check.py" "$c:/usr/local/share/decloud/system-vms-check.py"
+        docker exec "$c" chmod 755 /usr/local/bin/decloud
+    done
+    wait_for 300 "node A to find its system VMs well" docker exec "$NODE_A" /usr/local/bin/decloud system-vms check
+    local report; report="$(docker exec "$NODE_A" /usr/local/bin/decloud system-vms check)" || die "node A finds fault with its system VMs: $report"
+    docker exec "$NODE_A" /usr/local/bin/decloud system-vms check --details || die "the details of node A's system VMs failed"
+    [ "$(grep -cE '^(Relay|DHT|Store) +✓ works' <<<"$report")" = 3 ] || die "node A's report lacks a system VM"
+
     say "Update: after a restart that leaves the VM network broken, node B starts its system VMs again"
     local kept_dht kept_store; kept_dht="$(system_vm "$NODE_B" Dht)"; kept_store="$(system_vm "$NODE_B" BlockStore)"
     restart_like_wsl "$NODE_B"
     wait_for 600 "node B's DHT VM to answer" kept_and_answers "$NODE_B" "$kept_dht"
     wait_for 600 "node B's store VM to answer" kept_and_answers "$NODE_B" "$kept_store"
     wait_for 600 "node B to be ready again" ready lab-node-b
+    report="$(docker exec "$NODE_B" /usr/local/bin/decloud system-vms check || true)"; echo "$report"
+    [ "$(grep -c 'the VM started again by itself' <<<"$report")" = 2 ] || die "node B's report hides that its VMs started again"
 
     say "Update: a VM on node B, behind node A's relay, with its copy on node A"
     new_tenant
@@ -1175,10 +1189,6 @@ recipe_system_vm_update() {
     api POST "/api/vms/$vm/direct-access/ports" '{"vmPort":22,"label":"ssh"}' >/dev/null || die "no custom port was opened"
     wait_for 600 "the VM's SSH server on its custom port" port_answers "$vm"
     wait_for 3600 "a full copy on node A" confirmed_from "$vm" 1
-    local c; for c in "$NODE_A" "$NODE_B"; do
-        docker cp -q "$ROOT/DeCloud.NodeAgent/cli/decloud" "$c:/usr/local/bin/decloud"
-        docker exec "$c" chmod 755 /usr/local/bin/decloud
-    done
     local relay dht store; relay="$(system_vm "$NODE_A" Relay)"; dht="$(system_vm "$NODE_A" Dht)"; store="$(system_vm "$NODE_A" BlockStore)"
 
     say "Update: a new version waits, and the node refuses it while it takes VMs"
