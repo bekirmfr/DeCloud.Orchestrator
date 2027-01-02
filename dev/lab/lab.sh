@@ -511,14 +511,16 @@ recipe_busy_line() {
     again="$(gets "$middle" 60)"
     line_diary 60
     between "plan of 50 Mbps next to the greedy VM" "$again" $((part * 7 / 10)) 52000
-    between "plan of 10 Mbps next to the greedy VM" "$(gets "$small")" $((part * 14 / 100)) 10800
+    between "plan of 10 Mbps next to the greedy VM" "$(gets "$small" 60)" $((part * 14 / 100)) 10800
 
     say "Busy line: the line has only 10 Mbps now, and nobody tells the node"
     line_is 10 || die "node A's line could not be made slower"
     wait_for 120 "node A to find out that its line is slower" all_may_get_between 3000 12000
     sleep 20; say "Busy line: now all VMs together may get $(all_may_get) kbit/s"
     # 5 of 25 parts of about 9 Mbps
-    between "plan of 50 Mbps next to the greedy VM on the slow line" "$(gets "$middle")" 1200 9000
+    again="$(gets "$middle" 60)"
+    line_diary 90
+    between "plan of 50 Mbps next to the greedy VM on the slow line" "$again" 1200 9000
 
     say "Busy line: the line has 60 Mbps again"
     line_is 60 || die "node A's line could not be made faster"
