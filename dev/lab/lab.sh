@@ -455,6 +455,9 @@ recipe_busy_line() {
     slow_line || die "node A's line could not be made slower"
     start_speed_server || die "no server to test the speed with"
     on_node "$NODE_A" -fsS -X POST -H 'Content-Type: application/json' -d '{}' http://localhost/api/orchestrator/evaluate >/dev/null || die "node A was not evaluated"
+    # As if it had always had this line: what it learned before is from the lab's own, 200 times faster.
+    docker exec "$NODE_A" sh -c 'systemctl stop decloud-node-agent; rm -f /var/lib/decloud/vms/line-speed.json; systemctl start decloud-node-agent' || die "node A did not start again"
+    wait_for 120 "node A's program to answer" on_node "$NODE_A" -fsS -o /dev/null http://localhost/api/node/snapshot
     new_tenant
     line="$(api GET "/api/nodes/$A_ID" | jq '.networkSpeed.downloadBitsPerSecond / 1000 | floor')"
     between "node A's line as measured" "$line" 25000 66000
