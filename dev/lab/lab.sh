@@ -463,7 +463,7 @@ recipe_busy_line() {
     # As if it had always had this line: what it learned before is from the lab's own, 200 times faster.
     docker exec "$NODE_A" sh -c 'systemctl stop decloud-node-agent; rm -f /var/lib/decloud/vms/line-speed.json
         mkdir -p /etc/systemd/system/decloud-node-agent.service.d
-        printf "[Service]\nEnvironment=Logging__LogLevel__DeCloud.NodeAgent.Infrastructure.Services.LineSharing=Debug\n" >/etc/systemd/system/decloud-node-agent.service.d/line.conf
+        printf "[Service]\nEnvironment=Logging__LogLevel__DeCloud=Debug\n" >/etc/systemd/system/decloud-node-agent.service.d/line.conf
         systemctl daemon-reload; systemctl start decloud-node-agent' || die "node A did not start again"
     wait_for 120 "node A's program to answer" on_node "$NODE_A" -fsS -o /dev/null http://localhost/api/node/snapshot
     new_tenant
