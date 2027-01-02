@@ -1,8 +1,8 @@
 import type { VmIngressConfig } from "./webAddresses";
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import type { Api } from "../../api/client";
-import { vmActionOrdinal } from "./vmStatus";
-import type { VmMove } from "./migration";
+import { normalizeStatus, vmActionOrdinal } from "./vmStatus";
+import type { ArrivingBlocks, VmMove } from "./migration";
 import type { VmCheck } from "./vmCheck";
 import type { VmUpgrade, VmUpgradeFailure } from "./upgrade";
 import type { VmLogEntry } from "./vmActivity";
@@ -133,6 +133,8 @@ export interface VmDetail {
   lastCheck?: VmCheck | null;                // what its owner's last test from inside found
   messages?: VmLogEntry[] | null;            // its log, oldest first
   copyProgress?: VmCopyProgress | null;
+  /** Only while its node gets the disk from a snapshot or a copy. */
+  diskBuild?: ArrivingBlocks | null;
   lastLazysyncAt?: string | null;            // when a full copy was last found
   currentManifestBlockCount?: number | null; // blocks of that copy; null = there is none
   copyReaders?: CopyReaders | null;          // who can read that copy; null = not seen yet
@@ -168,9 +170,10 @@ export function useVm(api: Api, id: string) {
     enabled: !!id,
     // The copies are counted every few minutes, and no event announces the result. A
     // migration and a restart do announce their steps; this is for when the live connection is down.
+    // A new VM may wait for its disk, which is not announced.
     refetchInterval: (query) => {
       const vm = query.state.data?.vm;
-      return vm?.move || vm?.upgrade || vm?.isRestarting ? 10_000 : vm?.spec.replicationFactor ? 60_000 : false;
+      return vm?.move || vm?.upgrade || vm?.isRestarting || (vm && normalizeStatus(vm.status) === "Provisioning") ? 10_000 : vm?.spec.replicationFactor ? 60_000 : false;
     },
   });
 }

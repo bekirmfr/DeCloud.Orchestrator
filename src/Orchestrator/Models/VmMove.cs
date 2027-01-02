@@ -27,7 +27,7 @@ public enum VmMoveStep
 /// goes through <see cref="VmMoveStep.Stopping"/> and <see cref="VmMoveStep.Starting"/>.
 /// The same for one that goes back to a snapshot (<see cref="SnapshotId"/>).
 /// </summary>
-public class VmMove
+public class VmMove : ArrivingBlocks
 {
     public string SourceNodeId { get; set; } = string.Empty;
     public string TargetNodeId { get; set; } = string.Empty;
@@ -66,7 +66,20 @@ public class VmMove
     /// <summary>When the VM was told to shut down.</summary>
     public DateTime? OffSince { get; set; }
 
-    /// <summary>How many of the disk's blocks (1 MB each) the new node has. Null before the first count.</summary>
+    public override bool Count(int there, int total, DateTime now)
+    {
+        if (there > (BlocksThere ?? 0)) LastProgressAt = now;
+        return base.Count(there, total, now);
+    }
+
+    /// <summary>The version that the old node made after the VM was shut down.</summary>
+    public int? LastVersion { get; set; }
+}
+
+/// <summary>How far the blocks of a disk are that a node gets, and how fast they arrive.</summary>
+public class ArrivingBlocks
+{
+    /// <summary>How many of the disk's blocks (1 MB each) are there. Null before the first count.</summary>
     public int? BlocksThere { get; set; }
     public int? BlocksTotal { get; set; }
 
@@ -80,11 +93,10 @@ public class VmMove
     // The blocks are counted every few seconds, but one can take longer than that to arrive.
     private static readonly TimeSpan ReadingTime = TimeSpan.FromMinutes(1);
 
-    /// <summary>Notes how many blocks the new node has now. False if that changes nothing.</summary>
-    public bool Count(int there, int total, DateTime now)
+    /// <summary>Notes how many blocks are there now. False if that changes nothing.</summary>
+    public virtual bool Count(int there, int total, DateTime now)
     {
         var changed = BlocksThere != there || BlocksTotal != total;
-        if (changed && there > (BlocksThere ?? 0)) LastProgressAt = now;
         (BlocksThere, BlocksTotal) = (there, total);
 
         if (there >= total)
@@ -100,7 +112,4 @@ public class VmMove
         }
         return changed;
     }
-
-    /// <summary>The version that the old node made after the VM was shut down.</summary>
-    public int? LastVersion { get; set; }
 }

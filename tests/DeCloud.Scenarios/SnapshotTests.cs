@@ -87,6 +87,9 @@ public sealed class SnapshotTests(Stack stack)
         var made = await Tenant.ReadAsync(await api.PostAsJsonAsync($"{snapshots}/{second}/vm", new { name = "from-a-snapshot" }), "new VM");
         var newId = made.GetProperty("data").GetString()!;
         Assert.NotEqual(vmId, newId);
+        await Stack.Eventually("the new VM to say how much of its disk is there", TimeSpan.FromMinutes(2), async () =>
+            (await owner.GetVmAsync(newId)).GetProperty("vm").GetProperty("diskBuild") is { ValueKind: JsonValueKind.Object } disk &&
+            disk.GetProperty("blocksThere").GetInt32() is > 0 and < Blocks && disk.GetProperty("blocksTotal").GetInt32() == Blocks);
         var copy = await owner.WaitForVmAsync(newId, VmStatus.Running, TimeSpan.FromMinutes(3));
         Assert.Equal(vm.GetProperty("spec").GetProperty("diskBytes").GetInt64(), copy.GetProperty("spec").GetProperty("diskBytes").GetInt64());
 

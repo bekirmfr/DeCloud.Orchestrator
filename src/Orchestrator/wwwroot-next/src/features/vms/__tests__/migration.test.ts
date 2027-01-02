@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { canMigrate, isSwitchingOver, moveStages, vmBadge, whatHappens, type VmMove } from "../migration";
+import { canMigrate, diskStages, isSwitchingOver, moveStages, vmBadge, whatHappens, type VmMove } from "../migration";
 
 const move = (step: VmMove["step"], more: Partial<VmMove> = {}): VmMove => ({ targetNodeName: "b", waitForOwner: false, step, ...more });
 const vm = { status: "Running", complianceHold: false, move: null, spec: { virtualCpuCores: 1, memoryBytes: 1, diskBytes: 1 } } as const;
@@ -48,5 +48,17 @@ describe("migration", () => {
     expect(detail("LastCopy", 2200, 13.2)).toBe("The VM is off. 2,200 of 2,225 blocks · 13 blocks/min · about 2 min left");
     expect(detail("Copying", 141, 0.2)).toBe("Your VM keeps running. 141 of 2,225 blocks · almost nothing copied lately");
     expect(detail("LastCopy", 2225, 13.2)).toBe("The VM is off. 2,225 of 2,225 blocks");
+  });
+  it("shows how much of a new VM's disk is there until it starts", () => {
+    const disk = (blocksThere: number, more = {}) =>
+      diskStages({ status: "Provisioning", diskBuild: { blocksThere, blocksTotal: 202, blocksPerMinute: 20 }, ...more });
+    expect(disk(102)![0]).toEqual({
+      label: "Get the disk from its copy", state: "now", percent: 50, detail: "102 of 202 blocks · 20 blocks/min · about 5 min left",
+    });
+    expect(disk(0, { fromSnapshot: { snapshotId: "s", vmId: "v" } })![0]!.label).toBe("Get the disk from the snapshot");
+    expect(disk(202)!.map((s) => s.state)).toEqual(["done", "now"]);
+    expect(disk(102, { status: "Running" })).toBeNull();
+    expect(disk(102, { move: move("Starting") })).toBeNull(); // the migration says it
+    expect(disk(102, { diskBuild: null })).toBeNull();         // from an image, or an older node
   });
 });
