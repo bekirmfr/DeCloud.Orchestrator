@@ -118,6 +118,7 @@ public sealed class ProcessorTestRun(string who, int cores, TimeSpan round)
     private double _fastestCore;
     private List<byte[]> _starts = [];
     private long? _started;
+    private (TimeSpan Took, byte[] Fingerprint)? _done;
 
     public string Id { get; } = Guid.NewGuid().ToString("N");
     public string Who => who;
@@ -134,15 +135,37 @@ public sealed class ProcessorTestRun(string who, int cores, TimeSpan round)
         }
     }
 
-    /// <summary>Stops the clock. Null when there is no open round or the answer has the wrong size.</summary>
+    /// <summary>
+    /// Stops the clock: the work is done, and the answers with this fingerprint are on their way.
+    /// On a slow line they can take longer than the work. False when there is no open round.
+    /// </summary>
+    public bool Done(byte[] fingerprint)
+    {
+        lock (_lock)
+        {
+            if (_started is not { } started) return false;
+            _started = null;
+            _done = (Stopwatch.GetElapsedTime(started), fingerprint);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// How long the round took: until its fingerprint came, or else these answers (older nodes and
+    /// the program in VMs send no fingerprint). Null when there is no open round, or the answers
+    /// have the wrong size or are not those of the fingerprint.
+    /// </summary>
     public TimeSpan? Arrived(IReadOnlyList<byte[]> states)
     {
         lock (_lock)
         {
-            if (_started is not { } started) return null;
-            _started = null; // each round is answered once
+            // First the clock. The fingerprint takes time of its own.
+            TimeSpan? arrived = _started is { } started ? Stopwatch.GetElapsedTime(started) : null;
+            var done = _done;
+            (_started, _done) = (null, null); // each round is answered once
             if (states.Count != _starts.Count || states.Any(s => s?.Length != Pieces * ProcessorWork.StateBytes)) return null;
-            return Stopwatch.GetElapsedTime(started);
+            if (done == null) return arrived;
+            return ProcessorWork.Fingerprint(states).AsSpan().SequenceEqual(done.Value.Fingerprint) ? done.Value.Took : null;
         }
     }
 
