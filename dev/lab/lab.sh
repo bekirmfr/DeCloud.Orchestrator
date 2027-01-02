@@ -446,9 +446,11 @@ small_is_limited() { docker exec "$NODE_A" tc class show dev vms-in | grep -q 'c
 # What all VMs on node A together may get now, in kbit/s, and whether that is <from> to <to>
 all_may_get() { docker exec "$NODE_A" tc class show dev vms-in | awk '$3 == "1:1" {for (i = 1; i < NF; i++) if ($i == "rate") r = $(i + 1)}
     END {n = r + 0; if (r ~ /Gbit/) n *= 1000000; else if (r ~ /Mbit/) n *= 1000; else if (r !~ /Kbit/) n /= 1000; print int(n)}'; }
-# What the node allowed all VMs in each of the last 15 seconds, to see why a speed is what it is.
-note_all_may_get() { docker exec -d "$NODE_A" sh -c 'while :; do tc class show dev vms-in 2>/dev/null | sed -n "s/.*htb 1:1 root.* rate \([^ ]*\).*/\1/p" >>/tmp/all-may-get; sleep 1; done'; }
-noted() { docker exec "$NODE_A" tail -15 /tmp/all-may-get | tr '\n' ' '; }
+# line_diary <seconds>: what went through, the ping and what the node allowed, to see why a speed is what it is
+line_diary() {
+    say "Busy line: the last $1 seconds, as down/up Mbps, ping in ms, at most down/up"
+    docker exec "$NODE_A" sh -c "grep 'Line: ' /var/log/decloud/agent.log | tail -n $1" | sed 's/.*Line: //; s/ Mbps, ping / /; s/ ms, now at most / /; s/ Mbps$//' | paste -sd'|' | sed 's/|/ | /g'
+}
 all_may_get_between() { local now; now="$(all_may_get)"; [ "$now" -ge "$1" ] && [ "$now" -le "$2" ]; }
 all_cards_shaped() { [ "$(shaped_cards)" = "$(docker exec "$NODE_A" sh -c 'ls /sys/class/net/virbr0/brif | wc -l')" ]; }
 
@@ -459,7 +461,10 @@ recipe_busy_line() {
     start_speed_server || die "no server to test the speed with"
     on_node "$NODE_A" -fsS -X POST -H 'Content-Type: application/json' -d '{}' http://localhost/api/orchestrator/evaluate >/dev/null || die "node A was not evaluated"
     # As if it had always had this line: what it learned before is from the lab's own, 200 times faster.
-    docker exec "$NODE_A" sh -c 'systemctl stop decloud-node-agent; rm -f /var/lib/decloud/vms/line-speed.json; systemctl start decloud-node-agent' || die "node A did not start again"
+    docker exec "$NODE_A" sh -c 'systemctl stop decloud-node-agent; rm -f /var/lib/decloud/vms/line-speed.json
+        mkdir -p /etc/systemd/system/decloud-node-agent.service.d
+        printf "[Service]\nEnvironment=Logging__LogLevel__DeCloud.NodeAgent.Infrastructure.Services.LineSharing=Debug\n" >/etc/systemd/system/decloud-node-agent.service.d/line.conf
+        systemctl daemon-reload; systemctl start decloud-node-agent' || die "node A did not start again"
     wait_for 120 "node A's program to answer" on_node "$NODE_A" -fsS -o /dev/null http://localhost/api/node/snapshot
     new_tenant
     line="$(api GET "/api/nodes/$A_ID" | jq '.networkSpeed.downloadBitsPerSecond / 1000 | floor')"
@@ -485,10 +490,9 @@ recipe_busy_line() {
     say "Busy line: a VM without a limit takes all it can get, over 16 connections"
     alone="$(gets "$middle")"
     in_vm "$NODE_A" "$greedy" "for i in \$(seq 16); do setsid sh -c 'while :; do curl -s -o /dev/null $SPEED_URL; sleep 1; done' >/dev/null 2>&1 </dev/null & done" || die "VM $greedy doesn't start"
-    note_all_may_get
     sleep 10
     beside="$(gets "$middle")"
-    say "Busy line: all VMs together were allowed $(noted)"
+    line_diary 240
     # 5 of 25 parts, and those of the node's own VMs that need nothing now.
     part=$((line * 95 / 100 * 5 / 25))
     # The same without sharing, to see that it is what makes the difference.
@@ -502,7 +506,8 @@ recipe_busy_line() {
     say "Busy line: the node's program starts again and shares the line among the running VMs"
     docker exec "$NODE_A" systemctl restart decloud-node-agent
     wait_for 300 "node A to share its line again" all_cards_shaped
-    again="$(gets "$middle")"; say "Busy line: all VMs together were allowed $(noted)"
+    again="$(gets "$middle")"
+    line_diary 60
     between "plan of 50 Mbps next to the greedy VM" "$again" $((part * 7 / 10)) 52000
     between "plan of 10 Mbps next to the greedy VM" "$(gets "$small")" $((part * 14 / 100)) 10800
 
