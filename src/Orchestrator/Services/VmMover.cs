@@ -811,6 +811,8 @@ public sealed class VmMover : BackgroundService
         if (vm.Status == VmStatus.Running)
         {
             if (vm.Upgrade?.SnapshotId == vm.Move!.SnapshotId) vm.Upgrade!.WentBack = true;
+            if (await _dataStore.GetSnapshotAsync(vm.Move.SnapshotId!) is { WalletEncryptedPassword: { } password })
+                vm.Spec.WalletEncryptedPassword = password; // the disk has the password of that time
             await EndAsync(vm, "The VM went back to the snapshot and runs again.", VmMessageLevel.Info);
         }
         else if (vm.Status is VmStatus.Error or VmStatus.Stopped)

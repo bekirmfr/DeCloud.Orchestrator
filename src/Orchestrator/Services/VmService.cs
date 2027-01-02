@@ -138,6 +138,7 @@ public class VmService : IVmService
         spec.DiskBytes = Math.Max(spec.DiskBytes, snapshot.DiskBytes);
         spec.Constraints = source.Spec.Constraints?.ToList();
         spec.CloudInitUserData = null; // everything is set up on the disk already
+        spec.WalletEncryptedPassword = snapshot.WalletEncryptedPassword ?? spec.WalletEncryptedPassword;
         spec.ComputePointCost = (await _configService.GetConfigAsync()).PointsFor(spec);
         var vm = new VirtualMachine
         {

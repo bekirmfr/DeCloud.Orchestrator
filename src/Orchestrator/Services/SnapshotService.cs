@@ -72,7 +72,7 @@ public sealed class SnapshotService(
             {
                 OwnerId = ownerId, Name = name, VmId = vm.Id, VmName = vm.Name, NodeId = node.Id,
                 Architecture = node.Architecture, DiskBytes = vm.Spec.DiskBytes, Copies = numberOfCopies,
-                DeleteAt = deleteAt,
+                DeleteAt = deleteAt, WalletEncryptedPassword = vm.Spec.WalletEncryptedPassword,
             };
             // Before the node is asked, or its store could take the blocks for those of something unknown.
             await dataStore.AddSnapshotAsync(snapshot);
