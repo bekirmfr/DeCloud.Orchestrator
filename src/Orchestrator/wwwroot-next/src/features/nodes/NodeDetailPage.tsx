@@ -2,6 +2,7 @@ import { useParams, Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import { sameAddress } from "../../auth/deriveStatus";
 import { useNode, useMyNodeEarnings, nodeStatus } from "./useNodes";
+import { DeployLink } from "../deploy/DeployChooser";
 import { NodeEarnings, NodeHead, NodeMachine, NodeNumbers, NodeOverview } from "./NodeSections";
 import { NodeTermsForm } from "./TermsViews";
 import { AddressListCredit } from "./Place";
@@ -32,7 +33,7 @@ export function NodeDetailPage() {
             <Link className="btn-ghost" to="/nodes" style={{ alignSelf: "start", fontSize: "var(--text-sm)" }}>← Back to nodes</Link>
             <NodeHead node={n} badge={owner ? "Your node" : undefined}>
                 {takesVms
-                    ? <Link className="btn-primary" to={`/deploy?node=${n.id}`}>Deploy here</Link>
+                    ? <DeployLink className="btn-primary" node={n.id}>Deploy here</DeployLink>
                     : <button className="btn-primary" disabled title="This node takes no new VMs now">Deploy here</button>}
             </NodeHead>
             <NodeOverview node={n} />
