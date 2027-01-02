@@ -27,6 +27,13 @@ public sealed class SnapshotTests(Stack stack)
         using var api = owner.Api();
         var snapshots = $"/api/vms/{vmId}/snapshots";
 
+        // What the owner's wallet locked. The server can't read it and only keeps it.
+        async Task SavePasswordAsync(string locked) => await Tenant.ReadAsync(
+            await api.PostAsJsonAsync($"/api/vms/{vmId}/secure-password", new { encryptedPassword = locked }), "save the password");
+        async Task<string?> SavedPasswordAsync(string id) => (await Tenant.ReadAsync(
+            await api.GetAsync($"/api/vms/{id}/encrypted-password"), "saved password")).GetProperty("data").GetProperty("encryptedPassword").GetString();
+        await SavePasswordAsync("the first");
+
         var first = await TakeAsync(api, vmId, "before the update");
         // One at a time: nobody pays for one that is not ready.
         Assert.Equal(HttpStatusCode.Conflict, (await api.PostAsJsonAsync(snapshots, new { name = "too soon", copies = 1 })).StatusCode);
@@ -71,6 +78,7 @@ public sealed class SnapshotTests(Stack stack)
         Assert.Equal(0m, bill.GetProperty("resources").GetProperty("replication").GetDecimal());
 
         // Going back: the VM is off for a moment and runs again on its node.
+        await SavePasswordAsync("changed after the snapshot");
         await Tenant.ReadAsync(await api.PostAsync($"{snapshots}/{second}/go-back", null), "go back");
         Assert.Equal(HttpStatusCode.Conflict, (await api.DeleteAsync($"{snapshots}/{second}")).StatusCode);
         await Stack.Eventually("the VM to have gone back", TimeSpan.FromMinutes(3), async () =>
@@ -78,6 +86,9 @@ public sealed class SnapshotTests(Stack stack)
                 .Any(m => m.GetProperty("text").GetString()!.StartsWith("The VM went back to the snapshot", StringComparison.Ordinal)));
         var back = await owner.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.FromMinutes(1));
         Assert.Equal(vm.GetProperty("nodeId").GetString(), back.GetProperty("nodeId").GetString());
+
+        Assert.Equal("the first", await SavedPasswordAsync(vmId)); // as on the disk that it has again
+        await SavePasswordAsync("changed once more");
 
         // The snapshot stays when its VM is deleted, and a new VM can be made from it.
         await owner.DeleteVmAsync(vmId);
@@ -88,6 +99,7 @@ public sealed class SnapshotTests(Stack stack)
         var newId = made.GetProperty("data").GetString()!;
         Assert.NotEqual(vmId, newId);
         var copy = await owner.WaitForVmAsync(newId, VmStatus.Running, TimeSpan.FromMinutes(3));
+        Assert.Equal("the first", await SavedPasswordAsync(newId));
         Assert.Equal(vm.GetProperty("spec").GetProperty("diskBytes").GetInt64(), copy.GetProperty("spec").GetProperty("diskBytes").GetInt64());
 
         await Tenant.ReadAsync(await api.DeleteAsync($"{snapshots}/{second}"), "delete the second snapshot");

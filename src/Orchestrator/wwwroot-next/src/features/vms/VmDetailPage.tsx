@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useParams, Link, useNavigate, Outlet } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import { revealPassword } from "./walletPassword";
+import { ChangePassword } from "./ChangePassword";
 import { useVm, useVmAction, useDeleteVm, useVmMetrics, type CopyVersions, type VmDetail, type VmMetrics } from "./useVms";
 import { allowedActions, normalizeStatus, unpaidStopTime, wasStoppedUnpaid, type BadgeTone, type VmAction } from "./vmStatus";
 import { copySummary } from "./vmCopies";
@@ -309,6 +310,7 @@ export function VmDetailPage() {
         <a href={`/app/vms/${id}/terminal`} target="_blank" rel="noopener noreferrer" className="btn-ghost">Terminal ↗</a>
         <a href={`/app/vms/${id}/files`} target="_blank" rel="noopener noreferrer" className="btn-ghost">Files ↗</a>
         <RevealPasswordButton vmId={id} />
+        {isOwner && <ChangePassword vm={vm} />}
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))", gap: "var(--space-4)" }}>

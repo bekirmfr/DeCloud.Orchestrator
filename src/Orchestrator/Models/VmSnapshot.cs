@@ -81,6 +81,9 @@ public class VmSnapshot
     /// <summary>Since when its owner has no credit for it.</summary>
     public DateTime? UnpaidSince { get; set; }
 
+    /// <summary>The VM's saved password when it was taken, locked with the owner's wallet: the one that is on this disk.</summary>
+    public string? WalletEncryptedPassword { get; set; }
+
     /// <summary>In the block stores, or on its way there.</summary>
     [BsonIgnore]
     public bool IsKept => State is VmSnapshotState.Copying or VmSnapshotState.Ready;

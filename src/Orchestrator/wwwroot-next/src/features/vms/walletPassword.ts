@@ -14,8 +14,8 @@ interface EncryptedPasswordResponse {
   isSecured: boolean;
 }
 
-/** Encrypt the plaintext with a wallet-derived key and store the envelope.
- *  Called once, from the deploy password reveal. */
+/** Encrypt the plaintext with a wallet-derived key and store the envelope, in place of
+ *  an earlier one: from the deploy password reveal, and when the password is changed. */
 export async function saveEncryptedPassword(
   api: Api,
   vmId: string,
@@ -35,7 +35,7 @@ export async function saveEncryptedPassword(
   await giveLock(api, signature).catch(() => {});
 }
 
-const NOT_SAVED = "No saved password for this VM — it was only shown once, at deploy time.";
+export const NOT_SAVED = "No saved password for this VM — it was only shown once, at deploy time.";
 
 /** Fetch the stored envelope and decrypt it with the wallet. Throws a friendly
  *  message if the VM has no saved password (it was only shown at deploy time). */
