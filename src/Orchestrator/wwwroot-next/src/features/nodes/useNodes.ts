@@ -51,7 +51,8 @@ export interface OrchNode {
   totalEarned?: number;
   totalResources?: NodeResources;
   usedResources?: NodeResources;
-  allocatedResources?: NodeResources;
+  allocatedResources?: NodeResources; // what the node offers, never more than the total
+  freeResources?: NodeResources;      // what a new VM can still get of it
   reservedResources?: NodeResources;
   networkSpeed?: NetworkSpeed | null;
   runningVms?: number;             // customers' VMs that share the line now
