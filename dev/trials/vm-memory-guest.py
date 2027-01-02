@@ -2,7 +2,7 @@
 import glob, hashlib, mmap, os, sys, time
 
 MB = 1 << 20
-out = open("/dev/ttyS0", "w")
+out = open("/dev/ttyS1", "w")  # not the login screen: its start cuts everyone else off
 block = os.urandom(MB)
 
 

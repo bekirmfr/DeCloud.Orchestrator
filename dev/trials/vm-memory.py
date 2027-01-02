@@ -21,14 +21,14 @@ write_files:
     encoding: b64
     content: {guest}
 runcmd:
-  - [sh, -c, "nohup python3 /root/guest.py >/dev/ttyS0 2>&1 &"]
+  - [sh, -c, "nohup python3 /root/guest.py >/dev/ttyS1 2>&1 &"]
 """)
     open("meta-data", "w").write(f"instance-id: {tag}\nlocal-hostname: trial\n")
     subprocess.run(["cloud-localds", f"{tag}.iso", "user-data", "meta-data"], check=True)
     vm = subprocess.Popen(["qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host", "-smp", "2", "-m", "2048", "-display", "none",
                            "-drive", f"file={tag}.qcow2,if=virtio", "-drive", f"file={tag}.iso,if=virtio,format=raw,readonly=on",
                            "-device", f"virtio-balloon-pci,free-page-reporting={reporting}", "-nic", "user,model=virtio",
-                           "-serial", f"file:{tag}.log", "-monitor", "none"])
+                           "-serial", f"file:{tag}.screen", "-serial", f"file:{tag}.log", "-monitor", "none"])
     seen, got, start = 0, collections.defaultdict(list), time.time()
     try:
         while time.time() - start < 900:
@@ -38,9 +38,12 @@ runcmd:
                 got[what].append((value, host_mb(vm.pid)))
                 print(f"{tag} {time.time() - start:5.0f}s host={host_mb(vm.pid):5} MB  {what} {value}", flush=True)
             seen = len(marks)
+            if not seen and time.time() - start > 200:
+                break
             if got.get("end"):
                 return got
-        print("\n".join(open(f"{tag}.log", errors="replace").read().splitlines()[-60:]))
+        for end in ("screen", "log"):
+            print("\n".join(open(f"{tag}.{end}", errors="replace").read().splitlines()[-40:]))
         sys.exit(f"{tag} did not finish")
     finally:
         vm.kill(); vm.wait()
