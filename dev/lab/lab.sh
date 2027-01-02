@@ -1167,8 +1167,8 @@ recipe_system_vm_update() {
         docker cp -q "$ROOT/DeCloud.NodeAgent/cli/system-vms-check.py" "$c:/usr/local/share/decloud/system-vms-check.py"
         docker exec "$c" chmod 755 /usr/local/bin/decloud
     done
+    wait_for 300 "node A to find its system VMs well" docker exec "$NODE_A" /usr/local/bin/decloud system-vms check
     local report; report="$(docker exec "$NODE_A" /usr/local/bin/decloud system-vms check)" || die "node A finds fault with its system VMs: $report"
-    echo "$report"
     docker exec "$NODE_A" /usr/local/bin/decloud system-vms check --details || die "the details of node A's system VMs failed"
     [ "$(grep -cE '^(Relay|DHT|Store) +✓ works' <<<"$report")" = 3 ] || die "node A's report lacks a system VM"
 
