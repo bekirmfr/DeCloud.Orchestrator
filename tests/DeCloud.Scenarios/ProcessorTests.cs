@@ -86,6 +86,42 @@ public sealed class ProcessorTests(Stack stack)
         await DeregisterAsync(other, otherId);
     }
 
+    [Fact]
+    public async Task A_slow_line_does_not_make_the_processor_slow()
+    {
+        var (nodeId, token) = await new Operator(stack).RegisterAsync();
+        using var node = stack.NewClient(token);
+
+        var fast = await FastestCoreAsync(TimeSpan.Zero);
+        // The answers take several times as long as the work (0.1 seconds here).
+        var slow = await FastestCoreAsync(TimeSpan.FromSeconds(0.5));
+        Assert.InRange(slow, fast / 3, fast * 3);
+
+        // Who stops the clock with one fingerprint can't come with other answers.
+        var step = await StartAsync(node, 4);
+        var states = Work(step);
+        Assert.Equal(HttpStatusCode.NoContent, (await DoneAsync(step, [new byte[32]])).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await DoneAsync(step, states)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await AnswerAsync(node, step, states)).StatusCode);
+        await DeregisterAsync(node, nodeId);
+
+        async Task<long> FastestCoreAsync(TimeSpan sending)
+        {
+            var step = await StartAsync(node, 1);
+            while (!step.TryGetProperty("result", out _))
+            {
+                var states = Work(step);
+                Assert.Equal(HttpStatusCode.NoContent, (await DoneAsync(step, states)).StatusCode);
+                await Task.Delay(sending);
+                step = await PlainAsync(await AnswerAsync(node, step, states));
+            }
+            return step.GetProperty("result").GetProperty("fastestCore").GetInt64();
+        }
+
+        Task<HttpResponseMessage> DoneAsync(JsonElement step, List<byte[]> states) =>
+            node.PostAsJsonAsync($"{Path}/{step.GetProperty("testId").GetString()}/done", new { fingerprint = ProcessorWork.Fingerprint(states) });
+    }
+
     /// <summary>Lets the orchestrator measure this node, which does all the work on one core.</summary>
     internal static async Task MeasureAsync(HttpClient node, int cores)
     {

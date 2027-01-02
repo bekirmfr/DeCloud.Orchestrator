@@ -25,7 +25,15 @@ public class ProcessorTestController(ProcessorTest tests, DataStore dataStore) :
         return tests.Start(nodeId, request.Cores);
     }
 
-    /// <summary>The round is done. The result is stored with the node.</summary>
+    /// <summary>The round's work is done, its answers follow. Older nodes only send the answers.</summary>
+    [HttpPost("{testId}/done")]
+    public IActionResult Done(string testId, [FromBody] ProcessorTestDone done)
+    {
+        if (NodeId is not { } nodeId || tests.Find(nodeId) is not { } run || run.Id != testId) return NotFound();
+        return run.Done(done.Fingerprint) ? NoContent() : BadRequest();
+    }
+
+    /// <summary>The answers of the round. The result is stored with the node.</summary>
     [HttpPost("{testId}/next")]
     public async Task<ActionResult<ProcessorTestStep>> Next(string testId, [FromBody] ProcessorTestAnswer answer, CancellationToken ct)
     {
