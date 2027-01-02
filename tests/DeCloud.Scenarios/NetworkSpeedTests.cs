@@ -77,24 +77,24 @@ public sealed class NetworkSpeedTests
         using var node = _stack.NewClient(token);
         using var other = _stack.NewClient(otherToken);
 
-        // Done, says the node, without having read to the end.
+        // It says that more has arrived than it read.
         var test = $"{Path}/{(await StartAsync(node)).GetProperty("testId").GetString()}";
         Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync($"{test}/download/0")).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await node.PostAsync($"{test}/upload/0", new ByteArrayContent([1]))).StatusCode);
-        var codes = await DownloadAsync(node, test, 4);
+        var parts = await DownloadAsync(node, test, 16, 100_000);
         Assert.Equal(HttpStatusCode.Conflict, (await node.GetAsync($"{test}/download/0")).StatusCode);
-        codes[3] = new string('0', codes[3].Length);
-        Assert.Equal(HttpStatusCode.BadRequest, (await node.PostAsJsonAsync($"{test}/next", new { codes })).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await node.PostAsJsonAsync($"{test}/next", new { codes })).StatusCode);
+        parts[3] = parts[3] with { Bytes = 50_000_000 };
+        Assert.Equal(HttpStatusCode.BadRequest, (await node.PostAsJsonAsync($"{test}/next", new { parts })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await node.PostAsJsonAsync($"{test}/next", new { parts })).StatusCode);
 
-        // It uploads less than it was asked for.
+        // It hopes that a short burst counts as the speed of its line.
         var step = await StartAsync(node);
         test = $"{Path}/{step.GetProperty("testId").GetString()}";
-        while (step.GetProperty("direction").GetString() == "download")
-            step = await NextAsync(node, test, await DownloadAsync(node, test, 4));
-        for (var i = 0; i < 4; i++)
-            Assert.Equal(HttpStatusCode.BadRequest, (await node.PostAsync($"{test}/upload/{i}", new ByteArrayContent([1]))).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await node.PostAsJsonAsync($"{test}/next", new { codes = Array.Empty<string>() })).StatusCode);
+        await NextAsync(node, test, await DownloadAsync(node, test, 16, 100_000));
+        await node.PostAsync($"{test}/upload/0", new ByteArrayContent(new byte[1_000_000]));
+        step = await NextAsync(node, test, []);
+        Assert.Equal(1_280_000, step.GetProperty("result").GetProperty("downloadBitsPerSecond").GetInt64());
+        Assert.Equal(800_000, step.GetProperty("result").GetProperty("uploadBitsPerSecond").GetInt64());
 
         // One test at a time: the other node waits until the line is free.
         step = await StartAsync(node);
@@ -106,7 +106,6 @@ public sealed class NetworkSpeedTests
 
         // The line is not a node's toy: three tests in ten minutes.
         Assert.Equal(HttpStatusCode.TooManyRequests, (await node.PostAsync(Path, null)).StatusCode);
-        Assert.False((await NodeAsync(node, nodeId)).TryGetProperty("networkSpeed", out _));
         await DeregisterAsync(node, nodeId);
         await DeregisterAsync(other, otherId);
     }
@@ -129,38 +128,40 @@ public sealed class NetworkSpeedTests
     {
         var step = await StartAsync(node);
         var test = $"{Path}/{step.GetProperty("testId").GetString()}";
-        while (!step.TryGetProperty("result", out _))
-        {
-            var bytes = step.GetProperty("bytesPerConnection").GetInt32();
-            var codes = new List<string>();
-            if (step.GetProperty("direction").GetString() == "download")
-            {
-                codes = await DownloadAsync(node, test, step.GetProperty("connections").GetInt32());
-                if (downloadMbps is { } mbps)
-                    await Task.Delay(TimeSpan.FromSeconds(bytes * codes.Count * 8 / (mbps * 1e6)));
-            }
-            else
-                foreach (var sent in await Task.WhenAll(Enumerable.Range(0, step.GetProperty("connections").GetInt32())
-                    .Select(i => node.PostAsync($"{test}/upload/{i}", new ByteArrayContent(new byte[bytes])))))
-                    Assert.Equal(HttpStatusCode.NoContent, sent.StatusCode);
-            step = await NextAsync(node, test, codes);
-        }
+        var connections = step.GetProperty("connections").GetInt32();
+        // What a faster line needs to be done early, or what one of that speed gets in the time.
+        var all = step.GetProperty("bytes").GetInt32();
+        var down = downloadMbps is { } mbps ? mbps * 125_000 * step.GetProperty("seconds").GetInt32() : all;
+        await NextAsync(node, test, await DownloadAsync(node, test, connections, down / connections));
+
+        foreach (var sent in await Task.WhenAll(Enumerable.Range(0, connections)
+            .Select(i => node.PostAsync($"{test}/upload/{i}", new ByteArrayContent(new byte[all / connections])))))
+            Assert.Equal(HttpStatusCode.NoContent, sent.StatusCode);
+        Assert.True((await NextAsync(node, test, [])).TryGetProperty("result", out _));
     }
 
     private static async Task<JsonElement> StartAsync(HttpClient node) =>
         await PlainAsync(await node.PostAsync(Path, null));
 
-    private static async Task<JsonElement> NextAsync(HttpClient node, string test, List<string> codes) =>
-        await PlainAsync(await node.PostAsJsonAsync($"{test}/next", new { codes }));
+    private static async Task<JsonElement> NextAsync(HttpClient node, string test, List<Part> parts) =>
+        await PlainAsync(await node.PostAsJsonAsync($"{test}/next", new { parts }));
+
+    private sealed record Part(long Bytes, string End);
 
     /// <summary>Says that a round is done which was not even begun.</summary>
     private static async Task StopAsync(HttpClient node, JsonElement step) =>
         Assert.Equal(HttpStatusCode.BadRequest, (await node.PostAsJsonAsync(
-            $"{Path}/{step.GetProperty("testId").GetString()}/next", new { codes = Array.Empty<string>() })).StatusCode);
+            $"{Path}/{step.GetProperty("testId").GetString()}/next", new { parts = Array.Empty<Part>() })).StatusCode);
 
-    private static async Task<List<string>> DownloadAsync(HttpClient node, string test, int connections) =>
+    /// <summary>Reads that much on each connection and hangs up.</summary>
+    private static async Task<List<Part>> DownloadAsync(HttpClient node, string test, int connections, int bytes) =>
         [.. await Task.WhenAll(Enumerable.Range(0, connections).Select(async i =>
-            Convert.ToHexString((await node.GetByteArrayAsync($"{test}/download/{i}"))[^32..])))];
+        {
+            using var answer = await node.GetAsync($"{test}/download/{i}", HttpCompletionOption.ResponseHeadersRead);
+            var data = new byte[bytes];
+            await (await answer.Content.ReadAsStreamAsync()).ReadExactlyAsync(data);
+            return new Part(bytes, Convert.ToHexString(data[^32..]));
+        }))];
 
     /// <summary>Evaluates a machine that is good enough for a relay, and returns the roles it gets.</summary>
     private static async Task<List<string>> EvaluateAsync(HttpClient node) =>
