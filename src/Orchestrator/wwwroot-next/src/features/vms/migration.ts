@@ -12,16 +12,20 @@ import { normalizeStatus, vmStatusBadge, type BadgeTone } from "./vmStatus";
 
 export type VmMoveStep = "Copying" | "Ready" | "Stopping" | "LastCopy" | "Starting";
 
-export interface VmMove {
+/** How far the blocks of a disk are that a node gets. */
+export interface ArrivingBlocks {
+  blocksThere?: number | null;   // null = not counted yet
+  blocksTotal?: number | null;
+  blocksPerMinute?: number | null; // moving average; null = still measuring
+}
+
+export interface VmMove extends ArrivingBlocks {
   targetNodeName: string;
   waitForOwner: boolean;
   staysOnNode?: boolean;         // it only gets a new size: Stopping, then Starting
   snapshotId?: string | null;    // it goes back to this snapshot: Copying (its node builds the disk), Stopping, Starting
   step: VmMoveStep;
   offSince?: string | null;
-  blocksThere?: number | null;   // blocks of the disk that the new node has; null = not counted yet
-  blocksTotal?: number | null;
-  blocksPerMinute?: number | null; // moving average; null = still measuring
 }
 
 export interface MigrationNode {
@@ -93,6 +97,22 @@ function pace(blocksLeft: number, perMinute?: number | null): string {
   if (perMinute == null) return " · measuring the speed…";
   if (isStalled(perMinute)) return " · almost nothing copied lately";
   return ` · ${copySpeed(perMinute)} · ${timeLeft(blocksLeft, perMinute)} left`;
+}
+
+/** What the owner of a new or rebuilt VM sees until it starts. Null: its disk is not fetched from anywhere. */
+export function diskStages(vm: Pick<VmDetail, "status" | "move" | "diskBuild" | "fromSnapshot">): MoveStage[] | null {
+  const { blocksThere: there, blocksTotal: total, blocksPerMinute } = vm.diskBuild ?? {};
+  if (normalizeStatus(vm.status) !== "Provisioning" || vm.move || there == null || !total) return null;
+  const here = there >= total;
+  return [
+    {
+      label: vm.fromSnapshot ? "Get the disk from the snapshot" : "Get the disk from its copy", state: here ? "done" : "now",
+      ...(!here && { percent: Math.floor((there / total) * 100) }),
+      detail: here ? "All blocks are there."
+        : `${there.toLocaleString("en")} of ${total.toLocaleString("en")} blocks${pace(total - there, blocksPerMinute)}`,
+    },
+    { label: "Start the VM", state: here ? "now" : "next", detail: here ? "The node puts the disk together and starts the VM." : "Starts by itself when the disk is there." },
+  ];
 }
 
 /** The things an owner sees happen. */

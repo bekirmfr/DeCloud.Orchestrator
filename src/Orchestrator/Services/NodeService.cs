@@ -2832,6 +2832,13 @@ public class NodeService : INodeService
                     continue;
                 }
 
+                if (vm.Status == VmStatus.Provisioning && reported.DiskBuild is { } disk)
+                {
+                    if (vm.DiskBuild == null || disk.Done < vm.DiskBuild.BlocksThere) vm.DiskBuild = new(); // it began anew
+                    vm.DiskBuild.Count(disk.Done, disk.Total, DateTime.UtcNow);
+                }
+                else vm.DiskBuild = null;
+
                 // ====================================================================
                 // CRITICAL: Don't overwrite transitional statuses from heartbeat
                 // ====================================================================

@@ -1,5 +1,6 @@
 import { useAuth } from "../../auth/AuthProvider";
-import { moveStages, useCancelMigration, useSwitchOver, type MoveStage, type VmMove } from "./migration";
+import type { VmDetail } from "./useVms";
+import { diskStages, moveStages, useCancelMigration, useSwitchOver, type MoveStage, type VmMove } from "./migration";
 import "./migration.css";
 
 /** How far a migration is, on the VM's page. */
@@ -32,6 +33,17 @@ export function MigrationCard({ id, move }: { id: string; move: VmMove }) {
         </div>
       )}
       {error && <p role="alert" className="migration-error">{error.message}</p>}
+    </section>
+  );
+}
+
+/** How much of a new or rebuilt VM's disk is there. */
+export function DiskCard({ vm }: { vm: VmDetail }) {
+  const stages = diskStages(vm);
+  return stages && (
+    <section className="migration-card" aria-label="Preparing the VM">
+      <h2>Preparing the VM</h2>
+      <Stages stages={stages} />
     </section>
   );
 }

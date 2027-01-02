@@ -10,7 +10,7 @@ import "./migration.css";
 import { ConnectCard } from "./ConnectCard";
 import { ActivityCard } from "./ActivityCard";
 import { canMigrate, isSwitchingOver, vmBadge } from "./migration";
-import { MigrationCard } from "./MigrationCard";
+import { DiskCard, MigrationCard } from "./MigrationCard";
 import { UpgradeCard } from "./UpgradeCard";
 import { MoreNodesForVm, NewTermsOfNode } from "./VmTerms";
 import { isAccepted } from "../nodes/nodeTerms";
@@ -297,6 +297,7 @@ export function VmDetailPage() {
       {isOwner && <UpgradeCard vm={vm} snapshots={snapshots} />}
 
       {vm.move && <MigrationCard id={id} move={vm.move} />}
+      <DiskCard vm={vm} />
 
       <OpenCopies vm={vm} />
 

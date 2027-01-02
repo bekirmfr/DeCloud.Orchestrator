@@ -282,6 +282,13 @@ public class VirtualMachine
     public CopyProgress? CopyProgress { get; set; }
 
     /// <summary>
+    /// How much of its disk is on its node while it is created from a snapshot or from a copy.
+    /// For display only, as its node says with every heartbeat, so it is not stored.
+    /// </summary>
+    [BsonIgnore]
+    public ArrivingBlocks? DiskBuild { get; set; }
+
+    /// <summary>
     /// Current lazysync / migration status for this VM.
     /// Drives source-offline alerting and dashboard display.
     /// </summary>
