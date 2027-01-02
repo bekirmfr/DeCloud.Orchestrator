@@ -36,6 +36,7 @@ public sealed class NodeView
     public List<string> Tags { get; set; } = new();
     public ResourceSnapshot? TotalResources { get; set; }
     public ResourceSnapshot? AllocatedResources { get; set; }
+    public ResourceSnapshot? FreeResources { get; set; }
     public NetworkSpeed? NetworkSpeed { get; set; }
     /// <summary>Customers' VMs that share the line now.</summary>
     public int RunningVms { get; set; }
@@ -85,6 +86,7 @@ public sealed class NodeView
             Tags = n.Tags,
             TotalResources = n.TotalResources,
             AllocatedResources = n.AllocatedResources,
+            FreeResources = n.FreeResources,
             NetworkSpeed = n.NetworkSpeed,
             RunningVms = runningVms,
             ProcessorSpeed = n.ProcessorSpeed,

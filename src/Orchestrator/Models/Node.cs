@@ -147,6 +147,16 @@ public class Node
 
     public ResourceSnapshot ReservedResources { get; set; } = new();
 
+    /// <summary>What a new VM can still get: offered, minus what VMs use, minus what is held for VMs on their way.</summary>
+    [BsonIgnore]
+    public ResourceSnapshot FreeResources => new()
+    {
+        ComputePoints = Math.Max(0, AllocatedResources.ComputePoints - UsedResources.ComputePoints - ReservedResources.ComputePoints),
+        MemoryBytes = Math.Max(0, AllocatedResources.MemoryBytes - UsedResources.MemoryBytes - ReservedResources.MemoryBytes),
+        StorageBytes = Math.Max(0, AllocatedResources.StorageBytes - UsedResources.StorageBytes - ReservedResources.StorageBytes),
+        GpuVramBytes = Math.Max(0, AllocatedResources.GpuVramBytes - UsedResources.GpuVramBytes - ReservedResources.GpuVramBytes),
+    };
+
     /// <summary>
     /// Give back what was held here for a VM. Doing it twice is harmless: the next heartbeat
     /// works the holds out again from the VMs in Provisioning.
@@ -335,7 +345,7 @@ public class ResourceSnapshot
     /// Committed VRAM across active GPU VMs.
     /// In UsedResources: sum of GpuVramBytes quotas for Proxied VMs in the heartbeat.
     /// In ReservedResources: transient scheduling holds for VMs entering Provisioning.
-    /// In AllocatedResources: not used (GPU VRAM allocation is not percentage-based).
+    /// In AllocatedResources: what the operator offers of the cards that VMs can share.
     /// </summary>
     public long GpuVramBytes { get; set; }
 }

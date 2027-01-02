@@ -57,6 +57,31 @@ public sealed class TenantJourneyTests
     }
 
     [Fact]
+    public async Task Customers_see_what_is_really_free_on_a_node()
+    {
+        var tenant = await Tenant.ReadyWithCreditsAsync(_stack, 25m);
+        var vmId = await tenant.CreateSmallVmAsync(); // 1 GB of memory
+        await tenant.WaitForVmAsync(vmId, VmStatus.Running, VmTimeout);
+        var nodeId = (await tenant.GetVmAsync(vmId)).GetProperty("vm").GetProperty("nodeId").GetString();
+
+        using var api = tenant.Api();
+        await Stack.Eventually("the same free numbers on the node's page and in the search", TimeSpan.FromMinutes(1), async () =>
+        {
+            var node = (await Tenant.ReadAsync(await api.GetAsync($"/api/nodes/{nodeId}"), "node")).GetProperty("data");
+            var found = (await Tenant.ReadAsync(await api.GetAsync("/api/nodes/search"), "search")).GetProperty("data")
+                .EnumerateArray().Single(n => n.GetProperty("nodeId").GetString() == nodeId);
+            Assert.False(node.TryGetProperty("usedResources", out _)); // for its owner only
+            long Of(string pool, string what) => node.GetProperty(pool).GetProperty(what).GetInt64();
+
+            return Of("allocatedResources", "memoryBytes") - Of("freeResources", "memoryBytes") >= 1L << 30
+                && Of("freeResources", "computePoints") == found.GetProperty("availableComputePoints").GetInt64()
+                && Of("freeResources", "memoryBytes") == found.GetProperty("availableMemoryBytes").GetInt64()
+                && Of("freeResources", "storageBytes") == found.GetProperty("availableStorageBytes").GetInt64();
+        });
+        await tenant.DeleteVmAsync(vmId);
+    }
+
+    [Fact]
     public async Task Only_whole_public_ssh_keys_are_accepted()
     {
         var tenant = new Tenant(_stack);

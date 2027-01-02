@@ -37,24 +37,24 @@ function KV({ k, v }: { k: string; v: ReactNode }) {
     );
 }
 
-// Available = Total − Allocated, per resource, clamped at 0.
-function avail(total?: number, allocated?: number): number {
-    return Math.max(0, (total ?? 0) - (allocated ?? 0));
-}
+// Rounded down, so that it never promises more than there is.
+const free = (b: number) => `${Math.floor(b / 1024 ** 3 * 10) / 10} GB`;
 
-/** Non-owner view: just what a prospective tenant needs — free vs total capacity. */
-export function NodeAvailability({ node }: { node: OrchNode }) {
-    const t = node.totalResources, a = node.allocatedResources;
-    const rows: [string, string][] = [
-        ["Compute pts", `${avail(t?.computePoints, a?.computePoints)} of ${num(t?.computePoints)}`],
-        ["Memory", `${gb(avail(t?.memoryBytes, a?.memoryBytes))} of ${gb(t?.memoryBytes)}`],
-        ["Storage", `${gb(avail(t?.storageBytes, a?.storageBytes))} of ${gb(t?.storageBytes)}`],
-        ["GPU VRAM", `${gb(avail(t?.gpuVramBytes, a?.gpuVramBytes))} of ${gb(t?.gpuVramBytes)}`],
+/** Non-owner view: just what a prospective tenant needs. What the node offers and what is free of it. */
+export function NodeAvailability({ node: { freeResources: f, allocatedResources: a } }: { node: OrchNode }) {
+    const rows: [string, number | undefined, number | undefined, (n: number) => string][] = [
+        ["Compute pts", f?.computePoints, a?.computePoints, String],
+        ["Memory", f?.memoryBytes, a?.memoryBytes, free],
+        ["Storage", f?.storageBytes, a?.storageBytes, free],
     ];
+    if (a?.gpuVramBytes) rows.push(["Shared GPU memory", f?.gpuVramBytes, a.gpuVramBytes, free]);
     return (
         <Section title="Available capacity">
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                {rows.map(([k, v]) => <KV key={k} k={k} v={<span><span style={{ color: "var(--text-primary)" }}>{v.split(" of ")[0]}</span> free of {v.split(" of ")[1]}</span>} />)}
+                {rows.map(([k, left, offered, text]) => (
+                    <KV key={k} k={k} v={left == null || offered == null ? "—"
+                        : <><span style={{ color: "var(--text-primary)" }}>{text(left)}</span> free of {text(offered)}</>} />
+                ))}
             </div>
         </Section>
     );
@@ -90,7 +90,7 @@ export function NodeFullSections({ node: n }: { node: OrchNode }) {
     const updates = updatesWaiting(n);
     const loc = n.locality;
     const rows: [string, NodeResources | undefined][] = [
-        ["Total", n.totalResources], ["Allocated", n.allocatedResources], ["Used", n.usedResources], ["Reserved", n.reservedResources],
+        ["Total", n.totalResources], ["Offered", n.allocatedResources], ["Used", n.usedResources], ["Reserved", n.reservedResources], ["Free", n.freeResources],
     ];
     return (
         <>
