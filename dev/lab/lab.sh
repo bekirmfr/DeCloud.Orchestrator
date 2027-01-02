@@ -438,7 +438,9 @@ class Speed(BaseHTTPRequestHandler):
 ThreadingHTTPServer(("", 8000), Speed).serve_forever()' >/dev/null
 }
 # gets, sends <vm id>: its speed in kbit/s over 12 seconds, on node A
-gets() { in_vm "$NODE_A" "$1" "curl -s -m 12 -o /dev/null -w '%{speed_download}' $SPEED_URL || true" | awk '{print int($1 / 125)}'; }
+# gets <vm> [<seconds>]: a minute for a part of a full line. The node tries for a few seconds now and then
+# whether the line has more, and what is too much isn't shared: that counts, but only for as long as it takes.
+gets() { in_vm "$NODE_A" "$1" "curl -s -m ${2:-12} -o /dev/null -w '%{speed_download}' $SPEED_URL || true" | awk '{print int($1 / 125)}'; }
 sends() { in_vm "$NODE_A" "$1" "head -c 2000000000 /dev/zero | curl -s -m 12 -o /dev/null -H 'Expect:' -H 'Content-Length: 2000000000' -X POST -T - -w '%{speed_upload}' $SPEED_URL || true" | awk '{print int($1 / 125)}'; }
 between() { [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] || die "$1: $2 kbit/s, expected $3 to $4"; say "Busy line: $1: $2 kbit/s"; }
 shaped_cards() { docker exec "$NODE_A" sh -c 'for d in /sys/class/net/virbr0/brif/*; do tc filter show dev "${d##*/}" egress 2>/dev/null; done' | grep -c 'device vms-in' || true; }
@@ -491,7 +493,7 @@ recipe_busy_line() {
     alone="$(gets "$middle")"
     in_vm "$NODE_A" "$greedy" "for i in \$(seq 16); do setsid sh -c 'while :; do curl -s -o /dev/null $SPEED_URL; sleep 1; done' >/dev/null 2>&1 </dev/null & done" || die "VM $greedy doesn't start"
     sleep 10
-    beside="$(gets "$middle")"
+    beside="$(gets "$middle" 60)"
     line_diary 240
     # 5 of 25 parts, and those of the node's own VMs that need nothing now.
     part=$((line * 95 / 100 * 5 / 25))
@@ -506,7 +508,7 @@ recipe_busy_line() {
     say "Busy line: the node's program starts again and shares the line among the running VMs"
     docker exec "$NODE_A" systemctl restart decloud-node-agent
     wait_for 300 "node A to share its line again" all_cards_shaped
-    again="$(gets "$middle")"
+    again="$(gets "$middle" 60)"
     line_diary 60
     between "plan of 50 Mbps next to the greedy VM" "$again" $((part * 7 / 10)) 52000
     between "plan of 10 Mbps next to the greedy VM" "$(gets "$small")" $((part * 14 / 100)) 10800
@@ -522,7 +524,7 @@ recipe_busy_line() {
     line_is 60 || die "node A's line could not be made faster"
     wait_for 240 "node A to find out that its line is faster" all_may_get_between 45000 70000
     # It is still trying how much more there is, and what is too much isn't shared.
-    sleep 20; again="$(gets "$middle")"
+    sleep 20; again="$(gets "$middle" 60)"
     line_diary 60
     between "plan of 50 Mbps next to the greedy VM on the fast line" "$again" $((part * 7 / 10)) 52000
     for VM in "$small" "$middle" "$greedy"; do delete_vm "$VM"; done
