@@ -1,8 +1,8 @@
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
-import { useNode, useRemoveNode, nodeStatus } from "./useNodes";
-import { NodeFullSections, NodeEarnings } from "./NodeSections";
-import { AddressListCredit, LocationNotConfirmed } from "./Place";
+import { useNode, useRemoveNode } from "./useNodes";
+import { NodeHead, NodeMachine, NodeNumbers, NodeOverview } from "./NodeSections";
+import { AddressListCredit } from "./Place";
 
 // Phase 5 · Admin node inspect (/admin/nodes/:id). Full detail regardless of
 // ownership, plus admin control. Remove is the only admin-callable node action
@@ -32,31 +32,20 @@ export function AdminNodeInspectPage() {
         </div>
     );
 
-    const st = nodeStatus(n.status, n.isSchedulingReady);
-
     return (
-        <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-4)", maxWidth: 820 }}>
+        <div className="node-page">
             <Link className="btn-ghost" to="/admin/nodes" style={{ alignSelf: "start", fontSize: "var(--text-sm)" }}>← Back to nodes</Link>
-
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "var(--space-3)", flexWrap: "wrap" }}>
-                <div style={{ flex: "1 1 260px", minWidth: 0, overflowWrap: "anywhere" }}>
-                    <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
-                        <h1 style={{ margin: 0 }}>{n.name}</h1>
-                        <span style={{ color: st.tone, fontSize: "var(--text-xs)", fontWeight: "var(--fw-medium)" }}>● {st.label}</span>
-                        {n.isSchedulingReady && <span style={{ color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>scheduling ready</span>}
-                    </div>
-                    <div style={{ fontFamily: "var(--font-mono)", color: "var(--text-tertiary)", fontSize: "var(--text-xs)", marginTop: 4 }}>{n.id}</div>
-                    <div style={{ fontFamily: "var(--font-mono)", color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>owner {n.walletAddress}</div>
-                    {n.description && <p style={{ margin: "var(--space-1) 0 0", color: "var(--text-secondary)" }}>{n.description}</p>}
-                    <LocationNotConfirmed at={n.locality} />
-                </div>
+            <NodeHead node={n}>
                 <button className="btn-ghost" style={{ color: "var(--danger)", whiteSpace: "nowrap" }} disabled={remove.isPending} onClick={onRemove}>Remove</button>
-            </div>
-
+            </NodeHead>
             {err && <p style={{ color: "var(--danger)" }}>{err.message || "Remove failed."}</p>}
+            <p className="node-small">Owner <span className="mono">{n.walletAddress}</span></p>
 
-            <NodeFullSections node={n} />
-            <NodeEarnings />
+            <NodeOverview node={n} />
+            <div className="node-cards">
+                <div><NodeNumbers node={n} /></div>
+                <div><NodeMachine node={n} /></div>
+            </div>
             {n.locality?.ipDerivedCountry && <AddressListCredit />}
         </div>
     );

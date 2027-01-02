@@ -10,7 +10,9 @@
 details.node-terms > * + * { margin-top: 10px; }
 details.node-terms:not([open]) { padding: 0; border: 0; color: var(--text-secondary); }
 
-.terms-switches { display: flex; flex-direction: column; }
+.terms-switches { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); column-gap: var(--space-8); font-size: var(--text-sm); }
+.terms-save { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); }
+.terms-save .field { flex: 1 1 260px; }
 .terms-switch { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--border-subtle); cursor: pointer; }
 .terms-switch > span:last-child { display: flex; align-items: center; gap: 10px; color: var(--text-secondary); font-size: var(--text-sm); white-space: nowrap; }
 .terms-switch > span:last-child.off { color: var(--warning); }

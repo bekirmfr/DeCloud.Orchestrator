@@ -1,0 +1,43 @@
+/* The page of one node: the same for customers, its owner and the admin. Uses .card and friends of global.css. */
+.node-page { display: flex; flex-direction: column; gap: var(--space-4); }
+.node-head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
+.node-head > div { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.node-head h1 { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.node-head .badge { letter-spacing: normal; font-weight: normal; }
+.node-facts { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin-top: var(--space-2); color: var(--text-secondary); font-size: var(--text-sm); }
+.node-facts .status-dot { margin-right: var(--space-2); }
+
+.node-capacity { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); }
+.node-capacity .card { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); }
+.node-capacity .n { font-family: var(--font-display); font-weight: var(--fw-semibold); font-size: var(--text-xl); line-height: 1.3; }
+.node-capacity .n small { display: inline-block; font-family: var(--font-body); font-weight: normal; font-size: var(--text-sm); color: var(--text-secondary); }
+.node-capacity .track { background: var(--border); }
+.node-capacity .none { color: var(--text-tertiary); }
+
+.node-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.node-cards > div { display: flex; flex-direction: column; gap: var(--space-3); }
+.node-page .card-h, .node-page .card-row { padding: 12px var(--space-4); }
+.node-page .card-row { font-size: var(--text-sm); align-items: flex-start; }
+.node-page .card-row > :first-child { flex: none; color: var(--text-secondary); }
+.node-page .card-row > :last-child { min-width: 0; text-align: right; overflow-wrap: anywhere; }
+.node-page .card-title { margin: 0; }
+.node-card-body { display: flex; flex-direction: column; gap: var(--space-3); padding: 14px var(--space-4); }
+.node-note { margin: 0; color: var(--text-secondary); font-size: var(--text-sm); }
+.node-small { display: block; margin: 0; color: var(--text-tertiary); font-size: var(--text-xs); }
+.node-warning { margin: 0; padding: 9px 12px; border-radius: var(--radius); background: var(--warning-soft); color: var(--warning); font-size: var(--text-sm); }
+.node-numbers { overflow-x: auto; }
+.node-numbers table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+.node-numbers th, .node-numbers td { padding: 8px 10px; text-align: right; white-space: nowrap; font-weight: normal; }
+.node-numbers :is(th, td):first-child { padding-left: var(--space-4); text-align: left; }
+.node-numbers :is(th, td):last-child { padding-right: var(--space-4); }
+.node-numbers :is(thead, th) { color: var(--text-secondary); }
+.node-numbers tbody tr { border-top: 1px solid var(--border-subtle); }
+
+.node-private { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin-top: var(--space-3); padding-top: var(--space-4); border-top: 1px solid var(--border); }
+.node-private h2 { margin: 0; font-size: var(--text-lg); }
+
+@media (max-width: 880px) {
+    .node-capacity { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .node-cards { grid-template-columns: minmax(0, 1fr); }
+    .node-head .btn-primary { flex: 1 1 100%; }
+}

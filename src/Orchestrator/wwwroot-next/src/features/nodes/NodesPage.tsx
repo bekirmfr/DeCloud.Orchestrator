@@ -3,7 +3,7 @@ import type { ReactNode, CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import {
-    useMyNodes, useMyNodeEarnings, useNodeSearch, nodeStatus, updatesWaiting, SORT_OPTIONS,
+    useMyNodes, useMyNodeEarnings, useNodeSearch, nodeStatus, ago, updatesWaiting, SORT_OPTIONS,
     type OrchNode, type NodeEarnings, type NodeAdvertisement, type NodeSearchCriteria,
 } from "./useNodes";
 import { mbps } from "./networkSpeed";
@@ -17,14 +17,6 @@ const gb = (b?: number) => (b ? `${Math.round(b / 1024 ** 3)} GB` : "—");
 const num = (n?: number) => (n == null ? "—" : String(n));
 const pct = (n?: number) => (n == null ? "—" : `${n.toFixed(1)}%`);
 const usdc = (n?: number) => (n == null ? "—" : `${Number(n).toFixed(4)} USDC`);
-const ago = (iso?: string) => {
-    if (!iso) return "—";
-    const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
-    if (s < 90) return `${Math.round(s)}s ago`;
-    if (s < 5400) return `${Math.round(s / 60)}m ago`;
-    if (s < 129600) return `${Math.round(s / 3600)}h ago`;
-    return `${Math.round(s / 86400)}d ago`;
-};
 
 const card: CSSProperties = { padding: "var(--space-3)", border: "1px solid var(--border)", borderRadius: "var(--radius)", background: "var(--surface-1)" };
 const metaRow: CSSProperties = { display: "flex", gap: "var(--space-3)", flexWrap: "wrap", color: "var(--text-secondary)", fontSize: "var(--text-sm)" };

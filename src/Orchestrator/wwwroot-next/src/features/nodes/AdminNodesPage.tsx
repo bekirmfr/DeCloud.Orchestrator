@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import { relayLine } from "./relayTraffic";
-import { useAllNodes, useRemoveNode, nodeStatus, type OrchNode } from "./useNodes";
+import { useAllNodes, useRemoveNode, nodeStatus, ago, type OrchNode } from "./useNodes";
 
 // Phase 5 · Admin node manager (slice 3). Whole-fleet list with the one
 // admin-callable node action: hard remove (DELETE /api/nodes/{id}, admin-only).
@@ -11,14 +11,6 @@ import { useAllNodes, useRemoveNode, nodeStatus, type OrchNode } from "./useNode
 
 const sm = { fontSize: "var(--text-sm)" } as const;
 const short = (s?: string) => (s ? `${s.slice(0, 6)}…${s.slice(-4)}` : "—");
-const ago = (iso?: string) => {
-  if (!iso) return "—";
-  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
-  if (s < 90) return `${Math.round(s)}s ago`;
-  if (s < 5400) return `${Math.round(s / 60)}m ago`;
-  if (s < 129600) return `${Math.round(s / 3600)}h ago`;
-  return `${Math.round(s / 86400)}d ago`;
-};
 
 function Row({ n, nameOf, onRemove, busy }: { n: OrchNode; nameOf: (id: string) => string; onRemove: () => void; busy: boolean }) {
   const st = nodeStatus(n.status, n.isSchedulingReady);

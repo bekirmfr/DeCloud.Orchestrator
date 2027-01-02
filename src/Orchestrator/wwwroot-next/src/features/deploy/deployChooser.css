@@ -1,0 +1,25 @@
+.deploy-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
+/* Icon and name on one line; text below; the last line at the bottom, so that it lines up across the cards. */
+.deploy-choices .card { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto 1fr auto; align-items: center; gap: var(--space-3); padding: var(--space-4); color: inherit; transition: border-color var(--dur-fast) var(--ease); }
+.deploy-choices .card:hover { border-color: var(--accent); }
+.deploy-choices .tile { display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--radius); background: var(--accent-soft); color: var(--text-accent); }
+.deploy-choices :is(p, .cta) { grid-column: 1 / -1; }
+.deploy-choices p { align-self: start; color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.4; }
+.deploy-choices .cta { color: var(--text-accent); font-size: var(--text-sm); font-weight: var(--fw-medium); }
+
+.dialog-content.deploy-window { width: min(820px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; }
+.deploy-window > p { color: var(--text-secondary); }
+.deploy-window .card { background: var(--surface-1); }
+.deploy-window-head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); }
+/* The cross itself, not its bigger click area, ends where the cards end. */
+.deploy-window-close { display: grid; place-items: center; width: 36px; height: 36px; margin: -6px -13px -6px 0; border: 0; border-radius: var(--radius); background: none; color: var(--text-secondary); cursor: pointer; }
+.deploy-window-close:hover { background: var(--surface-1); color: var(--text-primary); }
+
+/* On phones the choices become three flat rows, so that all of them fit on the screen. */
+@media (max-width: 880px) {
+    .deploy-choices { grid-template-columns: minmax(0, 1fr); }
+    .deploy-choices .card { row-gap: 2px; }
+    .deploy-choices .tile { grid-row: 1 / span 3; align-self: start; }
+    .deploy-choices :is(p, .cta) { grid-column: 2; }
+    .dialog-content.deploy-window { padding: var(--space-4); }
+}

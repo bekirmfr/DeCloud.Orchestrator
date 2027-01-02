@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
-import { Outlet, NavLink, Link, useLocation } from "react-router-dom";
+import { DeployLink } from "../features/deploy/DeployChooser";
+import { Outlet, NavLink, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthProvider";
 import { canAccessAdmin } from "./guards";
 import { ProfileMenu } from "../features/profile/ProfileMenu";
@@ -107,7 +108,7 @@ function TopBar({ mobile }: { mobile: boolean }) {
                 <HeaderBalance />
                 <NoticeBell />
                 <ProfileMenu />
-                <Link className="btn-primary" to="/deploy">Deploy</Link>
+                <DeployLink className="btn-primary">Deploy</DeployLink>
             </div>
         </header>
     );
@@ -133,7 +134,7 @@ function Drawer({ isAdmin, onClose }: { isAdmin: boolean; onClose: () => void })
                     <button aria-label="Close menu" onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-secondary)", fontSize: 18 }}>✕</button>
                 </div>
 
-                <Link className="btn-primary" to="/deploy" onClick={onClose} style={{ textAlign: "center" }}>Deploy</Link>
+                <DeployLink className="btn-primary" style={{ textAlign: "center" }}>Deploy</DeployLink>
                 <DrawerBalance />
 
                 <nav style={{ display: "flex", flexDirection: "column", gap: 2 }}>

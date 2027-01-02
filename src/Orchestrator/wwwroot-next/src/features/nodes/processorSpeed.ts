@@ -6,7 +6,7 @@ export interface ProcessorSpeed {
   measuredAt: string;
 }
 
-/** "claims 8 cores, delivers the work of 5.2 of its fastest". */
-export function claimAndDelivery(s: ProcessorSpeed): string {
-  return `claims ${s.claimedCores} ${s.claimedCores === 1 ? "core" : "cores"}, delivers the work of ${s.coresDelivered} of its fastest`;
+/** "does the work of 5.2 cores": of the node's fastest ones, all busy at the same time. */
+export function delivered(s: ProcessorSpeed): string {
+  return `does the work of ${s.coresDelivered} ${s.coresDelivered === 1 ? "core" : "cores"}`;
 }

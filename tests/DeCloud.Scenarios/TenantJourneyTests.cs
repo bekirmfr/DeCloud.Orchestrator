@@ -71,6 +71,7 @@ public sealed class TenantJourneyTests
             var found = (await Tenant.ReadAsync(await api.GetAsync("/api/nodes/search"), "search")).GetProperty("data")
                 .EnumerateArray().Single(n => n.GetProperty("nodeId").GetString() == nodeId);
             Assert.False(node.TryGetProperty("usedResources", out _)); // for its owner only
+            Assert.Equal(found.GetProperty("capabilities").GetProperty("cpuModel").GetString(), node.GetProperty("cpuModel").GetString());
             long Of(string pool, string what) => node.GetProperty(pool).GetProperty(what).GetInt64();
 
             return Of("allocatedResources", "memoryBytes") - Of("freeResources", "memoryBytes") >= 1L << 30

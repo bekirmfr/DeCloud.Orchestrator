@@ -55,6 +55,17 @@ const AT_MOST = ["lte", "gte"];
 const ONE_OF = ["in", "not_in"];
 const INCLUDES = ["contains", "not_contains"];
 
+const JURISDICTIONS: Choice[] = [
+  { value: "EU", label: "European Union" }, { value: "EEA", label: "European Economic Area" },
+  { value: "Schengen", label: "Schengen area" }, { value: "NATO", label: "NATO" },
+  { value: "CouncilOfEurope", label: "Council of Europe" }, { value: "EU-CustomsUnion", label: "EU customs union" },
+  { value: "AU", label: "African Union" }, { value: "ASEAN", label: "ASEAN" }, { value: "CIS", label: "CIS" },
+  { value: "GCC", label: "GCC" }, { value: "Mercosur", label: "Mercosur" }, { value: "USMCA", label: "USMCA" },
+];
+
+/** "CouncilOfEurope" → "Council of Europe". */
+export const jurisdictionName = (tag: string) => JURISDICTIONS.find((j) => j.value === tag)?.label ?? tag;
+
 export const TARGET_NAMES: Record<string, TargetName> = {
   "node.locality.country": { group: "Location", label: "Country", operators: ONE_OF, one: "a country",
     choices: (nodes) => found(confirmed(nodes).map((n) => n.country), countryName) },
@@ -63,13 +74,7 @@ export const TARGET_NAMES: Record<string, TargetName> = {
   "node.locality.zone": { group: "Location", label: "Zone", operators: ONE_OF, one: "a zone",
     choices: (nodes) => found(confirmed(nodes).map((n) => n.zone), placeName) },
   "node.locality.jurisdictionTags": { group: "Location", label: "Member of", operators: INCLUDES,
-    choices: [
-      { value: "EU", label: "European Union" }, { value: "EEA", label: "European Economic Area" },
-      { value: "Schengen", label: "Schengen area" }, { value: "NATO", label: "NATO" },
-      { value: "CouncilOfEurope", label: "Council of Europe" }, { value: "EU-CustomsUnion", label: "EU customs union" },
-      { value: "AU", label: "African Union" }, { value: "ASEAN", label: "ASEAN" }, { value: "CIS", label: "CIS" },
-      { value: "GCC", label: "GCC" }, { value: "Mercosur", label: "Mercosur" }, { value: "USMCA", label: "USMCA" },
-    ] },
+    choices: JURISDICTIONS },
   "node.cpu.cores": { group: "Hardware", label: "CPU cores of the node", operators: AT_LEAST, choices: amounts([2, 4, 8, 16, 32, 64], "") },
   "node.cpu.architecture": { group: "Hardware", label: "Processor type", operators: ["eq"],
     choices: [{ value: "x86_64", label: "x86-64 (Intel, AMD)" }, { value: "aarch64", label: "ARM 64-bit" }] },
