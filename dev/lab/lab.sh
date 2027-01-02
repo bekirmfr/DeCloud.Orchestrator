@@ -1178,8 +1178,8 @@ recipe_system_vm_update() {
     wait_for 600 "node B's DHT VM to answer" kept_and_answers "$NODE_B" "$kept_dht"
     wait_for 600 "node B's store VM to answer" kept_and_answers "$NODE_B" "$kept_store"
     wait_for 600 "node B to be ready again" ready lab-node-b
-    if report="$(docker exec "$NODE_B" /usr/local/bin/decloud system-vms check)"; then die "node B's report hides that its VMs started again: $report"; fi
-    echo "$report"
+    report="$(docker exec "$NODE_B" /usr/local/bin/decloud system-vms check || true)"; echo "$report"
+    [ "$(grep -c 'the VM started again by itself' <<<"$report")" = 2 ] || die "node B's report hides that its VMs started again"
 
     say "Update: a VM on node B, behind node A's relay, with its copy on node A"
     new_tenant
