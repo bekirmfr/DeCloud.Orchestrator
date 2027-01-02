@@ -25,7 +25,7 @@ public class ProcessorTestController(ProcessorTest tests, DataStore dataStore) :
         return tests.Start(nodeId, request.Cores);
     }
 
-    /// <summary>The round's work is done, its answers follow. Older nodes only send the answers.</summary>
+    /// <summary>The round's work is done, its answers follow.</summary>
     [HttpPost("{testId}/done")]
     public IActionResult Done(string testId, [FromBody] ProcessorTestDone done)
     {

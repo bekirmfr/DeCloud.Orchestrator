@@ -50,6 +50,12 @@ public class VmCheckController(VmChecks checks, DataStore dataStore, ILogger<VmC
     public async Task<ActionResult<ProcessorTestStep>> Start(string code) =>
         await checks.StartAsync(code) is { } step ? step : NotFound();
 
+    [HttpPost("api/vm-check/{code}/processor-done")]
+    [AllowAnonymous]
+    [RequestSizeLimit(4 * 1024)]
+    public async Task<IActionResult> ProcessorDone(string code, [FromBody] ProcessorTestDone done) =>
+        await checks.ProcessorDoneAsync(code, done.Fingerprint) ? Ok() : BadRequest();
+
     [HttpPost("api/vm-check/{code}/processor")]
     [AllowAnonymous]
     [RequestSizeLimit(4 * 1024 * 1024)] // twice what the most cores send

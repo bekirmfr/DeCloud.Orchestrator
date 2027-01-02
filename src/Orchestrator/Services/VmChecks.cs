@@ -20,7 +20,7 @@ public sealed class VmChecks(DataStore dataStore, ProcessorTest processorTest, B
     public const string RateLimit = "vm-check";
 
     /// <summary>The release of DeCloud.Builds with the program vm-check. Apart from the system VMs' release, which moves with maintenance.</summary>
-    private const string ProgramRelease = "binaries/v1.5.4";
+    private const string ProgramRelease = "binaries/v1.5.7";
 
     private static readonly TimeSpan CodeLasts = TimeSpan.FromMinutes(15);
 
@@ -45,6 +45,10 @@ public sealed class VmChecks(DataStore dataStore, ProcessorTest processorTest, B
         // As many as were rented, whatever the VM says.
         return processorTest.Start($"vm {vm.Id}", vm.Spec.VirtualCpuCores);
     }
+
+    /// <summary>The round's work is done, its answers follow.</summary>
+    public async Task<bool> ProcessorDoneAsync(string code, byte[] fingerprint) =>
+        await FindAsync(code) is var (_, vm) && processorTest.Find($"vm {vm.Id}") is { } test && test.Done(fingerprint);
 
     public async Task<ProcessorTestStep?> ProcessorAsync(string code, IReadOnlyList<byte[]> states, CancellationToken ct)
     {
