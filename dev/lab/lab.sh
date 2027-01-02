@@ -446,11 +446,14 @@ small_is_limited() { docker exec "$NODE_A" tc class show dev vms-in | grep -q 'c
 # What all VMs on node A together may get now, in kbit/s, and whether that is <from> to <to>
 all_may_get() { docker exec "$NODE_A" tc class show dev vms-in | awk '$3 == "1:1" {for (i = 1; i < NF; i++) if ($i == "rate") r = $(i + 1)}
     END {n = r + 0; if (r ~ /Gbit/) n *= 1000000; else if (r ~ /Mbit/) n *= 1000; else if (r !~ /Kbit/) n /= 1000; print int(n)}'; }
+# What the node allowed all VMs in each of the last 15 seconds, to see why a speed is what it is.
+note_all_may_get() { docker exec -d "$NODE_A" sh -c 'while :; do tc class show dev vms-in 2>/dev/null | sed -n "s/.*htb 1:1 root.* rate \([^ ]*\).*/\1/p" >>/tmp/all-may-get; sleep 1; done'; }
+noted() { docker exec "$NODE_A" tail -15 /tmp/all-may-get | tr '\n' ' '; }
 all_may_get_between() { local now; now="$(all_may_get)"; [ "$now" -ge "$1" ] && [ "$now" -le "$2" ]; }
 all_cards_shaped() { [ "$(shaped_cards)" = "$(docker exec "$NODE_A" sh -c 'ls /sys/class/net/virbr0/brif | wc -l')" ]; }
 
 recipe_busy_line() {
-    local small middle greedy line part alone beside without
+    local small middle greedy line part alone beside without again
     say "Busy line: node A gets a line of 60 Mbps, and the orchestrator measures it"
     slow_line || die "node A's line could not be made slower"
     start_speed_server || die "no server to test the speed with"
@@ -482,8 +485,10 @@ recipe_busy_line() {
     say "Busy line: a VM without a limit takes all it can get, over 16 connections"
     alone="$(gets "$middle")"
     in_vm "$NODE_A" "$greedy" "for i in \$(seq 16); do setsid sh -c 'while :; do curl -s -o /dev/null $SPEED_URL; sleep 1; done' >/dev/null 2>&1 </dev/null & done" || die "VM $greedy doesn't start"
+    note_all_may_get
     sleep 10
     beside="$(gets "$middle")"
+    say "Busy line: all VMs together were allowed $(noted)"
     # 5 of 25 parts, and those of the node's own VMs that need nothing now.
     part=$((line * 95 / 100 * 5 / 25))
     # The same without sharing, to see that it is what makes the difference.
@@ -497,7 +502,8 @@ recipe_busy_line() {
     say "Busy line: the node's program starts again and shares the line among the running VMs"
     docker exec "$NODE_A" systemctl restart decloud-node-agent
     wait_for 300 "node A to share its line again" all_cards_shaped
-    between "plan of 50 Mbps next to the greedy VM" "$(gets "$middle")" $((part * 7 / 10)) 52000
+    again="$(gets "$middle")"; say "Busy line: all VMs together were allowed $(noted)"
+    between "plan of 50 Mbps next to the greedy VM" "$again" $((part * 7 / 10)) 52000
     between "plan of 10 Mbps next to the greedy VM" "$(gets "$small")" $((part * 14 / 100)) 10800
 
     say "Busy line: the line has only 10 Mbps now, and nobody tells the node"
