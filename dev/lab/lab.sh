@@ -1021,6 +1021,25 @@ recipe_snapshots() {
     api DELETE "/api/vms/$vm/snapshots/$first" >/dev/null || die "the first snapshot was not deleted"
     api DELETE "/api/vms/$vm/snapshots/$second" >/dev/null || die "the second snapshot was not deleted"
     say "$(head -n 1 <<<"$files") files are the same"
+    password_still_opens
+}
+# Alpine's own settings switch the password login off when a disk starts as a new machine.
+password_still_opens() {
+    say "Snapshots: the password of an Alpine VM opens the one made from its snapshot too"
+    sign_in
+    local vm c
+    for c in "$NODE_A" "$NODE_B"; do make_askpass "$c"; done
+    vm="$(api POST /api/vms "$(jq -n --arg n "$B_ID" '{name:"lab-alpine", nodeId:$n, spec:{virtualCpuCores:1,
+        memoryBytes:1073741824, diskBytes:5368709120, replicationFactor:0, imageId:"alpine-3.25"}}')")" || die "no Alpine VM"
+    VM_PASSWORD="$(jq -er .password <<<"$vm")" || die "the Alpine VM came without a password"
+    vm="$(jq -r .vmId <<<"$vm")"
+    wait_for 1500 "VM $vm to run" vm_is "$vm" 3
+    wait_for 900 "VM $vm to finish its first boot" vm_settled "$NODE_B" "$vm"
+    wait_for 300 "the password to open VM $vm" password_opens "$vm" "$NODE_B"
+    take_snapshot "$vm" alpine
+    vm_from "$vm" "$SNAPSHOT" lab-alpine-twin
+    wait_for 900 "VM $VM to finish its first boot" vm_settled "$ON" "$VM" # until then it has the settings of the disk
+    wait_for 300 "the password to open VM $VM, made from the snapshot" password_opens "$VM" "$ON"
 }
 
 # --- Encrypted copies. The wallet's side is the website's own code, in open-copies.mts.
@@ -1709,6 +1728,10 @@ ssh_vm() {
         ssh "${options[@]}" -o ConnectTimeout=8 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
         -o LogLevel=ERROR -p "$4" "root@$3" "${5:-id -u}" 2>&1 || true
 }
+make_askpass() { docker exec "$1" sh -c 'printf "#!/bin/sh\necho \"\$LAB_PASSWORD\"\n" >/tmp/lab-askpass && chmod 755 /tmp/lab-askpass'; }
+password_opens() { # password_opens <vm id> <node container it runs on>: from its node, as the terminal in the browser does
+    [ "$(ssh_vm password "$2" "$(api GET "/api/vms/$1" | jq -r .vm.networkConfig.privateIp)" 22)" = 0 ]
+}
 key_opens() { [ "$(ssh_vm key "$NAT" 198.51.100.21 "$(port_of "$1")")" = 0 ]; }
 why_no_key() { # why_no_key <vm id> <node container it runs on>: what each side sees
     local ip port; ip="$(api GET "/api/vms/$1" | jq -r '.vm.networkConfig.privateIp')"; port="$(port_of "$1")"
@@ -1769,7 +1792,7 @@ recipe_ssh_keys() {
     local c image images vm node boot
     docker exec "$NAT" sh -c 'rm -f /tmp/lab-key*; ssh-keygen -q -t ed25519 -N "" -f /tmp/lab-key'
     for c in "$NAT" "$NODE_A" "$NODE_B"; do
-        docker exec "$c" sh -c 'printf "#!/bin/sh\necho \"\$LAB_PASSWORD\"\n" >/tmp/lab-askpass && chmod 755 /tmp/lab-askpass'
+        make_askpass "$c"
     done
     api POST /api/user/me/ssh-keys "$(jq -n --arg k "$(docker exec "$NAT" cat /tmp/lab-key.pub)" '{name:"lab", publicKey:$k}')" >/dev/null \
         || die "the key was not saved"
