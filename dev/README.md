@@ -134,7 +134,7 @@ To test a block store that isn't released yet, give its branch as `builds_ref` (
 | `lines` | private connections: a VM of each system we offer reaches a database VM, on the same node and through the relay, only on its port and with a login of its own; again after a restart and after the database VM moved; nothing is left once they are removed |
 | `upgrade` | a VM is brought to a newer version of its template while the program of its node restarts, and the script runs once; a script that fails after deleting files, and a VM that doesn't start any more, both end with the old disk and every file the same |
 | `busy-disk` | a customer's VM that writes without a break stays within its disk limit, and the VM next to it still saves quickly; the busy VM is copied all the same, also with more unsaved data than its limit lets out in time, and has its limit again afterwards |
-| `busy-line` | on a line of 60 Mbps, a VM never gets more than its network plan, in either direction; next to a VM that takes all it can get over 16 connections, another still gets its part, and doesn't without the sharing; the limits are back after the node's program restarts |
+| `busy-line` | on a line of 60 Mbps, a VM never gets more than its network plan, in either direction; next to a VM that takes all it can get over 16 connections, another still gets its part, and doesn't without the sharing; the limits are back after the node's program restarts; when the line drops to 10 Mbps and is back at 60, the node finds out by itself and still shares it fairly |
 
 ## Safety
 

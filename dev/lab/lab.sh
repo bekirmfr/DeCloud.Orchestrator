@@ -412,11 +412,18 @@ EOF
 # --- One VM that wants the whole network line.
 # A line of 60 Mbps in both directions on node A, and a server in the internet that sends and takes data without end.
 SPEED_URL=http://198.51.100.60:8000
+# What is too much waits up to 100 ms, as at a provider.
 slow_line() {
     docker exec "$NODE_A" sh -ec 'dev="$(ip -4 -o addr show | awk "/198\.51\.100\./ {print \$2; exit}")"
-        tc qdisc add dev "$dev" root tbf rate 60mbit burst 256k latency 100ms
+        ip link add lab-in type ifb; ip link set lab-in up
         tc qdisc add dev "$dev" handle ffff: ingress
-        tc filter add dev "$dev" parent ffff: protocol all prio 1 u32 match u32 0 0 police rate 60mbit burst 512k drop'
+        tc filter add dev "$dev" parent ffff: protocol all prio 1 u32 match u32 0 0 action mirred egress redirect dev lab-in
+        for d in "$dev" lab-in; do tc qdisc add dev "$d" root tbf rate 60mbit burst 256k latency 100ms; done'
+}
+# line_is <Mbps>: the same line gets faster or slower
+line_is() {
+    docker exec -e mbps="$1" "$NODE_A" sh -ec 'dev="$(ip -4 -o addr show | awk "/198\.51\.100\./ {print \$2; exit}")"
+        for d in "$dev" lab-in; do tc qdisc change dev "$d" root tbf rate "${mbps}mbit" burst 256k latency 100ms; done'
 }
 start_speed_server() {
     docker run -d --rm --name "$SPEED_SERVER" --network decloud-lab-internet --ip 198.51.100.60 python:3-alpine python3 -c '
@@ -436,6 +443,10 @@ sends() { in_vm "$NODE_A" "$1" "head -c 2000000000 /dev/zero | curl -s -m 12 -o 
 between() { [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] || die "$1: $2 kbit/s, expected $3 to $4"; say "Busy line: $1: $2 kbit/s"; }
 shaped_cards() { docker exec "$NODE_A" sh -c 'for d in /sys/class/net/virbr0/brif/*; do tc filter show dev "${d##*/}" egress 2>/dev/null; done' | grep -c 'device vms-in' || true; }
 small_is_limited() { docker exec "$NODE_A" tc class show dev vms-in | grep -q 'ceil 10Mbit'; }
+# What all VMs on node A together may get now, in kbit/s, and whether that is <from> to <to>
+all_may_get() { docker exec "$NODE_A" tc class show dev vms-in | awk '$3 == "1:1" {for (i = 1; i < NF; i++) if ($i == "rate") r = $(i + 1)}
+    END {n = r + 0; if (r ~ /Gbit/) n *= 1000000; else if (r ~ /Mbit/) n *= 1000; else if (r !~ /Kbit/) n /= 1000; print int(n)}'; }
+all_may_get_between() { local now; now="$(all_may_get)"; [ "$now" -ge "$1" ] && [ "$now" -le "$2" ]; }
 all_cards_shaped() { [ "$(shaped_cards)" = "$(docker exec "$NODE_A" sh -c 'ls /sys/class/net/virbr0/brif | wc -l')" ]; }
 
 recipe_busy_line() {
@@ -485,6 +496,18 @@ recipe_busy_line() {
     wait_for 300 "node A to share its line again" all_cards_shaped
     between "plan of 50 Mbps next to the greedy VM" "$(gets "$middle")" $((part * 7 / 10)) 52000
     between "plan of 10 Mbps next to the greedy VM" "$(gets "$small")" $((part * 14 / 100)) 10800
+
+    say "Busy line: the line has only 10 Mbps now, and nobody tells the node"
+    line_is 10 || die "node A's line could not be made slower"
+    wait_for 120 "node A to find out that its line is slower" all_may_get_between 3000 12000
+    sleep 20; say "Busy line: now all VMs together may get $(all_may_get) kbit/s"
+    # 5 of 25 parts of about 9 Mbps
+    between "plan of 50 Mbps next to the greedy VM on the slow line" "$(gets "$middle")" 1200 9000
+
+    say "Busy line: the line has 60 Mbps again"
+    line_is 60 || die "node A's line could not be made faster"
+    wait_for 240 "node A to find out that its line is faster" all_may_get_between 45000 70000
+    between "plan of 50 Mbps next to the greedy VM on the fast line" "$(gets "$middle")" $((part * 7 / 10)) 52000
     for VM in "$small" "$middle" "$greedy"; do delete_vm "$VM"; done
     docker rm -f "$SPEED_SERVER" >/dev/null
 }
