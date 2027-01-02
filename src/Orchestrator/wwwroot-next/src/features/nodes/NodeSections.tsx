@@ -1,177 +1,207 @@
-import type { ReactNode, CSSProperties } from "react";
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { updatesWaiting, type OrchNode, type NodeResources } from "./useNodes";
-import { Place } from "./Place";
+import { ago, nodeStatus, updatesWaiting, type OrchNode, type NodeResources } from "./useNodes";
+import { LocationNotConfirmed, PlaceInWords } from "./Place";
 import { mbps } from "./networkSpeed";
-import { claimAndDelivery } from "./processorSpeed";
+import { delivered } from "./processorSpeed";
+import { NODE_USES } from "./nodeTerms";
+import { ConditionsLink } from "./TermsViews";
+import { CopyButton } from "../direct-access/CopyButton";
+import { jurisdictionName } from "../deploy/constraintNames";
+import { cores } from "../vms/VmSpec";
+import "./nodePage.css";
 
-// Shared node-detail building blocks, used by the user detail page (owner sees
-// NodeFullSections + NodeEarnings; a non-owner sees only NodeAvailability) and by
-// the admin inspect page (always full). Keeping these here avoids duplicating the
-// resource table / health / network markup across the two pages.
+// The parts of a node's page. Everyone sees NodeHead and NodeOverview; the owner and
+// the admin also see NodeMachine and NodeNumbers, the owner NodeEarnings on top.
 
-export const gb = (b?: number) => (b ? `${Math.round(b / 1024 ** 3)} GB` : "—");
-export const num = (n?: number) => (n == null ? "—" : String(n));
-export const pct = (n?: number) => (n == null ? "—" : `${n.toFixed(1)}%`);
-export const usdc = (n?: number) => (n == null ? "—" : `${Number(n).toFixed(4)} USDC`);
-export const dt = (iso?: string) => (iso ? new Date(iso).toLocaleString() : "—");
+const num = (n?: number) => (n == null ? "—" : String(n));
+const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
-const th: CSSProperties = { padding: "6px 10px", fontWeight: "var(--fw-medium)", whiteSpace: "nowrap", textAlign: "left" };
-const td: CSSProperties = { padding: "6px 10px", verticalAlign: "top" };
+// Rounded down, so that it never promises more than there is.
+const gb = (b: number) => {
+    const n = b / 1024 ** 3;
+    return `${n < 100 ? Math.floor(n * 10) / 10 : Math.floor(n)} GB`;
+};
 
-export function Section({ title, children }: { title: string; children: ReactNode }) {
+const DOTS: Record<string, string> = { Online: "ok", Maintenance: "warn", Draining: "warn", Suspended: "err" };
+
+/** Name, state and place, with what the page's reader can do (children) next to it. */
+export function NodeHead({ node: n, badge, children }: { node: OrchNode; badge?: string; children: ReactNode }) {
+    const { label } = nodeStatus(n.status, n.isSchedulingReady);
     return (
-        <section style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
-            <strong style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>{title}</strong>
+        <div className="node-head">
+            <div>
+                <h1>{n.name}{badge && <span className="badge accent">{badge}</span>}</h1>
+                <div className="node-facts">
+                    <span><span className={`status-dot ${DOTS[label] ?? "idle"}`} />{label}{label === "Online" && ", takes new VMs"}</span>
+                    <PlaceInWords at={n.locality} />
+                    {n.uptimePercentage != null && <span>{n.uptimePercentage.toFixed(1)}% uptime</span>}
+                </div>
+                {n.description && <p className="node-note" style={{ marginTop: "var(--space-2)" }}>{n.description}</p>}
+                {label === "Maintenance" && (
+                    <p className="node-note" style={{ marginTop: "var(--space-2)" }}>
+                        This node takes no new VMs for now. VMs that already run on it keep running.
+                    </p>
+                )}
+                <LocationNotConfirmed at={n.locality} />
+            </div>
+            {children}
+        </div>
+    );
+}
+
+function Capacity({ name, free, offered, text, note }: {
+    name: string; free?: number; offered?: number; text: (n: number) => string; note?: string;
+}) {
+    const used = free == null || !offered ? null : Math.round(100 * (1 - free / offered));
+    return (
+        <div className="card">
+            <span className="node-note">{name}</span>
+            {used == null ? <span className="n none">—</span> : (
+                <>
+                    <span className="n">{text(free!)} <small>free of {text(offered!)}</small></span>
+                    <div className="track"><div className="track-fill" style={{ width: `${used}%` }} /></div>
+                    <span className="node-small">{note ?? `${used}% in use`}</span>
+                </>
+            )}
+        </div>
+    );
+}
+
+/** What the node offers, and what a new VM can still get of it. */
+export function NodeCapacity({ node: { freeResources: f, allocatedResources: a, gpuModel } }: { node: OrchNode }) {
+    return (
+        <div className="node-capacity">
+            <Capacity name="Compute points" free={f?.computePoints} offered={a?.computePoints} text={String} note="1 point = 1 Burstable core" />
+            <Capacity name="Memory" free={f?.memoryBytes} offered={a?.memoryBytes} text={gb} />
+            <Capacity name="Storage" free={f?.storageBytes} offered={a?.storageBytes} text={gb} />
+            {a?.gpuVramBytes
+                ? <Capacity name="Shared GPU memory" free={f?.gpuVramBytes} offered={a.gpuVramBytes} text={gb} note={gpuModel ?? undefined} />
+                : (
+                    <div className="card">
+                        <span className="node-note">GPU</span>
+                        <span className="n none">{gpuModel ? "Not shared" : "None"}</span>
+                        {gpuModel && <span className="node-small">{gpuModel}</span>}
+                    </div>
+                )}
+        </div>
+    );
+}
+
+function Card({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
+    return (
+        <section className="card">
+            <div className="card-h"><h2 className="card-title">{title}</h2>{note && <span className="node-small">{note}</span>}</div>
             {children}
         </section>
     );
 }
 
-function KV({ k, v }: { k: string; v: ReactNode }) {
+function Row({ k, small, children }: { k: string; small?: ReactNode; children: ReactNode }) {
     return (
-        <div style={{ display: "flex", gap: 8, fontSize: "var(--text-sm)" }}>
-            <span style={{ color: "var(--text-tertiary)", flex: "0 0 150px" }}>{k}</span>
-            <span style={{ color: "var(--text-secondary)", minWidth: 0 }}>{v}</span>
+        <div className="card-row">
+            <span>{k}</span>
+            <span>{children}{small && <span className="node-small">{small}</span>}</span>
         </div>
     );
 }
 
-// Available = Total − Allocated, per resource, clamped at 0.
-function avail(total?: number, allocated?: number): number {
-    return Math.max(0, (total ?? 0) - (allocated ?? 0));
-}
-
-/** Non-owner view: just what a prospective tenant needs — free vs total capacity. */
-export function NodeAvailability({ node }: { node: OrchNode }) {
-    const t = node.totalResources, a = node.allocatedResources;
-    const rows: [string, string][] = [
-        ["Compute pts", `${avail(t?.computePoints, a?.computePoints)} of ${num(t?.computePoints)}`],
-        ["Memory", `${gb(avail(t?.memoryBytes, a?.memoryBytes))} of ${gb(t?.memoryBytes)}`],
-        ["Storage", `${gb(avail(t?.storageBytes, a?.storageBytes))} of ${gb(t?.storageBytes)}`],
-        ["GPU VRAM", `${gb(avail(t?.gpuVramBytes, a?.gpuVramBytes))} of ${gb(t?.gpuVramBytes)}`],
-    ];
-    return (
-        <Section title="Available capacity">
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                {rows.map(([k, v]) => <KV key={k} k={k} v={<span><span style={{ color: "var(--text-primary)" }}>{v.split(" of ")[0]}</span> free of {v.split(" of ")[1]}</span>} />)}
-            </div>
-        </Section>
-    );
-}
-
-/** Measured by the server, not what the node says of itself. */
-export function MeasuredSpeed({ node: { networkSpeed: s, runningVms } }: { node: OrchNode }) {
+/** What everyone sees. The server measures processor and network; the rest is the owner's word. */
+export function NodeOverview({ node: n }: { node: OrchNode }) {
+    const { processorSpeed: cpu, networkSpeed: net, runningVms, terms } = n;
+    const tags = n.locality?.jurisdictionTags ?? [];
+    const line = runningVms ? `shared with ${runningVms} running ${runningVms === 1 ? "VM" : "VMs"}` : "no VM uses it now";
     return (
         <>
-            <KV k="Network speed" v={s
-                ? `${mbps(s.downloadBitsPerSecond)} down, ${mbps(s.uploadBitsPerSecond)} up (to DeCloud's server, ${new Date(s.measuredAt).toLocaleDateString()})`
-                : "not measured yet"} />
-            {runningVms != null && <KV k="VMs sharing the line" v={`${runningVms} running now`} />}
-        </>
-    );
-}
-
-/** The claim next to what the server measured, and where the other numbers come from. */
-export function MeasuredProcessor({ node: { processorSpeed: s } }: { node: OrchNode }) {
-    return (
-        <>
-            <KV k="Processor" v={s
-                ? `${claimAndDelivery(s)} (measured by DeCloud's server, ${new Date(s.measuredAt).toLocaleDateString()})`
-                : "not measured yet"} />
-            <KV k="Memory, storage, GPU" v="as stated by the node's owner" />
-        </>
-    );
-}
-
-/** Owner / admin view: the full resource breakdown across all pools. */
-export function NodeFullSections({ node: n }: { node: OrchNode }) {
-    const roles = [n.relayInfo ? "Relay" : null, n.dhtInfo ? "DHT" : null, n.blockStoreInfo ? "Block store" : null].filter(Boolean) as string[];
-    const updates = updatesWaiting(n);
-    const loc = n.locality;
-    const rows: [string, NodeResources | undefined][] = [
-        ["Total", n.totalResources], ["Allocated", n.allocatedResources], ["Used", n.usedResources], ["Reserved", n.reservedResources],
-    ];
-    return (
-        <>
-            <Section title="Resources">
-                <div style={{ overflowX: "auto", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-sm)" }}>
-                    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "var(--text-sm)" }}>
-                        <thead>
-                            <tr style={{ color: "var(--text-tertiary)", background: "var(--surface-2)" }}>
-                                <th style={th}></th><th style={th}>Compute pts</th><th style={th}>Memory</th><th style={th}>Storage</th><th style={th}>GPU VRAM</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {rows.map(([k, r]) => (
-                                <tr key={k} style={{ borderTop: "1px solid var(--border-subtle)" }}>
-                                    <td style={{ ...td, color: "var(--text-tertiary)" }}>{k}</td>
-                                    <td style={td}>{num(r?.computePoints)}</td>
-                                    <td style={td}>{gb(r?.memoryBytes)}</td>
-                                    <td style={td}>{gb(r?.storageBytes)}</td>
-                                    <td style={td}>{gb(r?.gpuVramBytes)}</td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
-            </Section>
-
-            <Section title="Hardware">
-                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}><MeasuredProcessor node={n} /></div>
-            </Section>
-
-            <Section title="Health">
-                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <KV k="Uptime" v={pct(n.uptimePercentage)} />
-                    <KV k="VMs hosted" v={num(n.totalVmsHosted)} />
-                    <KV k="Successful completions" v={num(n.successfulVmCompletions)} />
-                    <KV k="Agent version" v={n.agentVersion || "—"} />
-                    <KV k="Architecture" v={n.architecture || "—"} />
-                    <KV k="Registered" v={dt(n.registeredAt)} />
-                    <KV k="Last heartbeat" v={dt(n.lastHeartbeat)} />
-                </div>
-            </Section>
-
-            <Section title="Network">
-                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <KV k="Public address" v={n.publicIp ? `${n.publicIp}${n.agentPort ? `:${n.agentPort}` : ""}` : "—"} />
-                    <MeasuredSpeed node={n} />
-                    <KV k="Behind CGNAT" v={n.isBehindCgnat ? "yes" : "no"} />
-                    {(loc?.region || loc?.country) && <KV k="Location" v={<Place at={loc} zone />} />}
-                    {loc?.jurisdictionTags && loc.jurisdictionTags.length > 0 && <KV k="Jurisdiction" v={loc.jurisdictionTags.join(", ")} />}
-                </div>
-            </Section>
-
-            {roles.length > 0 && (
-                <Section title="Roles">
-                    <div style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>{roles.join(" · ")}</div>
-                    {updates && (
-                        <p style={{ margin: 0, color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
-                            <span style={{ color: "var(--warning)" }}>Update ready: {updates}.</span>{" "}
-                            To install it, run these on the node, one after the other: <code>sudo decloud logout</code>,{" "}
-                            <code>sudo decloud system-vms update</code>, <code>sudo decloud login</code>.
-                        </p>
+            <NodeCapacity node={n} />
+            <div className="node-cards">
+                <Card title="Performance" note="measured by DeCloud">
+                    <Row k="Processor" small={cpu ? `${delivered(cpu)}, measured ${day(cpu.measuredAt)}` : "not measured yet"}>
+                        {[n.cpuModel?.replace(/\((R|TM)\)/gi, ""), cpu && cores(cpu.claimedCores)].filter(Boolean).join(", ")}
+                    </Row>
+                    <Row k="Internet" small={net ? `${line}, measured ${day(net.measuredAt)}` : line}>
+                        {net ? `${mbps(net.downloadBitsPerSecond)} down, ${mbps(net.uploadBitsPerSecond)} up` : "not measured yet"}
+                    </Row>
+                </Card>
+                <Card title="Good to know">
+                    {tags.length > 0 && <Row k="Legal area">{tags.map(jurisdictionName).join(", ")}</Row>}
+                    {n.registeredAt && (
+                        <Row k="On DeCloud since">{new Date(n.registeredAt).toLocaleDateString(undefined, { month: "long", year: "numeric" })}</Row>
                     )}
-                </Section>
-            )}
+                    {!terms && <Row k="Extra terms">None</Row>}
+                    {!!terms?.forbidden.length && (
+                        <Row k="Not allowed here">{NODE_USES.filter((u) => terms.forbidden.includes(u.use)).map((u) => u.name).join(", ")}</Row>
+                    )}
+                    {terms?.conditionsUrl && <Row k="Extra terms"><ConditionsLink url={terms.conditionsUrl} /></Row>}
+                </Card>
+            </div>
+            <p className="node-small">Processor model, memory, storage and GPU are stated by the node's owner.</p>
         </>
     );
 }
 
-export function NodeEarnings({ unsettled }: { unsettled?: number }) {
-    // Per-node earnings from the settlement ledger are only reliable for the
-    // UNSETTLED (accruing) amount — settled records are pruned, and settled
-    // earnings are withdrawn per wallet, not per node, on the Wallet page.
+/** For the owner and the admin. */
+export function NodeMachine({ node: n }: { node: OrchNode }) {
+    const roles = [n.relayInfo && "Relay", n.dhtInfo && "DHT", n.blockStoreInfo && "Block store"].filter(Boolean);
+    const updates = updatesWaiting(n);
     return (
-        <Section title="Earnings">
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <KV k="Unsettled" v={usdc(unsettled)} />
+        <Card title="Machine">
+            <Row k="Last contact"><span title={n.lastHeartbeat && new Date(n.lastHeartbeat).toLocaleString()}>{ago(n.lastHeartbeat)}</span></Row>
+            <Row k="Node software">{[n.agentVersion, n.architecture].filter(Boolean).join(", ") || "—"}</Row>
+            <Row k="Public address" small={n.isBehindCgnat && "behind CGNAT, reached through a relay"}>
+                <span className="mono">{n.publicIp ? `${n.publicIp}${n.agentPort ? `:${n.agentPort}` : ""}` : "—"}</span>
+            </Row>
+            {n.locality?.zone && <Row k="Zone">{n.locality.zone}</Row>}
+            <Row k="VMs hosted so far">{num(n.totalVmsHosted)}, {num(n.successfulVmCompletions)} completed</Row>
+            {roles.length > 0 && <Row k="Also works as">{roles.join(", ")}</Row>}
+            {updates && (
+                <div className="node-card-body">
+                    <p className="node-note">
+                        <span style={{ color: "var(--warning)" }}>Update ready: {updates}.</span>{" "}
+                        To install it, run these on the node, one after the other: <code>sudo decloud logout</code>,{" "}
+                        <code>sudo decloud system-vms update</code>, <code>sudo decloud login</code>.
+                    </p>
+                </div>
+            )}
+            <Row k="Node ID"><span className="mono">{n.id}</span> <CopyButton text={n.id} /></Row>
+        </Card>
+    );
+}
+
+/** For the owner and the admin: every pool. */
+export function NodeNumbers({ node: n }: { node: OrchNode }) {
+    const rows: [string, NodeResources | undefined][] = [
+        ["Total", n.totalResources], ["Offered", n.allocatedResources], ["Used", n.usedResources], ["Reserved", n.reservedResources], ["Free", n.freeResources],
+    ];
+    const size = (b?: number) => (b ? gb(b) : "—");
+    return (
+        <Card title="All numbers">
+            <div className="node-numbers">
+                <table>
+                    <thead><tr><th></th><th>Points</th><th>Memory</th><th>Storage</th><th>GPU</th></tr></thead>
+                    <tbody>
+                        {rows.map(([k, r]) => (
+                            <tr key={k}>
+                                <th scope="row">{k}</th>
+                                <td>{num(r?.computePoints)}</td><td>{size(r?.memoryBytes)}</td><td>{size(r?.storageBytes)}</td><td>{size(r?.gpuVramBytes)}</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
             </div>
-            <p style={{ margin: "8px 0 0", color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>
-                Earned by this node and not added to the payout contract yet. Withdraw earnings on the{" "}
-                <Link to="/wallet" style={{ color: "var(--text-accent)" }}>Wallet</Link> page.
-            </p>
-        </Section>
+        </Card>
+    );
+}
+
+/**
+ * Only what is not settled yet is known for one node: settled records are pruned, and
+ * settled earnings are withdrawn per wallet on the Wallet page.
+ */
+export function NodeEarnings({ unsettled }: { unsettled?: number }) {
+    return (
+        <Card title="Earnings">
+            <Row k="Not in the payout contract yet"><span className="mono">{unsettled == null ? "—" : `${unsettled.toFixed(4)} USDC`}</span></Row>
+            <Row k="Ready to withdraw"><Link to="/wallet">See the Wallet page</Link></Row>
+        </Card>
     );
 }

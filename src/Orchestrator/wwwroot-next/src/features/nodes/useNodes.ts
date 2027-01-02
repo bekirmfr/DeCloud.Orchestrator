@@ -51,11 +51,14 @@ export interface OrchNode {
   totalEarned?: number;
   totalResources?: NodeResources;
   usedResources?: NodeResources;
-  allocatedResources?: NodeResources;
+  allocatedResources?: NodeResources; // what the node offers, never more than the total
+  freeResources?: NodeResources;      // what a new VM can still get of it
   reservedResources?: NodeResources;
   networkSpeed?: NetworkSpeed | null;
   runningVms?: number;             // customers' VMs that share the line now
   processorSpeed?: ProcessorSpeed | null;
+  cpuModel?: string;
+  gpuModel?: string | null;
   terms?: NodeTerms | null;        // on top of DeCloud's own; null = none
   vmsWithoutTerms?: number;        // VMs on it whose owners haven't accepted them; owner only
   lowVmChecks?: number;            // VMs there whose owners found less than they rent; admin only
@@ -118,6 +121,16 @@ export function nodeStatus(status?: string | number, takesVms?: boolean): { labe
   let key = typeof status === "number" ? (NUM[status] ?? "") : String(status ?? "").toLowerCase();
   if (key === "online" && takesVms === false) key = "maintenance";
   return STATUS[key] ?? { label: String(status ?? "—"), tone: "var(--text-secondary)" };
+}
+
+/** "12s ago", "3h ago". */
+export function ago(iso?: string): string {
+  if (!iso) return "—";
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 90) return `${Math.round(s)}s ago`;
+  if (s < 5400) return `${Math.round(s / 60)}m ago`;
+  if (s < 129600) return `${Math.round(s / 3600)}h ago`;
+  return `${Math.round(s / 86400)}d ago`;
 }
 
 const ROLE_NAMES: Record<string, string> = { relay: "Relay", dht: "DHT", blockstore: "Block store" };

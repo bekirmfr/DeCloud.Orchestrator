@@ -146,7 +146,7 @@ public sealed class SnapshotService(
         {
             try
             {
-                foreach (var snapshot in (await dataStore.GetLiveSnapshotsAsync()).Where(s => s.State == VmSnapshotState.Taking))
+                foreach (var snapshot in await BegunAsync(stoppingToken))
                     await FollowAsync(snapshot, stoppingToken);
                 foreach (var snapshot in (await dataStore.GetLiveSnapshotsAsync()).Where(s => s.DeleteAt <= DateTime.UtcNow && s.State != VmSnapshotState.Taking))
                     try { await DeleteAsync(snapshot); }
@@ -157,6 +157,23 @@ public sealed class SnapshotService(
                 logger.LogError(ex, "Snapshots could not be followed; trying again");
             }
             await Task.Delay(Interval, stoppingToken).ContinueWith(_ => { }, CancellationToken.None);
+        }
+    }
+
+    /// <summary>
+    /// Those that nodes are taking. Waits for <see cref="TakeAsync"/>, which saves a snapshot before it
+    /// asks the node: a node that hasn't heard of it yet answers like one that was interrupted.
+    /// </summary>
+    private async Task<List<VmSnapshot>> BegunAsync(CancellationToken ct)
+    {
+        await _oneAtATime.WaitAsync(ct);
+        try
+        {
+            return (await dataStore.GetLiveSnapshotsAsync()).Where(s => s.State == VmSnapshotState.Taking).ToList();
+        }
+        finally
+        {
+            _oneAtATime.Release();
         }
     }
 

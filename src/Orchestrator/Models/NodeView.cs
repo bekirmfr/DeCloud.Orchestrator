@@ -36,11 +36,16 @@ public sealed class NodeView
     public List<string> Tags { get; set; } = new();
     public ResourceSnapshot? TotalResources { get; set; }
     public ResourceSnapshot? AllocatedResources { get; set; }
+    public ResourceSnapshot? FreeResources { get; set; }
     public NetworkSpeed? NetworkSpeed { get; set; }
     /// <summary>Customers' VMs that share the line now.</summary>
     public int RunningVms { get; set; }
     public ProcessorSpeed? ProcessorSpeed { get; set; }
     public NodeTerms? Terms { get; set; }
+    // As the public search shows them too.
+    public string? CpuModel { get; set; }
+    public string? GpuModel { get; set; }
+    public DateTime RegisteredAt { get; set; }
 
     // ---- Tier 2: owner or admin only (null → omitted by WhenWritingNull) ----
     public string? PublicIp { get; set; }
@@ -48,7 +53,6 @@ public sealed class NodeView
     public string? AgentVersion { get; set; }
     public List<string>? SystemVmUpdatesWaiting { get; set; }
     public string? Architecture { get; set; }
-    public DateTime? RegisteredAt { get; set; }
     public DateTime? LastHeartbeat { get; set; }
     public int? TotalVmsHosted { get; set; }
     public int? SuccessfulVmCompletions { get; set; }
@@ -85,10 +89,14 @@ public sealed class NodeView
             Tags = n.Tags,
             TotalResources = n.TotalResources,
             AllocatedResources = n.AllocatedResources,
+            FreeResources = n.FreeResources,
             NetworkSpeed = n.NetworkSpeed,
             RunningVms = runningVms,
             ProcessorSpeed = n.ProcessorSpeed,
             Terms = n.Terms,
+            CpuModel = n.HardwareInventory.Cpu.Model,
+            GpuModel = n.HardwareInventory.Gpus.FirstOrDefault()?.Model,
+            RegisteredAt = n.RegisteredAt,
         };
 
         if (ownerOrAdmin)
@@ -98,7 +106,6 @@ public sealed class NodeView
             v.AgentVersion = n.AgentVersion;
             v.SystemVmUpdatesWaiting = n.SystemVmUpdatesWaiting;
             v.Architecture = n.Architecture;
-            v.RegisteredAt = n.RegisteredAt;
             v.LastHeartbeat = n.LastHeartbeat;
             v.TotalVmsHosted = n.TotalVmsHosted;
             v.SuccessfulVmCompletions = n.SuccessfulVmCompletions;

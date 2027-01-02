@@ -1,3 +1,4 @@
+import { DeployLink } from "../deploy/DeployChooser";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
@@ -97,7 +98,7 @@ export function VmsPage() {
 
       {!isLoading && !error && data && data.totalCount === 0 && (
         <p style={{ color: "var(--text-secondary)" }}>
-          No virtual machines yet. <Link to="/deploy" style={{ color: "var(--text-accent)" }}>Deploy one</Link> to get started.
+          No virtual machines yet. <DeployLink>Deploy one</DeployLink> to get started.
         </p>
       )}
 

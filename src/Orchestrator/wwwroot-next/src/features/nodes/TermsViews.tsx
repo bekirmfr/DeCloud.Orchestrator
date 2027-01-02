@@ -1,9 +1,9 @@
 import { useState } from "react";
 import type { Api } from "../../api/client";
-import { Section } from "./NodeSections";
 import { useSetNodeTerms, type OrchNode } from "./useNodes";
 import { NODE_USES, isAccepted, nodeCount, termsToAccept, toggle, type AcceptedTerms, type NodeTerms, type NodeUse } from "./nodeTerms";
 import "./nodeTerms.css";
+import "./nodePage.css";
 
 export function ConditionsLink({ url, children = "Hosting conditions ↗" }: { url: string; children?: string }) {
   return <a href={url} title={url} target="_blank" rel="noopener noreferrer">{children}</a>;
@@ -90,47 +90,54 @@ export function NodeTermsForm({ api, node }: { api: Api; node: OrchNode }) {
   const save = useSetNodeTerms(api, node.id);
   const change = (action: () => void) => { save.reset(); action(); };
 
+  const conditionsUrl = link.trim() || null;
+  const changed = conditionsUrl !== (node.terms?.conditionsUrl ?? null) ||
+    [...forbidden].sort().join() !== [...(node.terms?.forbidden ?? [])].sort().join();
+
   return (
-    <Section title="Terms of this node (optional)">
-      <p style={{ margin: 0, color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
-        Switch off what is not allowed on this node because you or your hosting provider forbids it.
-        Customers must accept this before their VM can run here.
-      </p>
-      <div className="terms-switches">
-        {NODE_USES.map(({ use, name }) => {
-          const allowed = !forbidden.includes(use);
-          return (
-            <label key={use} className="terms-switch">
-              <span>{name}</span>
-              <span className={allowed ? "" : "off"}>
-                {allowed ? "Allowed" : "Forbidden"}
-                <input type="checkbox" role="switch" aria-label={`${name} allowed`} checked={allowed}
-                  onChange={() => change(() => setForbidden(toggle(forbidden, use)))} />
-              </span>
-            </label>
-          );
-        })}
-      </div>
-      <label className="field">
-        <span>Hosting conditions (link)</span>
-        <input type="url" value={link} placeholder="https://" onChange={(e) => change(() => setLink(e.target.value))} />
-      </label>
-      <p style={{ margin: 0, color: "var(--text-tertiary)", fontSize: "var(--text-xs)" }}>
-        Customers who are already here have 24 hours to accept new terms. After that, their VM is moved as soon as another node fits.
-      </p>
-      {!!node.vmsWithoutTerms && (
-        <p role="status" style={{ margin: 0, color: "var(--warning)", fontSize: "var(--text-sm)" }}>
-          {node.vmsWithoutTerms === 1 ? "1 VM is" : `${node.vmsWithoutTerms} VMs are`} still here without having accepted these terms.
+    <section className="card">
+      <div className="card-h"><h2 className="card-title">What customers may do here</h2><span className="node-small">optional</span></div>
+      <div className="node-card-body">
+        <p className="node-note">
+          Switch off what is not allowed on this node because you or your hosting provider forbids it.
+          Customers must accept this before their VM can run here.
         </p>
-      )}
-      {save.error && <p role="alert" style={{ margin: 0, color: "var(--danger)", fontSize: "var(--text-sm)" }}>{save.error.message}</p>}
-      <div style={{ display: "flex", alignItems: "center", gap: "var(--space-3)" }}>
-        <button type="button" className="btn-primary" disabled={save.isPending}
-          onClick={() => save.mutate({ forbidden, conditionsUrl: link.trim() || null })}>
-          {save.isPending ? "Saving…" : "Save terms"}
-        </button>
-        {save.isSuccess && <span role="status" style={{ color: "var(--success)", fontSize: "var(--text-sm)" }}>Saved</span>}
+        {!!node.vmsWithoutTerms && (
+          <p role="status" className="node-warning">
+            {node.vmsWithoutTerms === 1 ? "1 VM is" : `${node.vmsWithoutTerms} VMs are`} still here without having accepted these terms.
+          </p>
+        )}
+        <div className="terms-switches">
+          {NODE_USES.map(({ use, name }) => {
+            const allowed = !forbidden.includes(use);
+            return (
+              <label key={use} className="terms-switch">
+                <span>{name}</span>
+                <span className={allowed ? "" : "off"}>
+                  {allowed ? "Allowed" : "Forbidden"}
+                  <input type="checkbox" role="switch" aria-label={`${name} allowed`} checked={allowed}
+                    onChange={() => change(() => setForbidden(toggle(forbidden, use)))} />
+                </span>
+              </label>
+            );
+          })}
+        </div>
+        <div className="terms-save">
+          <label className="field">
+            <span>Link to your hosting provider's conditions</span>
+            <input type="url" value={link} placeholder="https://" onChange={(e) => change(() => setLink(e.target.value))} />
+          </label>
+          {save.isSuccess && <span role="status" style={{ color: "var(--success)", fontSize: "var(--text-sm)" }}>Saved</span>}
+          <button type="button" className="btn-primary" disabled={save.isPending || !changed}
+            onClick={() => save.mutate({ forbidden, conditionsUrl })}>
+            {save.isPending ? "Saving…" : "Save terms"}
+          </button>
+        </div>
+        {save.error && <p role="alert" style={{ margin: 0, color: "var(--danger)", fontSize: "var(--text-sm)" }}>{save.error.message}</p>}
+        <p className="node-small">
+          Customers who are already here have 24 hours to accept new terms. After that, their VM is moved as soon as another node fits.
+        </p>
       </div>
-    </Section>
+    </section>
   );
 }

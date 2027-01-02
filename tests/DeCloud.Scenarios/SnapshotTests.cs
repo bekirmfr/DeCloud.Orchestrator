@@ -105,6 +105,36 @@ public sealed class SnapshotTests(Stack stack)
     }
 
     [Fact]
+    public async Task A_node_that_is_slow_to_begin_is_not_taken_for_one_that_was_interrupted()
+    {
+        var owner = await Tenant.ReadyWithCreditsAsync(stack, 25m);
+        var vmId = await owner.CreateSmallVmAsync();
+        await owner.WaitForVmAsync(vmId, VmStatus.Running, TimeSpan.FromMinutes(3));
+        using var api = owner.Api();
+        await ReadyAsync(api, vmId, await TakeAsync(api, vmId, "the VM has started"));
+        var host = await ReplicationTests.HostOfAsync(vmId);
+
+        // The orchestrator looks every 5 seconds how far a snapshot is. It must not ask the node
+        // before the node has heard of it. If it does, either question can get there first: three times.
+        for (var i = 1; i <= 3; i++)
+        {
+            await SimNodes.FreezeAsync(host, true);
+            Task<string> taking;
+            try
+            {
+                taking = TakeAsync(api, vmId, $"slow {i}");
+                await Task.Delay(TimeSpan.FromSeconds(8));
+            }
+            finally
+            {
+                await SimNodes.FreezeAsync(host, false);
+            }
+            await ReadyAsync(api, vmId, await taking);
+        }
+        await owner.DeleteVmAsync(vmId);
+    }
+
+    [Fact]
     public async Task What_the_copies_of_a_vm_hold_already_costs_nothing_more()
     {
         var owner = await Tenant.ReadyWithCreditsAsync(stack, 25m);

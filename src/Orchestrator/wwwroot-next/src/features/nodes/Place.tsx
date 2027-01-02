@@ -21,6 +21,12 @@ export function Place({ at, zone = false }: { at?: NodeLocalityInfo; zone?: bool
     );
 }
 
+/** "Germany ✓, eu-central", for a node's own page. */
+export function PlaceInWords({ at }: { at?: NodeLocalityInfo }) {
+    const country = countryName(at?.country);
+    return <span>{country ?? "Country unknown"}{at?.countryConfirmed && <CountryCheck />}{at?.region && `, ${at.region}`}</span>;
+}
+
 /** Why a node's country is not confirmed; null if it is. */
 export function whyNotConfirmed(at?: NodeLocalityInfo): string | null {
     if (at?.countryConfirmed) return null;
