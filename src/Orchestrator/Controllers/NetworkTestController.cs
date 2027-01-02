@@ -23,36 +23,44 @@ public class NetworkTestController(NetworkSpeedTest tests) : ControllerBase
     public async Task<IActionResult> Download(string testId, int connection, CancellationToken ct)
     {
         if (Find(testId) is not { } run) return NotFound();
-        if (run.Take(upload: false, connection) is not { } bytes) return Conflict();
+        if (!run.Take(upload: false, connection)) return Conflict();
 
         Response.ContentType = "application/octet-stream";
-        Response.ContentLength = bytes;
-        using var either = CancellationTokenSource.CreateLinkedTokenSource(ct, run.Ended);
-        await run.SendAsync(Response.Body, connection, bytes, either.Token);
+        await MoveAsync(run, until => run.SendAsync(Response.Body, connection, until), ct);
         return new EmptyResult();
     }
 
     [HttpPost("{testId}/upload/{connection:int}")]
-    [RequestSizeLimit(SpeedTestRun.MaxBytesPerConnection)]
+    [RequestSizeLimit(SpeedTestRun.MaxBytes + 1024 * 1024)]
     public async Task<IActionResult> Upload(string testId, int connection, CancellationToken ct)
     {
         if (Find(testId) is not { } run) return NotFound();
-        if (run.Take(upload: true, connection) is not { } bytes) return Conflict();
+        if (!run.Take(upload: true, connection)) return Conflict();
 
-        using var either = CancellationTokenSource.CreateLinkedTokenSource(ct, run.Ended);
-        return await run.ReceiveAsync(Request.Body, bytes, either.Token) ? NoContent() : BadRequest();
+        await MoveAsync(run, until => run.ReceiveAsync(Request.Body, until), ct);
+        return NoContent();
     }
 
-    /// <summary>The round is done. After a download, with the code that each connection's data ended with.</summary>
+    /// <summary>The time is up, or enough has been moved.</summary>
     [HttpPost("{testId}/next")]
     public async Task<ActionResult<SpeedTestStep>> Next(string testId, [FromBody] SpeedTestRoundDone done)
     {
         if (Find(testId) is not { } run) return NotFound();
-        return await tests.NextAsync(run, done.Codes) is { } step ? step : BadRequest();
+        return await tests.NextAsync(run, done) is { } step ? step : BadRequest();
+    }
+
+    /// <summary>The node hangs up when the time is over, so that is how a connection normally ends.</summary>
+    private async Task MoveAsync(SpeedTestRun run, Func<CancellationToken, Task> move, CancellationToken ct)
+    {
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(ct, run.Ended);
+        try
+        {
+            await move(either.Token);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException)
+        {
+        }
     }
 
     private SpeedTestRun? Find(string testId) => NodeId is { } nodeId ? tests.Find(nodeId, testId) : null;
 }
-
-/// <summary>Codes in upper case hex, in the order of the connections. Empty after an upload.</summary>
-public record SpeedTestRoundDone(List<string> Codes);

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using DeCloud.Shared;
 using DeCloud.Shared.Enums;
 using Xunit;
 
@@ -102,7 +103,11 @@ public sealed class VmCheckTests(Stack stack)
     {
         var step = await ProcessorTests.PlainAsync(await inVm.PostAsync($"/api/vm-check/{code}/start", null));
         while (!step.TryGetProperty("result", out _))
-            step = await ProcessorTests.PlainAsync(await inVm.PostAsJsonAsync($"/api/vm-check/{code}/processor", new { states = ProcessorTests.Work(step) }));
+        {
+            var states = ProcessorTests.Work(step);
+            Assert.Equal(HttpStatusCode.OK, (await inVm.PostAsJsonAsync($"/api/vm-check/{code}/processor-done", new { fingerprint = ProcessorWork.Fingerprint(states) })).StatusCode);
+            step = await ProcessorTests.PlainAsync(await inVm.PostAsJsonAsync($"/api/vm-check/{code}/processor", new { states }));
+        }
         Assert.Equal(HttpStatusCode.OK, (await inVm.PostAsync($"/api/vm-check/{code}/clock", null)).StatusCode);
     }
 

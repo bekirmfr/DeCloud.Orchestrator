@@ -59,31 +59,38 @@ public sealed class ProcessorTests(Stack stack)
         var (otherId, otherToken) = await new Operator(stack).RegisterAsync();
         using var node = stack.NewClient(token);
         using var other = stack.NewClient(otherToken);
-        Assert.Equal(HttpStatusCode.BadRequest, (await other.PostAsJsonAsync(Path, new { cores = 0 })).StatusCode);
+        try
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, (await other.PostAsJsonAsync(Path, new { cores = 0 })).StatusCode);
 
-        // Invented numbers.
-        var step = await StartAsync(node, 4);
-        var states = Work(step);
-        Assert.Equal(HttpStatusCode.NotFound, (await AnswerAsync(other, step, states)).StatusCode);
-        foreach (var s in states) Random.Shared.NextBytes(s);
-        Assert.Equal(HttpStatusCode.BadRequest, (await AnswerAsync(node, step, states)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await AnswerAsync(node, step, Work(step))).StatusCode);
+            // Invented numbers.
+            var step = await StartAsync(node, 4);
+            var states = Work(step);
+            Assert.Equal(HttpStatusCode.NotFound, (await AnswerAsync(other, step, states)).StatusCode);
+            foreach (var s in states) Random.Shared.NextBytes(s);
+            Assert.Equal(HttpStatusCode.BadRequest, (await AnswerAsync(node, step, states)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await AnswerAsync(node, step, Work(step))).StatusCode);
 
-        // The right numbers of the round before.
-        step = await StartAsync(node, 4);
-        states = Work(step);
-        step = await PlainAsync(await AnswerAsync(node, step, states));
-        Assert.Equal(HttpStatusCode.BadRequest, (await AnswerAsync(node, step, states)).StatusCode);
+            // The right numbers of the round before.
+            step = await StartAsync(node, 4);
+            states = Work(step);
+            step = await PlainAsync(await AnswerAsync(node, step, states));
+            Assert.Equal(HttpStatusCode.BadRequest, (await AnswerAsync(node, step, states)).StatusCode);
 
-        // Nothing at all.
-        step = await StartAsync(node, 4);
-        Assert.Equal(HttpStatusCode.BadRequest, (await AnswerAsync(node, step, [])).StatusCode);
+            // Nothing at all.
+            step = await StartAsync(node, 4);
+            Assert.Equal(HttpStatusCode.BadRequest, (await AnswerAsync(node, step, [])).StatusCode);
 
-        // Checking takes the server's time: three tests in ten minutes.
-        Assert.Equal(HttpStatusCode.TooManyRequests, (await node.PostAsJsonAsync(Path, new { cores = 4 })).StatusCode);
-        Assert.False((await NodeAsync(node, nodeId)).TryGetProperty("processorSpeed", out _));
-        await DeregisterAsync(node, nodeId);
-        await DeregisterAsync(other, otherId);
+            // Checking takes the server's time: three tests in ten minutes.
+            Assert.Equal(HttpStatusCode.TooManyRequests, (await node.PostAsJsonAsync(Path, new { cores = 4 })).StatusCode);
+            Assert.False((await NodeAsync(node, nodeId)).TryGetProperty("processorSpeed", out _));
+        }
+        finally
+        {
+            // Left behind, they would disturb the other tests.
+            await DeregisterAsync(node, nodeId);
+            await DeregisterAsync(other, otherId);
+        }
     }
 
     [Fact]
@@ -132,7 +139,7 @@ public sealed class ProcessorTests(Stack stack)
 
     internal static List<byte[]> Work(JsonElement step) =>
         [.. step.GetProperty("starts").EnumerateArray().Select(s => ProcessorWork.Run(
-            s.GetBytesFromBase64(), step.GetProperty("pieces").GetInt32(), step.GetProperty("stepsPerPiece").GetInt32()))];
+            s.GetBytesFromBase64(), step.GetProperty("pieces").GetInt32(), step.GetProperty("stepsPerPiece").GetInt32(), firstStep: step.GetProperty("firstStep").GetInt64()))];
 
     private static async Task<JsonElement> StartAsync(HttpClient node, int cores) =>
         await PlainAsync(await node.PostAsJsonAsync(Path, new { cores }));

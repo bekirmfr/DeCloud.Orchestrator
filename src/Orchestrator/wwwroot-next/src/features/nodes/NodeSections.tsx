@@ -119,7 +119,7 @@ export function NodeOverview({ node: n }: { node: OrchNode }) {
                     <Row k="Processor" small={cpu ? `${delivered(cpu)}, measured ${day(cpu.measuredAt)}` : "not measured yet"}>
                         {[n.cpuModel?.replace(/\((R|TM)\)/gi, ""), cpu && cores(cpu.claimedCores)].filter(Boolean).join(", ")}
                     </Row>
-                    <Row k="Internet" small={net ? `${line}, measured ${day(net.measuredAt)}` : line}>
+                    <Row k="Internet" small={net ? `to DeCloud's server, ${line}, measured ${day(net.measuredAt)}` : line}>
                         {net ? `${mbps(net.downloadBitsPerSecond)} down, ${mbps(net.uploadBitsPerSecond)} up` : "not measured yet"}
                     </Row>
                 </Card>

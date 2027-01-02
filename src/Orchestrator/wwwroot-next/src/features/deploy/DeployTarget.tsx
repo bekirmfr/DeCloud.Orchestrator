@@ -15,7 +15,7 @@ export function DeployTarget({ api, nodeId, bandwidthTier }: { api: Api; nodeId:
             {node?.networkSpeed && (
                 <p style={{ color: "var(--text-secondary)", fontSize: "var(--text-sm)", margin: "4px 0 0" }}>
                     Its network line: {mbps(node.networkSpeed.downloadBitsPerSecond)} down, {mbps(node.networkSpeed.uploadBitsPerSecond)} up,
-                    measured on {new Date(node.networkSpeed.measuredAt).toLocaleDateString()}{node.runningVms != null && `, ${sharedBy(node.runningVms)}`}.
+                    measured to DeCloud's server on {new Date(node.networkSpeed.measuredAt).toLocaleDateString()}{node.runningVms != null && `, ${sharedBy(node.runningVms)}`}.
                 </p>
             )}
             {slow && <p role="status" style={{ color: "var(--warning)", fontSize: "var(--text-sm)", margin: "4px 0 0" }}>{slow}</p>}

@@ -412,11 +412,18 @@ EOF
 # --- One VM that wants the whole network line.
 # A line of 60 Mbps in both directions on node A, and a server in the internet that sends and takes data without end.
 SPEED_URL=http://198.51.100.60:8000
+# What is too much waits up to 100 ms, as at a provider.
 slow_line() {
     docker exec "$NODE_A" sh -ec 'dev="$(ip -4 -o addr show | awk "/198\.51\.100\./ {print \$2; exit}")"
-        tc qdisc add dev "$dev" root tbf rate 60mbit burst 256k latency 100ms
+        ip link add lab-in type ifb; ip link set lab-in up
         tc qdisc add dev "$dev" handle ffff: ingress
-        tc filter add dev "$dev" parent ffff: protocol all prio 1 u32 match u32 0 0 police rate 60mbit burst 512k drop'
+        tc filter add dev "$dev" parent ffff: protocol all prio 1 u32 match u32 0 0 action mirred egress redirect dev lab-in
+        for d in "$dev" lab-in; do tc qdisc add dev "$d" root tbf rate 60mbit burst 256k latency 100ms; done'
+}
+# line_is <Mbps>: the same line gets faster or slower
+line_is() {
+    docker exec -e mbps="$1" "$NODE_A" sh -ec 'dev="$(ip -4 -o addr show | awk "/198\.51\.100\./ {print \$2; exit}")"
+        for d in "$dev" lab-in; do tc qdisc change dev "$d" root tbf rate "${mbps}mbit" burst 256k latency 100ms; done'
 }
 start_speed_server() {
     docker run -d --rm --name "$SPEED_SERVER" --network decloud-lab-internet --ip 198.51.100.60 python:3-alpine python3 -c '
@@ -431,19 +438,36 @@ class Speed(BaseHTTPRequestHandler):
 ThreadingHTTPServer(("", 8000), Speed).serve_forever()' >/dev/null
 }
 # gets, sends <vm id>: its speed in kbit/s over 12 seconds, on node A
-gets() { in_vm "$NODE_A" "$1" "curl -s -m 12 -o /dev/null -w '%{speed_download}' $SPEED_URL || true" | awk '{print int($1 / 125)}'; }
+# gets <vm> [<seconds>]: a minute for a part of a full line. The node tries for a few seconds now and then
+# whether the line has more, and what is too much isn't shared: that counts, but only for as long as it takes.
+gets() { in_vm "$NODE_A" "$1" "curl -s -m ${2:-12} -o /dev/null -w '%{speed_download}' $SPEED_URL || true" | awk '{print int($1 / 125)}'; }
 sends() { in_vm "$NODE_A" "$1" "head -c 2000000000 /dev/zero | curl -s -m 12 -o /dev/null -H 'Expect:' -H 'Content-Length: 2000000000' -X POST -T - -w '%{speed_upload}' $SPEED_URL || true" | awk '{print int($1 / 125)}'; }
 between() { [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] || die "$1: $2 kbit/s, expected $3 to $4"; say "Busy line: $1: $2 kbit/s"; }
 shaped_cards() { docker exec "$NODE_A" sh -c 'for d in /sys/class/net/virbr0/brif/*; do tc filter show dev "${d##*/}" egress 2>/dev/null; done' | grep -c 'device vms-in' || true; }
 small_is_limited() { docker exec "$NODE_A" tc class show dev vms-in | grep -q 'ceil 10Mbit'; }
+# What all VMs on node A together may get now, in kbit/s, and whether that is <from> to <to>
+all_may_get() { docker exec "$NODE_A" tc class show dev vms-in | awk '$3 == "1:1" {for (i = 1; i < NF; i++) if ($i == "rate") r = $(i + 1)}
+    END {n = r + 0; if (r ~ /Gbit/) n *= 1000000; else if (r ~ /Mbit/) n *= 1000; else if (r !~ /Kbit/) n /= 1000; print int(n)}'; }
+# line_diary <seconds>: what went through, the ping and what the node allowed, to see why a speed is what it is
+line_diary() {
+    say "Busy line: the last $1 seconds, as down/up Mbps, ping in ms, at most down/up"
+    docker exec "$NODE_A" sh -c "grep 'Line: ' /var/log/decloud/agent.log | tail -n $1" | sed 's/.*Line: //; s/ Mbps, ping / /; s/ ms, now at most / /; s/ Mbps$//' | paste -sd'|' | sed 's/|/ | /g'
+}
+all_may_get_between() { local now; now="$(all_may_get)"; [ "$now" -ge "$1" ] && [ "$now" -le "$2" ]; }
 all_cards_shaped() { [ "$(shaped_cards)" = "$(docker exec "$NODE_A" sh -c 'ls /sys/class/net/virbr0/brif | wc -l')" ]; }
 
 recipe_busy_line() {
-    local small middle greedy line part alone beside without
+    local small middle greedy line part alone beside without again
     say "Busy line: node A gets a line of 60 Mbps, and the orchestrator measures it"
     slow_line || die "node A's line could not be made slower"
     start_speed_server || die "no server to test the speed with"
     on_node "$NODE_A" -fsS -X POST -H 'Content-Type: application/json' -d '{}' http://localhost/api/orchestrator/evaluate >/dev/null || die "node A was not evaluated"
+    # As if it had always had this line: what it learned before is from the lab's own, 200 times faster.
+    docker exec "$NODE_A" sh -c 'systemctl stop decloud-node-agent; rm -f /var/lib/decloud/vms/line-speed.json
+        mkdir -p /etc/systemd/system/decloud-node-agent.service.d
+        printf "[Service]\nEnvironment=Logging__LogLevel__DeCloud=Debug\n" >/etc/systemd/system/decloud-node-agent.service.d/line.conf
+        systemctl daemon-reload; systemctl start decloud-node-agent' || die "node A did not start again"
+    wait_for 120 "node A's program to answer" on_node "$NODE_A" -fsS -o /dev/null http://localhost/api/node/snapshot
     new_tenant
     line="$(api GET "/api/nodes/$A_ID" | jq '.networkSpeed.downloadBitsPerSecond / 1000 | floor')"
     between "node A's line as measured" "$line" 25000 66000
@@ -469,7 +493,8 @@ recipe_busy_line() {
     alone="$(gets "$middle")"
     in_vm "$NODE_A" "$greedy" "for i in \$(seq 16); do setsid sh -c 'while :; do curl -s -o /dev/null $SPEED_URL; sleep 1; done' >/dev/null 2>&1 </dev/null & done" || die "VM $greedy doesn't start"
     sleep 10
-    beside="$(gets "$middle")"
+    beside="$(gets "$middle" 60)"
+    line_diary 240
     # 5 of 25 parts, and those of the node's own VMs that need nothing now.
     part=$((line * 95 / 100 * 5 / 25))
     # The same without sharing, to see that it is what makes the difference.
@@ -483,8 +508,27 @@ recipe_busy_line() {
     say "Busy line: the node's program starts again and shares the line among the running VMs"
     docker exec "$NODE_A" systemctl restart decloud-node-agent
     wait_for 300 "node A to share its line again" all_cards_shaped
-    between "plan of 50 Mbps next to the greedy VM" "$(gets "$middle")" $((part * 7 / 10)) 52000
-    between "plan of 10 Mbps next to the greedy VM" "$(gets "$small")" $((part * 14 / 100)) 10800
+    again="$(gets "$middle" 60)"
+    line_diary 60
+    between "plan of 50 Mbps next to the greedy VM" "$again" $((part * 7 / 10)) 52000
+    between "plan of 10 Mbps next to the greedy VM" "$(gets "$small" 60)" $((part * 14 / 100)) 10800
+
+    say "Busy line: the line has only 10 Mbps now, and nobody tells the node"
+    line_is 10 || die "node A's line could not be made slower"
+    wait_for 120 "node A to find out that its line is slower" all_may_get_between 3000 12000
+    sleep 20; say "Busy line: now all VMs together may get $(all_may_get) kbit/s"
+    # 5 of 25 parts of about 9 Mbps
+    again="$(gets "$middle" 60)"
+    line_diary 90
+    between "plan of 50 Mbps next to the greedy VM on the slow line" "$again" 1200 9000
+
+    say "Busy line: the line has 60 Mbps again"
+    line_is 60 || die "node A's line could not be made faster"
+    wait_for 240 "node A to find out that its line is faster" all_may_get_between 45000 70000
+    # It is still trying how much more there is, and what is too much isn't shared.
+    sleep 20; again="$(gets "$middle" 60)"
+    line_diary 60
+    between "plan of 50 Mbps next to the greedy VM on the fast line" "$again" $((part * 7 / 10)) 52000
     for VM in "$small" "$middle" "$greedy"; do delete_vm "$VM"; done
     docker rm -f "$SPEED_SERVER" >/dev/null
 }

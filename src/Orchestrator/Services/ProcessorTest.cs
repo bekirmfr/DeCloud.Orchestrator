@@ -117,6 +117,7 @@ public sealed class ProcessorTestRun(string who, int cores, TimeSpan round)
     private double _best;
     private double _fastestCore;
     private List<byte[]> _starts = [];
+    private long _firstStep;
     private long? _started;
     private (TimeSpan Took, byte[] Fingerprint)? _done;
 
@@ -130,8 +131,10 @@ public sealed class ProcessorTestRun(string who, int cores, TimeSpan round)
         {
             _starts = Enumerable.Range(0, _allCores ? cores * StartsPerCore : 1)
                 .Select(_ => RandomNumberGenerator.GetBytes(ProcessorWork.StateBytes)).ToList();
+            // Without it, the answers of an earlier round would fit together here too.
+            _firstStep = BitConverter.ToInt64(RandomNumberGenerator.GetBytes(sizeof(long))) & ((1L << 53) - 1);
             _started = Stopwatch.GetTimestamp();
-            return new ProcessorTestStep(Id, _starts, Pieces, _steps);
+            return new ProcessorTestStep(Id, _starts, Pieces, _steps, FirstStep: _firstStep);
         }
     }
 
@@ -151,8 +154,8 @@ public sealed class ProcessorTestRun(string who, int cores, TimeSpan round)
     }
 
     /// <summary>
-    /// How long the round took: until its fingerprint came, or else these answers (older nodes and
-    /// the program in VMs send no fingerprint). Null when there is no open round, or the answers
+    /// How long the round took: until its fingerprint came, or else these answers, if it sends
+    /// no fingerprint. Null when there is no open round, or the answers
     /// have the wrong size or are not those of the fingerprint.
     /// </summary>
     public TimeSpan? Arrived(IReadOnlyList<byte[]> states)
@@ -181,7 +184,7 @@ public sealed class ProcessorTestRun(string who, int cores, TimeSpan round)
             ReadOnlySpan<byte> before = piece == 0
                 ? _starts[start]
                 : claimed.Slice((piece - 1) * ProcessorWork.StateBytes, ProcessorWork.StateBytes);
-            ProcessorWork.RunPiece(before, after, piece, _steps);
+            ProcessorWork.RunPiece(before, after, piece, _steps, _firstStep);
             if (!claimed.Slice(piece * ProcessorWork.StateBytes, ProcessorWork.StateBytes).SequenceEqual(after)) return false;
         }
         return true;
